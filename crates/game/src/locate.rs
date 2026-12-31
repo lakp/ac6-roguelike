@@ -23,11 +23,11 @@ struct Site {
 pub const ADD_ITEM: &str = "AddItem";
 pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
 pub const ADD_FROM_CHEST: &str = "AddFromChest";
-pub const PUSH_POPUP: &str = "PushPopup";
-/// Tells the game which rewards were given, and makes the menu step that shows them.
-pub const NOTE_REWARDS: &str = "NoteRewards";
+/// Makes the menu step that shows large popups for new parts.
 pub const REWARD_POPUP: &str = "RewardPopup";
 pub const CREATE_STEP: &str = "CreateMenuStep";
+/// Runs a menu step that consists of an open window.
+pub const RUN_WINDOW: &str = "RunWindow";
 pub const SET_HEALTH: &str = "SetHealth";
 pub const NEW_GAME: &str = "NewGame";
 pub const RESET_PLAYER: &str = "ResetPlayer";
@@ -75,17 +75,7 @@ const SITES: &[Site] = &[
         pattern: "89 75 6F 8B D3 48 8D 4D 6F E8 ?? ?? ?? ?? 85 C0 74",
         resolve: Resolve::Relative(10, 14),
     },
-    Site {
-        name: PUSH_POPUP,
-        pattern: "49 83 BF D0 00 00 00 06 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 73 ?? 49 8D 8F 80 00 00 00 48 8D 55 AF E8",
-        resolve: Resolve::Relative(32, 36),
-    },
-    // Two calls in the results screen's function for Loghunt rewards.
-    Site {
-        name: NOTE_REWARDS,
-        pattern: "48 8D 54 24 30 48 8B 48 40 E8 ?? ?? ?? ?? 90 48 8D 54 24 30 48 8B 4B 08 E8",
-        resolve: Resolve::Relative(25, 29),
-    },
+    // A call in the results screen's function for Loghunt rewards.
     Site {
         name: REWARD_POPUP,
         pattern: "48 8D 54 24 30 48 8B 4B 08 E8 ?? ?? ?? ?? 4C 8D 44 24 30 48 8B 13 48 8B CF E8",
@@ -95,6 +85,12 @@ const SITES: &[Site] = &[
         name: CREATE_STEP,
         pattern: "48 83 C1 10 48 8D 54 24 60 E8 ?? ?? ?? ?? 4C 8B F0 48 8B 7B 50 48 3B 38",
         resolve: Resolve::Relative(10, 14),
+    },
+    Site {
+        name: RUN_WINDOW,
+        pattern: "4C 89 44 24 18 55 53 56 57 41 54 41 56 41 57 48 8B EC 48 83 EC 50 48 C7 45 D0 FE FF FF FF \
+                  49 8B F0 4C 8B E2 48 8B F9 48 83 B9 30 01 00 00 00 0F 85 ?? ?? ?? ?? 48 83 B9 A8 00 00 00 00",
+        resolve: Resolve::At(0),
     },
     // Just before the call, the new AP is worked out. That part is from The Grand Archives' table.
     Site {

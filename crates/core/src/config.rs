@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// Enables the testing keys F1 and F3.
+    /// Enables the testing keys F1, F2 and F3.
     pub debug_keys: bool,
     pub diagnostics: Diagnostics,
 }

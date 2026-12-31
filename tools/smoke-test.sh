@@ -37,7 +37,9 @@ DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
 AddFromChest hook: installed
 CALL AddFromChest 
-PushPopup: ok
+F2: told the game to win the mission: true
+F2: the mission is over, flag reset: true
+popup: not available, its functions were not found with certainty
 F1: ignored, only works in the garage and during missions
 F1: adding 
 CALL AddItemAnnounced 

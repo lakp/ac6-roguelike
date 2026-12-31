@@ -22,11 +22,10 @@ The profile keeps the game offline.
 
 | Key | Does |
 |---|---|
-| **F1** | Awards a random part you do not own, in the garage (close all menus first) or during a mission |
+| **F1** | Awards a random part you do not own, in the garage or during a mission. Its popup shows in the garage |
+| **F2** | Wins the current mission, once you have control of your AC |
 | **F3** | Toggles enemies that die in one hit. Press it in the garage, before you sortie. Allies die in one hit too |
 | **F9** | Adds a numbered marker to the log, along with everything currently known |
-
-There is no key to win a mission yet. Earlier builds used F2 for attempts that did not work.
 
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.

@@ -26,7 +26,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | Playthrough count | Kept | Wiped |
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
 
-- **Debug keys:** F1 awards a random part; F2 completes the current mission (not working yet).
+- **Debug keys:** F1 awards a random part; F2 completes the current mission.
 
 Assumed, not confirmed: abandoning a mission is a failure; failing the opening mission restarts it.
 
@@ -57,6 +57,8 @@ From a new game played through the first six missions, one failure and one aband
 - **The game shows a popup only for chests and Loghunt rewards, and only after the mission.** The add-item functions show
   none. A chest adds its part to a list in `MapItemMan` (+0x80, count at +0xd0, six at most) with +0xa4f140. The Loghunt
   routine returns a list of what it gave, from which +0x10158d0 makes the popup. A purchase shows nothing.
+- The popup is a menu step that needs any open window as its parent. While a window is open, +0xd61af0 runs its step
+  once per frame and keeps the window at +0x130 in the step.
 - That list shows in two ways: a small popup during the mission, and the large one on the results screen. Missions that
   skip that screen, like Attack the Watchpoint, never show the large one.
 - Menus are chains of steps. +0xd428b0 calls the stored function that creates the next one.
@@ -90,6 +92,9 @@ From a new game played through the first six missions, one failure and one aband
 - **State machines are in `EsdRepository`**, a hash table by name: bucket count at +0x94, buckets at +0x98. A mission's
   name is `t01` and the digits of its map, so Attack the Watchpoint (`m01_02_60_00`) is `t010260000`. They have no file
   header in memory, which is why a search for its signature finds nothing.
+- **Every mission shares the machines at the top.** Machine 0x7ffffffa decides the outcome. It is a win if the mission's
+  own machine 7002 returns 10 or flag 5051 is on, and a failure if that returns 11 or the player's AC is destroyed. The
+  garage turns 5051 off.
 - The Loghunt reward (44-141 JVLN ALPHA) again came with the payout, 9 s after the result.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
@@ -104,8 +109,9 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Which state of a mission's state machine is the win, and can the mod make it the next one?
-- How to open the large popup in the garage?
+- Does turning on flag 5051 win any mission (F2)?
+- Does the large popup open with a garage window as its parent (F1)?
+- Why do enemy ACs survive F3?
 - Does the C3 set go through +0xd30840 too?
 - How does the game tell an arena win from a loss?
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.

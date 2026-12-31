@@ -126,36 +126,6 @@ pub unsafe fn give(address: u64, item: ItemId) {
 
 /// Where `MapItemMan` keeps the parts found in the mission, which the game shows after a win.
 pub const POPUPS: u64 = 0x80;
-/// Number of parts in that list. The game leaves out any beyond the sixth.
-const POPUP_COUNT: u64 = 0xD0;
-const MAX_POPUPS: u64 = 6;
-
-/// Adds an item to the ones shown after the mission, like a chest does. False if the list is full.
-///
-/// # Safety
-/// `push` must be the address of `PushPopup`, and `map_item_man` that of the object.
-pub unsafe fn announce_later(push: u64, map_item_man: u64, item: ItemId) -> bool {
-    #[repr(C)]
-    struct Popup {
-        item: u32,
-        quantity: i32,
-        unknown: u32,
-    }
-    if Process.u64(map_item_man + POPUP_COUNT).is_none_or(|n| n >= MAX_POPUPS) {
-        return false;
-    }
-    let popup = Popup {
-        item: item.0,
-        quantity: 1,
-        unknown: 0,
-    };
-    // SAFETY: the caller vouches for the function and the list, which has room left.
-    unsafe {
-        let push = std::mem::transmute::<*const (), unsafe extern "system" fn(u64, *const Popup)>(push as _);
-        push(map_item_man + POPUPS, &popup);
-    }
-    true
-}
 
 #[inline(never)]
 fn callers() -> Vec<u64> {

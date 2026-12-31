@@ -8,6 +8,7 @@ pub mod hook;
 pub mod locate;
 pub mod menu;
 pub mod module;
+pub mod popup;
 pub mod process;
 pub mod scripts;
 pub mod window;

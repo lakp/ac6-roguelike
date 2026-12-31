@@ -248,6 +248,9 @@ mod host {
         fn put<T>(&self, at: usize, v: T) {
             unsafe { self.0.add(at).cast::<T>().write_volatile(v) }
         }
+        fn get(&self, at: usize) -> u8 {
+            unsafe { self.0.add(at).read_volatile() }
+        }
     }
 
     pub fn main() {
@@ -324,8 +327,15 @@ mod host {
             "the hook must pass the chest's item through"
         );
 
+        // F2 turns on 5051 until the mission's objective counts as met.
+        let win = 125 + 51 / 8;
+        blocks.put(win, 0x20u8); // 5050
+        press(0x71);
+        sleep(Duration::from_millis(200));
+        assert_eq!(blocks.get(win), 0x30, "F2 must turn on 5051 only");
         blocks.put(progress, 0x60u8);
         sleep(Duration::from_millis(300));
+        assert_eq!(blocks.get(win), 0x20, "5051 must go off again");
         blocks.put(progress, 0x70u8);
         sleep(Duration::from_millis(300));
 

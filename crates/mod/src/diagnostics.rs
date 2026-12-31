@@ -1,6 +1,6 @@
 //! Records what the game does.
 
-use crate::debug::{Award, WeakEnemies};
+use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::log;
 use ac6rl_core::config::Config;
 use ac6rl_core::esd;
@@ -14,10 +14,11 @@ use ac6rl_game::capture::Capture;
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::locate::{
     self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY,
-    NEW_GAME, NOTE_REWARDS, PUSH_POPUP, RESET_PLAYER, REWARD_POPUP, SET_HEALTH,
+    NEW_GAME, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::menu::{self, Step};
 use ac6rl_game::module::{GameModule, game_version};
+use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use ac6rl_game::scripts;
 use ac6rl_game::window::{self, Hotkey};
@@ -28,7 +29,7 @@ use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F3, VK_F9};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F9};
 
 const INPUT_INTERVAL: Duration = Duration::from_millis(30);
 const SINGLETON_INTERVAL: Duration = Duration::from_secs(5);
@@ -63,11 +64,10 @@ const POPUP_BYTES: usize = 0x58;
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
 /// what a reward's popup needs, and the game's own way back to a new game.
-const CODE_WANTED: [(&str, u32); 7] = [
-    (REWARD_POPUP, 4),
-    (NOTE_REWARDS, 2),
+const CODE_WANTED: [(&str, u32); 6] = [
+    (REWARD_POPUP, 3),
+    (RUN_WINDOW, 1),
     (SET_HEALTH, 1),
-    (PUSH_POPUP, 1),
     (ADD_FROM_CHEST, 1),
     (RESET_PLAYER, 1),
     (NEW_GAME, 2),
@@ -112,13 +112,14 @@ pub fn run(config: &Config) {
 
     let mut watcher = Watcher::new(cfg, module, found);
     let mut award = Hotkey::new(VK_F1);
+    let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
     let mut marker = Hotkey::new(VK_F9);
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
     if config.debug_keys {
-        log!("--- testing keys: F1 awards a part, F3 toggles weak enemies");
+        log!("--- testing keys: F1 awards a part, F2 wins the mission, F3 toggles weak enemies");
     }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
@@ -133,6 +134,7 @@ pub fn run(config: &Config) {
         // Read the keys every time, so that a press is not remembered for later.
         for (key, action) in [
             (&mut award, Watcher::award_part as fn(&mut Watcher)),
+            (&mut win, Watcher::win_mission),
             (&mut weak, Watcher::toggle_weak_enemies),
         ] {
             if key.pressed() && config.debug_keys {
@@ -203,6 +205,7 @@ fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeS
         },
         None => log!("{CREATE_STEP} hook: skipped, the function was not found with certainty"),
     }
+    install_popup(module, found);
     for (name, layer) in [
         (ADD_ITEM, Layer::AddItem),
         (ANNOUNCE_ITEM, Layer::AddItemAnnounced),
@@ -221,6 +224,37 @@ fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeS
             Ok(()) => log!("{name} hook: installed"),
             Err(e) => log!("{name} hook: failed, {e}"),
         }
+    }
+}
+
+/// Where `RUN_WINDOW` is on 1.09.1, in case other functions look the same.
+const RUN_WINDOW_AT: u64 = 0xD6_1AF0;
+
+fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>) {
+    let expected = module.base + RUN_WINDOW_AT;
+    let run = found.get(RUN_WINDOW).and_then(|f| {
+        let known = f.targets.contains(&expected).then_some(expected);
+        f.unique().or(known)
+    });
+    let create = found.get(REWARD_POPUP).and_then(Found::unique);
+    let Some((run, create)) = run
+        .zip(create)
+        .filter(|(r, c)| module.is_code(*r) && module.is_code(*c))
+    else {
+        log!("popup: not available, its functions were not found with certainty");
+        return;
+    };
+    let game = module.clone();
+    let observer = move |event| match event {
+        popup::Event::Opened { item, parent } => log!("POPUP opened for {item} in {}", describe(&game, parent)),
+        popup::Event::Closed { status } => log!("POPUP closed, status {status:#x}"),
+        popup::Event::Refused { item } => log!("POPUP refused by the game for {item}"),
+        popup::Event::Lost => log!("POPUP lost, its parent window closed"),
+    };
+    // SAFETY: each pattern identified one place, inside the game's code.
+    match unsafe { popup::install(run, create, observer) } {
+        Ok(()) => log!("popup: ready"),
+        Err(e) => log!("popup: not available, {e}"),
     }
 }
 
@@ -389,6 +423,10 @@ struct Watcher {
     scripts_due: Option<Instant>,
     scripts: Option<Arc<Mutex<ScriptSaver>>>,
     weak: WeakEnemies,
+    winner: Winner,
+    /// Since when the player has been in the garage.
+    garage: Option<Instant>,
+    popup_overdue: bool,
     machines: Option<MachineSaver>,
 }
 
@@ -410,6 +448,9 @@ impl Watcher {
             scripts_due: None,
             scripts: cfg.save_scripts.then(Arc::default),
             weak: WeakEnemies::default(),
+            winner: Winner::default(),
+            garage: None,
+            popup_overdue: false,
             machines: cfg.save_scripts.then(MachineSaver::default),
         }
     }
@@ -417,6 +458,7 @@ impl Watcher {
     fn poll(&mut self) {
         self.poll_singletons();
         self.poll_flags();
+        self.poll_garage();
         self.poll_inventory();
         self.poll_words();
         self.poll_mission();
@@ -489,13 +531,18 @@ impl Watcher {
             .event_flag_man()
             .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
         let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
-        let push = self.found.get(PUSH_POPUP).and_then(Found::unique);
-        let popup = push
-            .filter(|f| self.module.is_code(*f))
-            .zip(self.instance(&["MapItemMan"], None));
         match (function, flags, inventory) {
-            (Some(add_item), Some(flags), Some(inventory)) => Award { add_item, popup }.give(&flags, &inventory),
+            (Some(add_item), Some(flags), Some(inventory)) => Award(add_item).give(&flags, &inventory),
             _ => log!("F1: ignored, the game is not ready or its add-item function was not found"),
+        }
+    }
+
+    fn win_mission(&mut self) {
+        let manager = self.event_flag_man();
+        let flags = manager.and_then(|m| Snapshot::read(&Process, m, self.max_flag));
+        match manager.zip(flags) {
+            Some((manager, flags)) => self.winner.win(manager, &flags),
+            None => log!("F2: ignored, the game is not ready"),
         }
     }
 
@@ -567,7 +614,26 @@ impl Watcher {
                 }
             }
         }
+        if let Some(manager) = self.event_flag_man() {
+            self.winner.step(manager, &now);
+        }
         self.flags = Some(now);
+    }
+
+    /// Lets popups open once the garage has settled.
+    fn poll_garage(&mut self) {
+        const SETTLE: Duration = Duration::from_secs(3);
+        const OVERDUE: Duration = Duration::from_secs(10);
+        let here = self.flags.as_ref().is_some_and(debug::in_garage);
+        self.garage = here.then(|| self.garage.unwrap_or_else(Instant::now));
+        let stay = self.garage.map(|since| since.elapsed()).unwrap_or_default();
+        popup::allow(stay > SETTLE);
+        let (waiting, frames) = popup::waiting();
+        let overdue = waiting > 0 && stay > OVERDUE;
+        if overdue && !self.popup_overdue {
+            log!("popup: {waiting} waiting for an open window, {frames} window frames so far");
+        }
+        self.popup_overdue = overdue;
     }
 
     fn poll_inventory(&mut self) {
