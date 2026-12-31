@@ -57,8 +57,9 @@ From a new game played through the first six missions, one failure and one aband
 - **The game shows a popup only for chests and Loghunt rewards, and only after the mission.** The add-item functions show
   none. A chest adds its part to a list in `MapItemMan` (+0x80, count at +0xd0, six at most) with +0xa4f140. The Loghunt
   routine returns a list of what it gave, from which +0x10158d0 makes the popup. A purchase shows nothing.
-- The popup is a menu step that needs any open window as its parent. While a window is open, +0xd61af0 runs its step
-  once per frame and keeps the window at +0x130 in the step.
+- The popup is a menu step. While a window is open, +0xd61af0 runs its step once per frame. The step keeps the window at
+  +0x130 and the window's parent at +0x50. A parent is another kind of object than a window: using a window as one
+  crashes the game.
 - That list shows in two ways: a small popup during the mission, and the large one on the results screen. Missions that
   skip that screen, like Attack the Watchpoint, never show the large one.
 - Menus are chains of steps. +0xd428b0 calls the stored function that creates the next one.
@@ -95,6 +96,8 @@ From a new game played through the first six missions, one failure and one aband
 - **Every mission shares the machines at the top.** Machine 0x7ffffffa decides the outcome. It is a win if the mission's
   own machine 7002 returns 10 or flag 5051 is on, and a failure if that returns 11 or the player's AC is destroyed. The
   garage turns 5051 off.
+- **After a win, the mission's own ending runs** (machine 7021). It can wait for events that only a normal win leads to:
+  in mission 3011 for event 2891. The wait is in state 10 of machine 0x7ffffffe, the same in every mission so far.
 - The Loghunt reward (44-141 JVLN ALPHA) again came with the payout, 9 s after the result.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
@@ -109,8 +112,7 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Does turning on flag 5051 win any mission (F2)?
-- Does the large popup open with a garage window as its parent (F1)?
+- Does the large popup open next to a garage window, with the same parent (F1)?
 - Why do enemy ACs survive F3?
 - Does the C3 set go through +0xd30840 too?
 - How does the game tell an arena win from a loss?

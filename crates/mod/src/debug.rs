@@ -1,6 +1,7 @@
 //! Testing shortcuts. Unlike the rest of this build, these change the game.
 
 use crate::log;
+use ac6rl_core::esd;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
@@ -13,6 +14,7 @@ use ac6rl_game::health::{self, Hit};
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use std::hash::{BuildHasher, Hasher, RandomState};
+use std::time::{Duration, Instant};
 
 const IN_GARAGE: u32 = 5011;
 const SORTIE_LOADING: u32 = 5084;
@@ -49,12 +51,19 @@ pub fn in_garage(flags: &Snapshot) -> bool {
 ///
 /// The state machine that decides how a mission ends is the same for all of them. It ends in a win
 /// when the mission's own part says so, or when this flag is on. The garage turns it off.
+///
+/// After that the mission's own ending runs. It can wait for something that did not happen yet, so
+/// it gets skipped if it takes too long.
 #[derive(Debug, Default)]
-pub struct Winner {
-    active: bool,
+pub enum Winner {
+    #[default]
+    Idle,
+    Asked,
+    Ending(Instant),
 }
 
 const WIN: u32 = 5051;
+const PATIENCE: Duration = Duration::from_secs(3);
 
 impl Winner {
     pub fn win(&mut self, manager: u64, flags: &Snapshot) {
@@ -62,17 +71,42 @@ impl Winner {
             log!("F2: ignored, only works during missions");
             return;
         }
-        self.active = set_flag(manager, WIN, true);
-        log!("F2: told the game to win the mission: {}", self.active);
-    }
-
-    /// Turns the flag off once it has done its work, so that it cannot win the next mission too.
-    pub fn step(&mut self, manager: u64, flags: &Snapshot) {
-        if self.active && !mission::running(flags) {
-            self.active = !set_flag(manager, WIN, false);
-            log!("F2: the mission is over, flag reset: {}", !self.active);
+        let done = set_flag(manager, WIN, true);
+        log!("F2: told the game to win the mission: {done}");
+        if done {
+            *self = Self::Asked;
         }
     }
+
+    /// `machines` is the address of `EsdRepository`.
+    pub fn step(&mut self, manager: u64, flags: &Snapshot, machines: Option<u64>) {
+        match self {
+            Self::Asked if !mission::running(flags) => {
+                // Turn it off once it has done its work, so that it cannot win the next one too.
+                let reset = set_flag(manager, WIN, false);
+                log!("F2: the mission is over, flag reset: {reset}");
+                *self = Self::Ending(Instant::now());
+            }
+            Self::Ending(_) if !mission::undecided(flags) => *self = Self::Idle,
+            Self::Ending(since) if since.elapsed() > PATIENCE => {
+                let skipped = machines.map_or(0, skip_own_ending);
+                log!("F2: the mission's own ending did not finish, skipped {skipped}");
+                *self = Self::Idle;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Changes the missions that are loaded, normally one. They are loaded anew for each sortie.
+fn skip_own_ending(repository: u64) -> usize {
+    esd::machines(&Process, repository)
+        .iter()
+        .filter(|m| m.name.starts_with("t01"))
+        .filter_map(|m| esd::skip_own_ending(&Process, m))
+        // SAFETY: gives one condition the formula of another one, which stays loaded as long.
+        .filter(|(at, change)| unsafe { Process.write(*at, change) })
+        .count()
 }
 
 fn set_flag(manager: u64, flag: u32, on: bool) -> bool {

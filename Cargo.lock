@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ac6-roguelike"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "ac6rl-core",
  "ac6rl-game",
@@ -13,14 +13,14 @@ dependencies = [
 
 [[package]]
 name = "ac6rl-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "memchr",
 ]
 
 [[package]]
 name = "ac6rl-game"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "ac6rl-core",
  "from-singleton",
@@ -219,7 +219,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "smoke-host"
-version = "0.8.0"
+version = "0.8.1"
 
 [[package]]
 name = "typenum"

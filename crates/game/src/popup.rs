@@ -1,8 +1,8 @@
 //! Shows the game's large popup for a new part, as the results screen does.
 //!
 //! Every open menu window is a step that the game runs once per frame. The popup is such a step
-//! too, and needs a parent window. So once any window is open, the popup is created with that
-//! window as its parent, and runs right after it until the player closes it.
+//! too, and needs a parent to be drawn in. So once any window is open, the popup is created with
+//! the same parent as that window, its host, and runs right after it until the player closes it.
 
 use crate::hook;
 use crate::process::Process;
@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// `u64* (Step*, u64* status, Clock*)`: does one frame's work.
 type Run = unsafe extern "system" fn(u64, *mut u64, *mut Clock, u64) -> u64;
-/// `Step** (Step** out, Window* parent, const Vector* items)`: one popup for each item.
+/// `Step** (Step** out, Parent*, const Vector* items)`: one popup for each item.
 type Create = unsafe extern "system" fn(*mut u64, u64, *const [u64; 4]) -> u64;
 
 /// Time since the last frame. The function that gets it also destroys it.
@@ -26,8 +26,10 @@ struct Clock {
     seconds: u64,
 }
 
-/// In a step: its reference count, and its window while that is open.
+/// In a step: its reference count, the parent of its window, and the window while that is open.
+/// A parent is not itself a window: it has its list of children where a window has a counter.
 const REFERENCES: u64 = 0x8;
+const PARENT: u64 = 0x50;
 const WINDOW: u64 = 0x130;
 /// In a step's table of functions.
 const RUN: u64 = 0x10;
@@ -45,7 +47,7 @@ pub enum Event {
     Refused {
         item: ItemId,
     },
-    /// The parent window closed first.
+    /// The host window closed first.
     Lost,
 }
 
@@ -58,7 +60,7 @@ struct Hook {
 #[derive(Debug)]
 struct Open {
     popup: u64,
-    /// The step of the parent window.
+    /// The step of the host window.
     host: u64,
 }
 
@@ -74,6 +76,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     open: None,
 });
 static ALLOWED: AtomicBool = AtomicBool::new(false);
+static OPEN: AtomicBool = AtomicBool::new(false);
 /// Set while the hook does its own work, which can lead back to the hook.
 static BUSY: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -90,6 +93,11 @@ pub fn announce(item: ItemId) {
 /// Whether new popups may open.
 pub fn allow(allowed: bool) {
     ALLOWED.store(allowed, Relaxed);
+}
+
+/// Whether a popup is being created or is open.
+pub fn is_open() -> bool {
+    OPEN.load(Relaxed)
 }
 
 /// Number of popups that have yet to open, and of frames in which a window was seen.
@@ -130,6 +138,7 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
         // SAFETY: the original has just written the status.
         let running = is_running(unsafe { status.read() });
         let _ = catch_unwind(AssertUnwindSafe(|| hook.frame(step, running, now)));
+        OPEN.store(state().open.is_some(), Relaxed);
         BUSY.store(false, Relaxed);
     }
     result
@@ -145,10 +154,12 @@ impl Hook {
     fn frame(&self, host: u64, running: bool, now: Clock) {
         let mut state = state();
         if state.open.is_none() && running && ALLOWED.load(Relaxed) && !state.waiting.is_empty() {
-            let Some(parent) = Process.ptr(host + WINDOW) else {
+            let window = Process.ptr(host + WINDOW);
+            let Some(parent) = window.and_then(|_| Process.ptr(host + PARENT)) else {
                 return;
             };
             let Some(item) = state.waiting.pop_front() else { return };
+            OPEN.store(true, Relaxed);
             let popup = self.create(parent, item);
             if popup == 0 {
                 return (self.observer)(Event::Refused { item });
@@ -160,7 +171,7 @@ impl Hook {
             return;
         };
         if !running {
-            // The parent may have taken the popup's window with it, so leave the popup alone.
+            // The parent may be gone, and the popup's window with it, so leave the popup alone.
             return (self.observer)(Event::Lost);
         }
         let status = tick(open.popup, now);
@@ -178,7 +189,7 @@ impl Hook {
         // A vector: its allocator, which is not used here, and its first, last and reserved end.
         let list = [0, first, first + 4, first + 4];
         let mut popup = 0;
-        // SAFETY: `install`'s caller vouches for the function. The parent is open right now.
+        // SAFETY: `install`'s caller vouches for the function. The parent has an open window right now.
         unsafe { (self.create)(&mut popup, parent, &list) };
         popup
     }
@@ -213,19 +224,19 @@ mod tests {
     const DONE: u64 = 2;
     static TICKS: AtomicU64 = AtomicU64::new(0);
     static DESTROYED: AtomicU64 = AtomicU64::new(0);
-    static PARENT: AtomicU64 = AtomicU64::new(0);
+    static GIVEN_PARENT: AtomicU64 = AtomicU64::new(0);
     static HOST_STATUS: AtomicU64 = AtomicU64::new(RUNNING);
     static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 
-    /// Runs both the parent, for which `step` has a window, and the popup, for which it has none.
+    /// Runs both the host, for which `step` has a window, and the popup, for which it has none.
     #[inline(never)]
     unsafe extern "system" fn run(step: *const u64, status: *mut u64, clock: *mut Clock) -> *mut u64 {
         // SAFETY: only called with the arrays below.
         unsafe {
             assert_eq!((*clock).seconds, 16);
             (*clock).seconds = 0;
-            let parent = step.byte_add(WINDOW as usize).read() != 0;
-            status.write(match parent {
+            let host = step.byte_add(WINDOW as usize).read() != 0;
+            status.write(match host {
                 true => HOST_STATUS.load(Relaxed),
                 false if TICKS.fetch_add(1, Relaxed) % 3 == 2 => DONE,
                 false => RUNNING,
@@ -239,7 +250,7 @@ mod tests {
     }
 
     unsafe extern "system" fn create(out: *mut u64, parent: u64, items: *const [u64; 4]) -> *mut u64 {
-        PARENT.store(parent, Relaxed);
+        GIVEN_PARENT.store(parent, Relaxed);
         // SAFETY: as above.
         unsafe {
             let [_, first, last, _] = items.read();
@@ -258,20 +269,21 @@ mod tests {
     }
 
     #[test]
-    fn a_popup_runs_along_with_its_parent() {
+    fn a_popup_runs_along_with_its_host() {
         let run_window = std::hint::black_box(run as unsafe extern "system" fn(*const u64, *mut u64, *mut Clock) -> _);
-        let mut parent = [0u64; 0x40];
-        let window = [7u64];
-        parent[WINDOW as usize / 8] = window.as_ptr() as u64;
+        let mut host = [0u64; 0x40];
+        let (window, parent) = ([7u64], [8u64]);
+        host[WINDOW as usize / 8] = window.as_ptr() as u64;
+        host[PARENT as usize / 8] = parent.as_ptr() as u64;
         let frame = || {
             let (mut status, mut clock) = (0, Clock { table: 0, seconds: 16 });
             // SAFETY: stand-ins with the layout that the hook expects.
-            unsafe { run_window(parent.as_ptr(), &mut status, &mut clock) };
+            unsafe { run_window(host.as_ptr(), &mut status, &mut clock) };
         };
         let events = || std::mem::take(&mut *EVENTS.lock().unwrap());
         let opened = |id| Event::Opened {
             item: ItemId(id),
-            parent: window.as_ptr() as u64,
+            parent: parent.as_ptr() as u64,
         };
         // SAFETY: as above.
         unsafe {
@@ -290,12 +302,14 @@ mod tests {
         announce(ItemId(6));
         frame();
         assert_eq!(events(), [opened(5)]);
-        assert_eq!(PARENT.load(Relaxed), window.as_ptr() as u64);
+        assert!(is_open());
+        assert_eq!(GIVEN_PARENT.load(Relaxed), parent.as_ptr() as u64);
         frame();
         assert_eq!((events(), DESTROYED.load(Relaxed)), (vec![], 0));
         frame();
         assert_eq!(events(), [Event::Closed { status: DONE }]);
         assert_ne!(DESTROYED.swap(0, Relaxed), 0);
+        assert!(!is_open());
 
         frame();
         assert_eq!(events(), [Event::Refused { item: ItemId(404) }]);

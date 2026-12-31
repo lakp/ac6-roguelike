@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 pub mod capture;
+pub mod crash;
 pub mod grants;
 pub mod health;
 pub mod hook;

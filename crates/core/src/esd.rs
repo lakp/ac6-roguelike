@@ -34,6 +34,48 @@ pub struct Machine {
     pub size: usize,
 }
 
+/// A group and a state that all missions have. Here the machine that runs the mission waits until
+/// the mission's own ending, which follows a win, is over.
+const TOP: u64 = 0x7FFF_FFFE;
+const OWN_ENDING: u64 = 10;
+/// Sizes, and where they have the table of states, and the first condition's pointer.
+const GROUP: u64 = 0x20;
+const STATE: u64 = 0x48;
+const STATES: u64 = 0x08;
+const STATE_COUNT: u64 = 0x10;
+const CONDITIONS: u64 = 0x08;
+/// In a condition: those to check once it is true, and the pointer and length of its formula.
+const THEN: u64 = 0x18;
+const FORMULA: u64 = 0x28;
+/// The formulas "the machine called here has ended", and "1", which is always true.
+const HAS_ENDED: [u8; 4] = [0xB9, 0xBA, 0x96, 0xA1];
+const ALWAYS: [u8; 2] = [0x41, 0xA1];
+
+/// The change that makes a mission go on without waiting for its own ending: where, and what to
+/// write there. `None` if the machine is not built as expected.
+pub fn skip_own_ending(mem: &impl Memory, machine: &Machine) -> Option<(u64, [u8; 16])> {
+    const MOST: i32 = 0x400;
+    let find = |table: u64, count: u64, size: u64, id: u64| {
+        let count = mem.i32(count).filter(|n| (1..=MOST).contains(n))?;
+        let table = mem.ptr(table)?;
+        (0..count as u64)
+            .map(|i| table + size * i)
+            .find(|at| mem.u64(*at) == Some(id))
+    };
+    let head = machine.address;
+    let group = find(head + GROUPS as u64, head + GROUP_COUNT as u64, GROUP, TOP)?;
+    let state = find(group + STATES, group + STATE_COUNT, STATE, OWN_ENDING)?;
+    let wait = mem.ptr(mem.ptr(state + CONDITIONS)?)?;
+    let then = mem.ptr(mem.ptr(wait + THEN)?)?;
+    let is = |condition: u64, formula: &[u8]| {
+        let text = mem.ptr(condition + FORMULA).and_then(|f| mem.bytes(f, formula.len()));
+        text.as_deref() == Some(formula) && mem.u64(condition + FORMULA + 8) == Some(formula.len() as u64)
+    };
+    (is(wait, &HAS_ENDED) && is(then, &ALWAYS)).then_some(())?;
+    let always = mem.bytes(then + FORMULA, 16)?;
+    Some((wait + FORMULA, always.try_into().ok()?))
+}
+
 /// Every state machine that is loaded.
 pub fn machines(mem: &impl Memory, repository: u64) -> Vec<Machine> {
     let mut out = Vec::new();
@@ -114,6 +156,36 @@ mod tests {
         m.put(0x700 + LAST, &0u64.to_le_bytes());
         assert!(machines(&m, BASE).is_empty());
         assert!(machines(&FakeMemory::new(0x1000), BASE).is_empty());
+    }
+
+    #[test]
+    fn finds_the_wait_for_a_missions_own_ending() {
+        let mut m = FakeMemory::new(0x1000);
+        let machine = Machine {
+            name: "t010890000".into(),
+            address: BASE,
+            size: 0x1000,
+        };
+        m.put_ptr(GROUPS, 0x100);
+        m.put_i32(GROUP_COUNT, 2);
+        m.put(0x120, &TOP.to_le_bytes());
+        m.put_ptr(0x128, 0x200);
+        m.put_i32(0x130, 3);
+        m.put_i32(0x290, OWN_ENDING as i32); // third state
+        m.put_ptr(0x298, 0x300);
+        m.put_ptr(0x300, 0x400);
+        m.put_ptr(0x418, 0x500);
+        m.put_ptr(0x500, 0x600);
+        for (condition, formula) in [(0x400, &HAS_ENDED[..]), (0x600, &ALWAYS[..])] {
+            m.put_ptr(condition + 0x28, condition + 0x40);
+            m.put_i32(condition + 0x30, formula.len() as i32);
+            m.put(condition + 0x40, formula);
+        }
+        let (at, change) = skip_own_ending(&m, &machine).unwrap();
+        assert_eq!(at, BASE + 0x428);
+        assert_eq!(change, m.0[0x628..0x638]);
+        m.put(0x428, &change);
+        assert_eq!(skip_own_ending(&m, &machine), None, "done already");
     }
 
     #[test]

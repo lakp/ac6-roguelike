@@ -11,6 +11,7 @@ use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
+use ac6rl_game::crash::{self, Fault};
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::locate::{
     self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY,
@@ -206,6 +207,8 @@ fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeS
         None => log!("{CREATE_STEP} hook: skipped, the function was not found with certainty"),
     }
     install_popup(module, found);
+    let (game, saver) = (module.clone(), Arc::clone(&code));
+    crash::observe(move |fault| log_fault(&game, &saver, &fault));
     for (name, layer) in [
         (ADD_ITEM, Layer::AddItem),
         (ANNOUNCE_ITEM, Layer::AddItemAnnounced),
@@ -223,6 +226,46 @@ fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeS
         match unsafe { grants::observe(layer, target, observer) } {
             Ok(()) => log!("{name} hook: installed"),
             Err(e) => log!("{name} hook: failed, {e}"),
+        }
+    }
+}
+
+/// Logs a fault in the game's code, and saves the code around it.
+fn log_fault(game: &GameModule, code: &Mutex<CodeSaver>, fault: &Fault) {
+    let place = |a: u64| match game.contains(a) {
+        true => format!("+{:#x}", game.rva(a)),
+        false => format!("{a:x}"),
+    };
+    log!(
+        "FAULT at {} accessing {:x}, {}",
+        place(fault.code),
+        fault.data,
+        if fault.during_popup {
+            "with a popup open"
+        } else {
+            "which may be harmless"
+        }
+    );
+    let registers: Vec<_> = fault
+        .registers
+        .iter()
+        .map(|(n, v)| format!("{n}={}", describe(game, *v)))
+        .collect();
+    log!("  {}", registers.join(", "));
+    let callers: Vec<_> = fault
+        .stack
+        .iter()
+        .copied()
+        .filter(|a| game.is_code(*a))
+        .take(24)
+        .collect();
+    log!(
+        "  stack: {}",
+        callers.iter().map(|c| place(*c)).collect::<Vec<_>>().join(" < ")
+    );
+    if let Ok(mut code) = code.try_lock() {
+        for at in std::iter::once(fault.code).chain(callers).filter(|a| game.is_code(*a)) {
+            code.save(game, at, 0);
         }
     }
 }
@@ -249,7 +292,7 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>) {
         popup::Event::Opened { item, parent } => log!("POPUP opened for {item} in {}", describe(&game, parent)),
         popup::Event::Closed { status } => log!("POPUP closed, status {status:#x}"),
         popup::Event::Refused { item } => log!("POPUP refused by the game for {item}"),
-        popup::Event::Lost => log!("POPUP lost, its parent window closed"),
+        popup::Event::Lost => log!("POPUP lost, its host window closed"),
     };
     // SAFETY: each pattern identified one place, inside the game's code.
     match unsafe { popup::install(run, create, observer) } {
@@ -615,7 +658,8 @@ impl Watcher {
             }
         }
         if let Some(manager) = self.event_flag_man() {
-            self.winner.step(manager, &now);
+            let machines = self.instance(&["EsdRepository"], None);
+            self.winner.step(manager, &now, machines);
         }
         self.flags = Some(now);
     }

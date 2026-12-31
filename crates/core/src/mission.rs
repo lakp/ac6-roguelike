@@ -13,6 +13,7 @@ const PER_MISSION: u32 = 10_000;
 const STARTED: u32 = 5401;
 const OBJECTIVE_MET: u32 = 5402;
 const WON: u32 = 5403;
+const LOST: u32 = 5413;
 
 /// Name of a flag from the shared range.
 pub fn label(flag: u32) -> Option<&'static str> {
@@ -25,7 +26,7 @@ pub fn label(flag: u32) -> Option<&'static str> {
         WON => "mission: result success",
         5404 => "mission: success debriefing over",
         5405 => "mission: success ending over",
-        5413 => "mission: result failure",
+        LOST => "mission: result failure",
         5414 => "mission: FAILED",
         5415 => "mission: failure ending over",
         5424 => "mission: success screen",
@@ -36,12 +37,21 @@ pub fn label(flag: u32) -> Option<&'static str> {
 
 /// Whether the player has control in a mission whose objective is not met yet.
 pub fn running(flags: &Snapshot) -> bool {
-    let started = |f: &u32| *f >= FIRST && f % PER_MISSION == STARTED;
+    any(flags, STARTED, &[OBJECTIVE_MET])
+}
+
+/// Whether a mission is over, but not yet won or lost.
+pub fn undecided(flags: &Snapshot) -> bool {
+    any(flags, OBJECTIVE_MET, &[WON, LOST])
+}
+
+/// Whether any mission has the flag of one event on, and those of the others off.
+fn any(flags: &Snapshot, on: u32, off: &[u32]) -> bool {
     flags
         .set_flags()
         .iter()
-        .filter(|f| started(f))
-        .any(|f| !flags.is_set(f - STARTED + OBJECTIVE_MET))
+        .filter(|f| **f >= FIRST && **f % PER_MISSION == on)
+        .any(|f| off.iter().all(|event| !flags.is_set(f - on + event)))
 }
 
 #[cfg(test)]
@@ -61,5 +71,14 @@ mod tests {
         assert!(running(&[2_102_605_401]));
         assert!(!running(&[2_102_605_401, 2_102_605_402]));
         assert!(!running(&[3400, 2_106_002_000]), "garage");
+    }
+
+    #[test]
+    fn a_mission_is_undecided_until_its_result() {
+        let undecided = |events: &[u32]| undecided(&Snapshot::of(events));
+        assert!(!undecided(&[2_108_905_401]));
+        assert!(undecided(&[2_108_905_401, 2_108_905_402]));
+        assert!(!undecided(&[2_108_905_402, 2_108_905_403]));
+        assert!(!undecided(&[2_108_905_402, 2_108_905_413]));
     }
 }
