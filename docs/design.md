@@ -8,7 +8,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **First garage visit:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
   AG-J-098 JOSO) and one random weapon.
 - **Mission cleared** (built in 0.9.0)**:** random parts the player does not own, one by default, announced in the garage with the game's large popup.
-- **Arena wins** give no part.
+- **Arena wins** give no part, unless the ini says otherwise.
 - **Never unlocked:** shop, training, mission replay.
 - **Loghunt rewards and chests that contain parts:** replaced with random parts, as many as the ini says. 0 gives none.
   Chests holding anything else are untouched.
@@ -92,31 +92,50 @@ Simulated for 36 rewards of one part each. The choices per slot at the end inclu
 | 40/35/25, `balance_slots = false` | 15 | 4.1 | 4.0 | 75% |
 | 40/35/25, `balance_slots = true` | 15 | 4.2 | 4.0 | 11% |
 
-## Planned: chests and Loghunt rewards
+## Planned: chests, Loghunt rewards and the arena
 
 ```ini
 ; Random parts for each chest that holds a part. Any whole number; 0 leaves these chests empty.
 parts_per_chest = 1
 ; Random parts for each Loghunt reward that is a part. Any whole number; 0 gives none.
 parts_per_loghunt_reward = 1
+; Random parts for each arena win. Any whole number; 0 gives none.
+parts_per_arena_win = 0
 ```
 
-Both go under `[rewards]` and use the same odds and balancing as missions.
+All go under `[rewards]` and use the same odds and balancing as missions.
 
-- The original part never enters the inventory. Anything that is not a part stays as it is, as would VE-60SNA.
-- The random parts are added when the game would add the original: as the chest opens, or during the mission's results.
-  Their large popups show on the next visit to the garage, along with those for the mission. The game's own popup for the
-  original part does not show, so opening such a chest shows no message during the mission.
-- **Chests are filtered at +0xa4c290** `(MapItemMan*, const Lot*, ...)`, which hands out what a chest holds. `Lot` is a
-  count and up to six entries of 12 bytes, item first. The hook passes on a copy without the parts. Filtering later, at
-  +0xa4add0, is worse: the game notes the original for its popup if the call succeeds, and drops the part on the ground if
-  it fails.
-- **Loghunt rewards are filtered at +0xd2ecb0** `bool (const int* item, int count)`, called only by the reward routine at
-  +0x436480. Returning false keeps the original out of the popup. +0xd30730 is too late: the game skips it when the player
-  can hold no more of a part, and the mod uses it too.
-- **To check in the game:** how the reward routine knows that a reward was given (+0x438540 decides, not recorded yet). If
-  it looks for the part in the inventory, it would give the replacement again after every mission. The build has to log
-  this, and give one replacement per reward and session until it is known.
+| | Parts arrive | Popup |
+|---|---|---|
+| Chest | As the chest opens | The game's own: small as it opens, large on the results screen |
+| Loghunt | During the results | Large, on arrival in the garage |
+| Arena | On arrival in the garage | Large, right then |
+
+**Chests.** +0xa4c290 `(MapItemMan*, const Lot*, ...)` hands out what a chest holds. `Lot` is a count and up to six
+entries of 12 bytes, item first. The hook passes on a copy in which random parts take the place of the original part, so
+the game adds them itself and both of its popups name them. Anything that is not a part stays as it is, as would VE-60SNA.
+
+- With 0, the part is left out of the copy: nothing is added or shown.
+- A lot and the game's list of popups hold six entries. The mod adds any further parts itself, with popups in the garage.
+- A mission that skips the results screen (flag +5424 never comes on) shows no large popup. The mod then shows it in the
+  garage.
+- Filtering later, at +0xa4add0, does not work: the game has already noted the original for its popup.
+
+**Loghunt rewards.** +0xd2ecb0 `bool (const int* item, int count)` is called only by the reward routine at +0x436480.
+Returning false keeps the original out of the inventory and the popup. +0xd30730 is too late: the game skips it when the
+player can hold no more of a part, and the mod uses it too.
+
+**Arena wins.** `ArenaParam` has a reward for the first win and one for rematches, and none for losing. So a fight (row
+94xx) in which the COAM earned (`PlayerGameData` +0x78) go up is a win. This needs no hook. Rematches count as well: arena
+progress survives a death by default, so counting only first wins would leave nothing to win in later runs.
+
+**To check in the game:**
+
+- Whether a lost fight really pays nothing. Two fights were recorded, and both paid (35,000 and 37,000 COAM) and set the
+  same flags. If it holds, a fight without a payout is also the sign of an arena loss, which counts as a death.
+- How the reward routine knows that a Loghunt reward was given (+0x438540 decides, not recorded yet). If it looks for the
+  part in the inventory, it would give the replacement again after every mission. The build has to log this, and give one
+  replacement per reward and session until it is known.
 
 ## Confirmed on 1.09.1
 
@@ -207,6 +226,6 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- How does the game tell an arena win from a loss?
+- Does a lost arena fight pay nothing? See the plan for arena wins.
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
 - Does the game remove C3 parts from players without the DLC?
