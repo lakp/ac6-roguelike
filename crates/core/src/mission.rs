@@ -6,6 +6,7 @@
 //! flags: setting them by hand changes nothing.
 
 use crate::flags::Snapshot;
+use crate::start::FIRST_MISSION;
 
 const FIRST: u32 = 2_100_000_000;
 const PER_MISSION: u32 = 10_000;
@@ -57,7 +58,8 @@ pub fn results(flags: &Snapshot) -> bool {
     any(flags, SUCCESS_SCREEN, &[])
 }
 
-/// Counts the story missions won, each of which earns a reward.
+/// Counts the story missions won. Each earns a reward, except the first: after that one the player
+/// gets a random weapon instead.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Earned {
     /// Rewards to hand out on the next visit to the garage. Some missions follow another directly.
@@ -80,7 +82,7 @@ impl Earned {
         // A save can be loaded with the flag of its last win still on.
         let new = won.is_some() && won != self.counted && STORY.contains(&row);
         self.counted = won;
-        self.rewards += u32::from(new);
+        self.rewards += u32::from(new && row != FIRST_MISSION);
         new
     }
 }
@@ -135,6 +137,18 @@ mod tests {
         assert_eq!(update(9001, &[]), (false, 2));
         assert_eq!(update(4200, &[2_108_605_403]), (true, 3), "the same mission again");
         assert_eq!(update(-1, &[]), (false, 0), "title screen");
+    }
+
+    #[test]
+    fn the_first_mission_earns_nothing() {
+        let mut earned = Earned::default();
+        assert!(
+            earned.update(FIRST_MISSION, &Snapshot::of(&[2_100_105_403])),
+            "still a win"
+        );
+        assert_eq!(earned.rewards, 0);
+        assert!(earned.update(2020, &Snapshot::of(&[2_100_205_403])));
+        assert_eq!(earned.rewards, 1);
     }
 
     #[test]

@@ -6,7 +6,7 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
 **Current state: testing build.** These rules of [docs/design.md](docs/design.md) work:
 
 - A new game starts with the JAILBREAK frame. The first visit to the garage swaps all weapons for a random one.
-- Winning a story mission gives a random part you do not own, with a popup in the garage. The number of parts and the
+- Winning a story mission, other than the first, gives a random part you do not own, with a popup in the garage. The number of parts and the
   odds for weapons, frame parts and internals are set under `[rewards]` in `ac6-roguelike.ini`.
 - Chests, Loghunt rewards and arena rewards that hold a part give random parts instead. How many is set in the same
   place.
@@ -38,7 +38,7 @@ disable_arxan = true
 |---|---|
 | **F1** | Awards a random part you do not own, in the garage or during a mission. Its popup shows in the garage |
 | **F2** | Wins the current mission, once you have control of your AC |
-| **F3** | Toggles enemies that die in one hit. Press it in the garage, before you sortie. Allies die in one hit too |
+| **F3** | Toggles enemies that die in one hit. Allies die in one hit too |
 | **F9** | Adds a numbered marker to the log, along with everything currently known |
 
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as

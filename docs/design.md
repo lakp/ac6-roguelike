@@ -6,8 +6,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 
 - **Start** (built in 0.12.0)**:** the FINDER EYE / ORBITER / TOOL ARM / CRAWLER starter frame is replaced with JAILBREAK.
 - **First garage visit** (built in 0.12.0)**:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
-  AG-J-098 JOSO) and one random weapon.
-- **Mission cleared** (built in 0.9.0)**:** random parts the player does not own, one by default, announced in the garage with the game's large popup.
+  AG-J-098 JOSO) and one random weapon, and nothing else. Illegal Entry gives no reward of its own.
+- **Mission cleared** (built in 0.9.0)**:** for every mission but Illegal Entry, random parts the player does not own, one by default, announced in the garage with the game's large popup.
 - **Arena wins** give no part, except for the five opponents that give one in the unmodded game. Those give random parts,
   as many as the ini says, once each.
 - **Never unlocked:** shop, training, mission replay.
@@ -161,16 +161,18 @@ The routine for Loghunt rewards also gives six parts for beating an arena oppone
 
 - **Once per opponent:** the garage's state machine turns the flag on when it is off and the opponent has been beaten,
   just like the flags for ranks. The mod goes by it in the same way. Ayre's two parts count as one reward.
-- **Popup:** on the results screen if the routine runs before the flag comes on. If not, in the garage, like ranks reached
-  in a mission without a results screen. Which one it is after an arena fight is not known yet.
-- **To check in the game:** that the flags come on after the win, and that NG+ keeps them like those for ranks.
+- **Popup:** on the results screen after the fight. The routine runs there, about 20 s before the flag comes on in the
+  garage.
+- **Confirmed with 0.12.0:** Freud gave 1, 0 and 2 parts as set, and nothing in a rematch or after a restart. The other
+  four opponents work the same way but were not fought.
+- **To check in the game:** that NG+ keeps the flags like those for ranks.
 
 ## The start of a new game (built in 0.12.0)
 
 **What the unmodded game does.** Its reset routine, +0x47e840 `(int mode, PlayerGameData*, int row)`, takes the start from a
 row of `CharaInitParam`. The row has a column for each part, but also one for a stored AC design (+0xa8). If that is not
 -1, the design counts and the columns do not. `MissionParam` +0x11c can lend the player an AC for one mission: 2010
-(Illegal Entry) lends row 30000020, a copy of the starting AC, and 4200 lends 30000000. Apart from training, no other
+(Illegal Entry) lends row 30000020, the same that a new game starts from, and 4200 lends 30000000. Apart from training, no other
 mission does.
 
 **What the mod does.**
@@ -181,8 +183,7 @@ mission does.
 2. The routine first runs about 6 s after launch, before the title screen, so this hook goes in as soon as the game's
    window is there. The others follow after `startup_delay_ms`.
 3. When the garage's menu opens after the first mission, the weapon slots of the AC are emptied with +0x46e9f0, and half
-   a second later the weapons are removed with +0x475150. Then a random weapon is added. The reward for the mission
-   follows.
+   a second later the weapons are removed with +0x475150. Then a random weapon is added.
 
 **Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame is not
 where it must be. A weapon that is still on the AC stays. Hidden weapons are left alone.
@@ -190,7 +191,8 @@ where it must be. A weapon that is still on the AC stays. Hidden weapons are lef
 **When the swap is due.** Mission 2010 was won for the first time, or flag 3400 came on, both only in the first
 playthrough. After quitting in between, it is due if the player owns exactly the start kit.
 
-**To check in the game:** that the AC in the garage looks right after the swap, and that its paint and name are as usual.
+**Confirmed with 0.12.0** in a new game, from the start to the garage after the second mission: the frame was JAILBREAK,
+the three weapons were removed and the game went on as usual.
 
 ## Confirmed on 1.09.1
 

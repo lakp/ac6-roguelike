@@ -63,7 +63,7 @@ pub struct Change {
 /// the game takes the start from. Changes made before are left out.
 ///
 /// A row can refer to a stored AC design, which then counts instead of the row's own parts. The
-/// first mission also lends the player an AC, a copy of the one at the start.
+/// first mission also lends the player an AC, from the same row.
 pub fn changes(mem: &impl Memory, tables: &Tables, row: u32) -> Result<Vec<Change>, String> {
     const DESIGN: u64 = 0xA8;
     const LENT_AC: u64 = 0x11C;

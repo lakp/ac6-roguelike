@@ -13,7 +13,7 @@ pub struct Config {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rewards {
-    /// Parts for each story mission won.
+    /// Parts for each story mission won, except the first.
     pub parts_per_mission: u32,
     /// For each chest with a part in it.
     pub parts_per_chest: u32,
