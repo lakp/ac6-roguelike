@@ -206,24 +206,62 @@ mod host {
         "pop rbp",
         "ret",
         ".seh_endproc",
-        // extern "system" fn(item: *const i32, quantity: i32) -> bool, and the code that calls it.
+        // The functions for Loghunt rewards, and code that calls them like the game's.
         ".p2align 4",
-        ".globl give_loghunt",
-        ".seh_proc give_loghunt",
-        "give_loghunt:",
+        ".globl loghunt_rewards",
+        ".seh_proc loghunt_rewards",
+        "loghunt_rewards:",
         "sub rsp, 0x28",
         ".seh_stackalloc 0x28",
         ".seh_endprologue",
-        "call {add_item}",
-        "mov eax, 1",
+        "call {on_rewards}",
         "add rsp, 0x28",
         "ret",
         ".seh_endproc",
+        ".p2align 4",
+        ".globl loghunt_state",
+        ".seh_proc loghunt_state",
+        "loghunt_state:",
+        "sub rsp, 0x28",
+        ".seh_stackalloc 0x28",
+        ".seh_endprologue",
+        "call {on_state}",
+        "add rsp, 0x28",
+        "ret",
+        ".seh_endproc",
+        ".p2align 4",
+        ".globl loghunt_grow",
+        ".seh_proc loghunt_grow",
+        "loghunt_grow:",
+        "sub rsp, 0x28",
+        ".seh_stackalloc 0x28",
+        ".seh_endprologue",
+        "call {on_grow}",
+        "add rsp, 0x28",
+        "ret",
+        ".seh_endproc",
+        ".globl results_site",
+        "results_site:",
+        ".byte 0x48, 0x8B, 0x48, 0x40",
+        "call loghunt_rewards",
+        ".byte 0x90, 0x48, 0x8D, 0x54, 0x24, 0x30, 0x48, 0x8B, 0x4B, 0x08",
+        "call loghunt_grow",
+        ".byte 0x4C, 0x8D, 0x44, 0x24, 0x30, 0x48, 0x8B, 0x13, 0x48, 0x8B, 0xCF",
+        "call loghunt_grow",
+        ".byte 0xC3",
         ".globl loghunt_site",
         "loghunt_site:",
+        ".byte 0x48, 0x8D, 0x55, 0x50, 0x49, 0x8B, 0xCF",
+        "call loghunt_state",
+        ".byte 0x83, 0xF8, 0x01, 0x0F, 0x85, 0, 0, 0, 0, 0x48, 0x8D, 0x45, 0x50, 0x48, 0x89, 0x45, 0x58",
         ".byte 0x8B, 0x45, 0x40, 0x89, 0x45, 0x50, 0xBA, 1, 0, 0, 0, 0x48, 0x8D, 0x4D, 0x50",
-        "call give_loghunt",
-        ".byte 0x84, 0xC0, 0x0F, 0x84, 0, 0, 0, 0, 0xC3",
+        "call add_item",
+        ".byte 0x84, 0xC0, 0x0F, 0x84, 0, 0, 0, 0, 0x49, 0x8B, 0x46, 0x10, 0x48, 0x8D, 0x4D, 0x40",
+        ".byte 0x48, 0x3B, 0xC8, 0x73, 0x47, 0x49, 0x8B, 0x4E, 0x08, 0x48, 0x8D, 0x55, 0x40, 0x48, 0x3B, 0xCA",
+        ".byte 0x77, 0x3A, 0x48, 0x8D, 0x75, 0x40, 0x48, 0x2B, 0xF1, 0x48, 0xC1, 0xFE, 0x02",
+        ".byte 0x49, 0x3B, 0x46, 0x18, 0x75, 0x0D, 0xBA, 1, 0, 0, 0, 0x49, 0x8B, 0xCE",
+        "call loghunt_grow",
+        ".byte 0xC3",
         // int (inventory, const u32* handle, int quantity, ...): returns the quantity.
         ".globl new_entry",
         ".seh_proc new_entry",
@@ -265,6 +303,9 @@ mod host {
         announced = sym on_announced,
         command_item = sym command_item,
         on_lot = sym on_lot,
+        on_rewards = sym on_rewards,
+        on_state = sym on_state,
+        on_grow = sym on_grow,
     );
 
     unsafe extern "system" {
@@ -277,8 +318,11 @@ mod host {
         fn reset_player();
         fn chest_site();
         fn empty_chest(manager: *const u8, lot: *const Lot);
-        fn give_loghunt(item: *const i32, quantity: i32) -> u8;
+        fn loghunt_rewards(items: &[i32; 2], out: &mut List) -> *mut List;
+        fn loghunt_state(items: &[i32; 2], item: *const i32) -> i32;
+        fn loghunt_grow(list: &mut List, more: usize);
         fn loghunt_site();
+        fn results_site();
         fn add_from_chest(item: *const i32, quantity: i32) -> i32;
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
         fn VirtualProtect(at: *mut c_void, size: usize, protection: u32, old: *mut u32) -> i32;
@@ -376,6 +420,64 @@ mod host {
     /// Handles commands, through a table of functions like the game's.
     #[repr(C)]
     struct Handler(&'static HandlerTable);
+
+    /// The game's list of numbers.
+    #[repr(C)]
+    struct List {
+        allocator: usize,
+        begin: *mut i32,
+        end: *mut i32,
+        capacity: *mut i32,
+    }
+
+    impl List {
+        fn items(&self) -> &[i32] {
+            match self.begin.is_null() {
+                true => &[],
+                false => unsafe { std::slice::from_raw_parts(self.begin, self.end.offset_from(self.begin) as usize) },
+            }
+        }
+    }
+
+    /// Goes through both rewards like the game, which gives those that are due.
+    extern "system" fn on_rewards(items: &[i32; 2], out: &mut List) -> *mut List {
+        let none = std::ptr::null_mut();
+        (out.begin, out.end, out.capacity) = (none, none, none);
+        for item in items {
+            unsafe {
+                if loghunt_state(items, item) == 1 {
+                    on_add_item(item, 1);
+                    loghunt_grow(out, 1);
+                    out.end.write(*item);
+                    out.end = out.end.add(1);
+                }
+            }
+        }
+        out
+    }
+
+    extern "system" fn on_state(_: &[i32; 2], _: *const i32) -> i32 {
+        1
+    }
+
+    extern "system" fn on_grow(list: &mut List, more: usize) {
+        let mut items = list.items().to_vec();
+        let used = items.len();
+        items.resize(used + more, 0);
+        let items = Box::leak(items.into_boxed_slice()).as_mut_ptr_range();
+        (list.begin, list.end, list.capacity) = (items.start, unsafe { items.start.add(used) }, items.end);
+    }
+
+    fn results(items: &[i32; 2]) -> Vec<i32> {
+        let null = std::ptr::null_mut();
+        let mut list = List {
+            allocator: 0,
+            begin: null,
+            end: null,
+            capacity: null,
+        };
+        unsafe { (*loghunt_rewards(items, &mut list)).items().to_vec() }
+    }
 
     #[repr(C)]
     struct HandlerTable {
@@ -489,6 +591,7 @@ mod host {
             reset_player as *const (),
             chest_site as *const (),
             loghunt_site as *const (),
+            results_site as *const (),
             check_site as *const (),
         ));
         let chest_function = add_from_chest as *mut u8;
@@ -569,7 +672,7 @@ mod host {
             "the hook must pass the chest's item through"
         );
 
-        // The ini asks for seven frame parts for each chest, and for one Loghunt reward.
+        // The ini asks for seven frame parts for each chest, and three for each Loghunt reward.
         let (combat_log, nebula) = (0x40C6_B308, 10_150_200);
         assert_eq!(open_chest(&[combat_log]).1[0][0], combat_log);
         assert_eq!(open_chest(&[sna.1]).1[0][0], sna.1);
@@ -580,13 +683,16 @@ mod host {
         assert_eq!(frames.count(), 5, "the chest must give frame parts: {entries:x?}");
         assert!(granted().0 < 0, "the others are given as rewards");
 
-        assert_eq!(unsafe { give_loghunt(&combat_log, 1) }, 1);
-        assert_eq!(granted(), (combat_log, 1), "other Loghunt rewards are given");
-        assert_eq!(unsafe { give_loghunt(&nebula, 1) }, 0, "no popup for the original");
-        assert!(granted().0 < 0, "a random part is given instead");
-        assert_eq!(unsafe { give_loghunt(&combat_log, 1) }, 1);
-        assert_eq!(unsafe { give_loghunt(&nebula, 1) }, 0);
-        assert_eq!(granted(), (combat_log, 1), "only once for each reward");
+        let shown = results(&[combat_log, nebula]);
+        assert_eq!((shown.len(), shown[0]), (4, combat_log), "other rewards stay");
+        assert!(shown[1..].iter().all(|i| i >> 28 == 1), "random parts: {shown:x?}");
+        assert_eq!(granted(), (-shown[3], 1), "they are given as rewards");
+        assert_eq!(
+            results(&[combat_log, nebula]),
+            [combat_log],
+            "only once for each reward"
+        );
+        assert_eq!(results(&[sna.1, sna.1]), [sna.1; 2], "VE-60SNA is given as usual");
         unsafe { add_from_chest(&chest_item, 1) };
 
         // F2 turns on 5051 until the mission's objective counts as met.

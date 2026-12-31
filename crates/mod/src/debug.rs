@@ -4,6 +4,7 @@ use crate::log;
 use ac6rl_core::esd::{self, Wait};
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
+use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
@@ -13,7 +14,6 @@ use ac6rl_game::grants;
 use ac6rl_game::health::{self, Hit};
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
-use std::collections::BTreeSet;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{Duration, Instant};
 
@@ -43,19 +43,26 @@ impl Award {
     /// The same with several parts, for a caller that knows the player is in the garage. Stops when
     /// there are none left. `why` is for the log.
     pub fn give_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) {
-        let mut added = BTreeSet::new();
+        for part in self.add_random(why, inventory, odds, parts) {
+            popup::announce(part);
+        }
+    }
+
+    /// The same without popups. Returns the parts.
+    pub fn add_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) -> Vec<ItemId> {
+        let mut added = Vec::new();
         for _ in 0..parts {
             let owned = |p| inventory.items.contains_key(&p) || added.contains(&p);
             let Some(part) = pool::draw(owned, odds, random) else {
                 log!("{why}: no part left that the player does not own");
-                return;
+                break;
             };
             log!("{why}: adding {part}");
             // SAFETY: the caller found it by its code, and the player is where it works.
             unsafe { grants::give(self.0, part) };
-            popup::announce(part);
-            added.insert(part);
+            added.push(part);
         }
+        added
     }
 }
 

@@ -24,8 +24,12 @@ pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
 pub const ADD_FROM_CHEST: &str = "AddFromChest";
 /// Hands out what a chest holds.
 pub const EMPTY_CHEST: &str = "EmptyChest";
-/// Gives the player a Loghunt reward.
-pub const GIVE_LOGHUNT: &str = "GiveLoghuntReward";
+/// Goes through the Loghunt rewards during the results, and gives those that are due.
+pub const GIVE_LOGHUNT: &str = "GiveLoghuntRewards";
+/// Tells whether a Loghunt reward is due.
+pub const LOGHUNT_STATE: &str = "LoghuntRewardState";
+/// Makes room in the list of Loghunt rewards.
+pub const LOGHUNT_GROW: &str = "GrowLoghuntList";
 /// Gives the player a part at a fixed point in the story.
 pub const GIVE_FIXED: &str = "GiveFixedPart";
 /// Makes the menu step that shows large popups for new parts.
@@ -86,11 +90,26 @@ const SITES: &[Site] = &[
                   49 89 5B 08",
         resolve: Resolve::At(0),
     },
-    // A call in the routine that goes through the Loghunt rewards.
+    // A call in the results screen's function for Loghunt rewards.
     Site {
         name: GIVE_LOGHUNT,
-        pattern: "8B 45 40 89 45 50 BA 01 00 00 00 48 8D 4D 50 E8 ?? ?? ?? ?? 84 C0 0F 84",
-        resolve: Resolve::Relative(16, 20),
+        pattern: "48 8B 48 40 E8 ?? ?? ?? ?? 90 48 8D 54 24 30 48 8B 4B 08 E8 ?? ?? ?? ?? 4C 8D 44 24 30 48 8B 13 \
+                  48 8B CF E8",
+        resolve: Resolve::Relative(5, 9),
+    },
+    // Two calls in the function that goes through them.
+    Site {
+        name: LOGHUNT_STATE,
+        pattern: "48 8D 55 50 49 8B CF E8 ?? ?? ?? ?? 83 F8 01 0F 85 ?? ?? ?? ?? 48 8D 45 50 48 89 45 58 \
+                  8B 45 40 89 45 50 BA 01 00 00 00 48 8D 4D 50 E8",
+        resolve: Resolve::Relative(8, 12),
+    },
+    Site {
+        name: LOGHUNT_GROW,
+        pattern: "8B 45 40 89 45 50 BA 01 00 00 00 48 8D 4D 50 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? \
+                  49 8B 46 10 48 8D 4D 40 48 3B C8 73 47 49 8B 4E 08 48 8D 55 40 48 3B CA 77 3A 48 8D 75 40 \
+                  48 2B F1 48 C1 FE 02 49 3B 46 18 75 0D BA 01 00 00 00 49 8B CE E8",
+        resolve: Resolve::Relative(80, 84),
     },
     Site {
         name: GIVE_FIXED,
@@ -98,7 +117,7 @@ const SITES: &[Site] = &[
                   48 8B 05 ?? ?? ?? ?? 48 8B 70 40 48 85 F6 0F 84 ?? ?? ?? ?? 48 8D 44 24 60",
         resolve: Resolve::At(0),
     },
-    // A call in the results screen's function for Loghunt rewards.
+    // Another call in the results screen's function for Loghunt rewards.
     Site {
         name: REWARD_POPUP,
         pattern: "48 8D 54 24 30 48 8B 4B 08 E8 ?? ?? ?? ?? 4C 8D 44 24 30 48 8B 13 48 8B CF E8",

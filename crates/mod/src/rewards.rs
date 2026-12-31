@@ -3,15 +3,18 @@
 use crate::debug::{Award, random};
 use crate::log;
 use ac6rl_core::config::Rewards;
+use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
+use ac6rl_core::loghunt::{Given, Ranks, Reached};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::pool;
 use ac6rl_game::chest::{self, After};
-use ac6rl_game::grants::{self, Grant};
+use ac6rl_game::loghunt::{self, Changes, Functions};
+use ac6rl_game::popup;
 use ac6rl_game::process::Process;
-use std::collections::BTreeSet;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// Parts from chests for which the results screen has not shown the large popup.
 static UNSHOWN: Mutex<Vec<ItemId>> = Mutex::new(Vec::new());
@@ -76,25 +79,83 @@ impl Giver {
     }
 
     /// # Safety
-    /// `address` must be that of the function that gives a Loghunt reward.
-    pub unsafe fn replace_loghunt(self, address: u64) -> Result<(), String> {
-        // How the game knows that it gave a reward is not known, so give each only once.
-        let given = Mutex::new(BTreeSet::new());
-        let allow = move |item| {
-            if !pool::is_replaced(item) {
-                log!("LOGHUNT {item}: allowed");
-                return true;
+    /// The addresses must be those of the functions that `Functions` describes. `flags` must be where
+    /// the game keeps the pointer to `EventFlagMan`.
+    pub unsafe fn replace_loghunt(self, functions: Functions, flags: u64) -> Result<(), String> {
+        let give = move |reached: &[Reached]| {
+            let is_set = |flag| {
+                let (address, mask) = flags::locate(&Process, Process.ptr(flags)?, flag)?;
+                Some(Process.u8(address)? & mask != 0)
+            };
+            let none = Ranks::default();
+            let ranks = RANKS.get().unwrap_or(&none);
+            let due = given().during_results(ranks, reached, is_set);
+            let names: Vec<_> = reached.iter().map(|r| r.part.to_string()).collect();
+            log!(
+                "LOGHUNT results: {} reward(s) due, reached: [{}]",
+                due.len(),
+                names.join(", ")
+            );
+            for (reward, part) in &due {
+                log!("LOGHUNT {part} BLOCKED, {reward:?}");
             }
-            let new = given.lock().unwrap_or_else(PoisonError::into_inner).insert(item);
-            if new {
-                log!("LOGHUNT {item}: BLOCKED");
-                self.give("LOGHUNT", self.rewards.parts_per_loghunt_reward);
-            } else {
-                log!("LOGHUNT {item}: BLOCKED again, already replaced in this session");
-            }
-            false
+            let parts = loghunt_parts(&self.rewards, due.len());
+            self.award
+                .add_random("LOGHUNT", &self.inventory(), &self.rewards.odds, parts)
         };
-        // SAFETY: the caller vouches for the address.
-        unsafe { grants::filter(Grant::Loghunt, address, Box::new(allow)) }
+        let unlisted = |parts: &[ItemId]| {
+            for part in parts {
+                log!("LOGHUNT: the results screen has no room for {part}");
+                popup::announce(*part);
+            }
+        };
+        let changes = Changes {
+            is_replaced: pool::is_replaced,
+            give: Box::new(give),
+            unlisted,
+        };
+        // SAFETY: the caller vouches for the addresses.
+        unsafe { loghunt::replace(functions, changes) }?;
+        LOGHUNT_REPLACED.store(true, Relaxed);
+        Ok(())
     }
+}
+
+/// Number of random parts for so many Loghunt rewards.
+pub fn loghunt_parts(settings: &Rewards, rewards: usize) -> u32 {
+    let rewards = u32::try_from(rewards).unwrap_or(u32::MAX);
+    settings.parts_per_loghunt_reward.saturating_mul(rewards)
+}
+
+/// The Loghunt rewards given since the save was loaded.
+static GIVEN: Mutex<Given> = Mutex::new(Given::new());
+static RANKS: OnceLock<Ranks> = OnceLock::new();
+static LOGHUNT_REPLACED: AtomicBool = AtomicBool::new(false);
+
+fn given() -> MutexGuard<'static, Given> {
+    GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Has to be called once the game has loaded its tables.
+pub fn set_ranks(ranks: Ranks) {
+    let _ = RANKS.set(ranks);
+}
+
+/// The player is at the title screen, and may load another save.
+pub fn forget_save() {
+    take_unshown();
+    given().forget();
+}
+
+/// Number of Loghunt ranks that were reached in a mission without a results screen, so that their
+/// rewards are still to be given.
+pub fn ranks_without_results(old: &Snapshot, now: &Snapshot) -> usize {
+    let Some(ranks) = RANKS.get().filter(|_| LOGHUNT_REPLACED.load(Relaxed)) else {
+        return 0;
+    };
+    let new = given().without_results(ranks, old, now);
+    for rank in &new {
+        log!("LOGHUNT: rank {rank} came without a results screen");
+    }
+    new.len()
 }

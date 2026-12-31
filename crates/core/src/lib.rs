@@ -10,6 +10,7 @@ pub mod esd;
 pub mod flags;
 pub mod inventory;
 pub mod item;
+pub mod loghunt;
 pub mod memory;
 pub mod mission;
 pub mod params;

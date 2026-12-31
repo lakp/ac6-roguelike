@@ -106,7 +106,7 @@ Both go under `[rewards]` and use the same odds and balancing as missions.
 | | Parts arrive | Popup |
 |---|---|---|
 | Chest | As the chest opens | The game's own: small as it opens, large on the results screen |
-| Loghunt | During the results | Large, on arrival in the garage |
+| Loghunt | During the results | The game's own: large, on the results screen |
 
 **Chests.** +0xa4c290 `(MapItemMan*, const Lot*, ...)` hands out what a chest holds. `Lot` is a count and up to six
 entries of 12 bytes, item first. The hook passes on a copy in which random parts take the place of the original part, so
@@ -118,27 +118,26 @@ the game adds them itself and both of its popups name them. Anything that is not
   garage.
 - Filtering later, at +0xa4add0, does not work: the game has already noted the original for its popup.
 
-**Loghunt rewards.** +0xd2ecb0 `bool (const int* item, int count)` is called only by the reward routine at +0x436480.
-Returning false keeps the original out of the inventory and the popup. +0xd30730 is too late: the game skips it when the
-player can hold no more of a part, and the mod uses it too.
+**Loghunt rewards (changed in 0.11.1).** The routine at +0x436480 `Items* (Loghunt*, Items* out)` goes through all rewards
+whose condition is met. For each that +0x438540 reports as missing (1), it calls +0xd2ecb0 and adds the item to `out`. The
+results screen then makes a large popup for every item in that list, with +0x10158d0.
+
+- **Parts:** while the routine runs, the hook on +0x438540 answers "locked" for each part and notes it. After it, the mod
+  gives the random parts and adds them to `out`, making room with the game's own function (+0x438fc0).
+- **Once per rank:** +0x438540 looks for the part in the inventory, where a replaced one never is. The mod goes by the
+  rank's flag instead (6401 to 6415). The garage's state machine turns it on when the player first comes back with that
+  rank. It is part of the save, and NG+ keeps it. Owning the part already does not cost the reward.
+- **Ranks:** `EquipmentLineupParam` has the part at +0x0 and its reward condition at +0x10, a row of
+  `UnlockParam_Equipment`. Type 4 there means "from this rank on". The right and left version of a weapon can both belong
+  to a rank; they count as one reward.
+- **No results screen:** some missions go straight to the garage (5010 for one). If a rank's flag comes on there without
+  its reward, the parts are given in the garage, with popups there.
+- Parts with another condition than a rank still go by the inventory, and are replaced once per session.
 
 **Confirmed with 0.11.0:** chests give 0, 1 and 8 parts, and Loghunt gives 0, 1 and 3.
 
-### Planned: Loghunt popups on the results screen
-
-The game's reward routine, +0x436480 `Items* (Loghunt*, Items* out)`, goes through all rewards of the ranks reached. For
-each that +0x438540 reports as missing (1), it calls +0xd2ecb0 and adds the item to `out`. The results screen then makes a
-large popup for every item in that list, with +0x10158d0.
-
-- **Parts:** the random parts take the place of the original in `out`, as many as the ini says. The game's own function
-  gives them, and its own popup shows them on the results screen. None are left for the garage.
-- **Repeats:** +0x438540 looks for the item in the inventory. It never finds a replaced one, so the game tries again after
-  every mission. 0.11.0 stops that only until the game is restarted. Going by the inventory also means that a player who
-  drew a part at random gets nothing for the rank that would give it.
-- **Fix:** answer for +0x438540, while the routine runs, by the flag of the reward's rank instead (6401 for rank 1). In
-  the logs these came on in the garage, 4 to 5 s after the reward, and they are part of the save.
-- **To check in the game:** which rank each row of `UnlockParam_Equipment` belongs to. The value at +0x10 is probably the
-  rank. Seen so far: MIND ALPHA with 6401, JVLN ALPHA with 6402.
+**To check in the game:** the popups on the results screen, that nothing comes twice after a restart, and the list of ranks
+in the log. MIND ALPHA should have rank 1 and JVLN ALPHA rank 2.
 
 ## Confirmed on 1.09.1
 

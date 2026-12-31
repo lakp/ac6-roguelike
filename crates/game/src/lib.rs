@@ -9,6 +9,7 @@ pub mod grants;
 pub mod health;
 pub mod hook;
 pub mod locate;
+pub mod loghunt;
 pub mod menu;
 pub mod module;
 pub mod popup;
