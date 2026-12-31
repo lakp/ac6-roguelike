@@ -22,24 +22,24 @@ The profile keeps the game offline.
 
 | Key | Does |
 |---|---|
-| **F1** | Awards a random part you do not own. Only works in the garage; close all menus first |
+| **F1** | Awards a random part you do not own, in the garage (close all menus first) or during a mission. During a mission, it should also be shown after a win |
 | **F2** | Tries to win the current mission. Experimental, see below |
 | **F3** | Toggles enemies that die in one hit, except ACs. Press it in the garage, before you sortie |
 | **F9** | Adds a numbered marker to the log, along with everything currently known |
 
-F2 reports a mission's last objective as done. It knows the objectives of five missions from recorded wins: Destroy the
-Weaponized Mining Ship, Operation Wallclimber, Attack the Watchpoint, Retrieve Combat Logs and Investigate BAWS Arsenal
-No. 2. It guesses at 12 more, listed in `crates/core/src/mission.rs`, and does nothing in the rest. The log says how far
-it got.
+F2 changes the loaded script of the mission so that its events no longer wait, for example for a boss to be destroyed.
+For the six missions won while recording, listed in `crates/core/src/mission.rs`, it changes only the events that ended
+on the way to that win. In other missions it changes all of them. Expect doors, dialogue and enemies to act out of order.
 
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
 
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again.
 
-The build also saves two files next to the log. Both contain parts of the game, so do not commit or publish them:
+The build also saves these files next to the log. All contain parts of the game, so do not commit or publish them:
 
 - `ac6-roguelike.scripts.txt`: the scripts and state machines of each mission you play, saved 10 seconds after it loads.
+- `ac6-roguelike.machines-<mission>.txt`: memory around the state machines of a mission, a few MB each.
 - `ac6-roguelike.code.txt`: the machine code of functions that add items or reset the player.
 
 ## Building

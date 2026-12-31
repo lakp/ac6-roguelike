@@ -15,12 +15,19 @@ pub enum Layer {
     AddItem,
     /// Same parameters. Used for rewards, and tells the menu system about the item.
     AddItemAnnounced,
+    /// `int (const int* item, int quantity, ...)`. Used for chests.
+    AddFromChest,
     /// `int (Inventory*, const u32* handle, int quantity, ...)`. Both of the others lead here, but
     /// only for items not held yet. Also fills the inventories of enemy ACs.
     NewEntry,
 }
 
-const LAYERS: [Layer; 3] = [Layer::AddItem, Layer::AddItemAnnounced, Layer::NewEntry];
+const LAYERS: [Layer; 4] = [
+    Layer::AddItem,
+    Layer::AddItemAnnounced,
+    Layer::AddFromChest,
+    Layer::NewEntry,
+];
 
 #[derive(Clone, Debug)]
 pub struct Call {
@@ -41,7 +48,7 @@ struct Hook {
     observer: Box<dyn Fn(Call) + Send + Sync>,
 }
 
-static HOOKS: [OnceLock<Hook>; 3] = [const { OnceLock::new() }; 3];
+static HOOKS: [OnceLock<Hook>; 4] = [const { OnceLock::new() }; 4];
 
 /// Calls `observer`, on the calling game thread, before each call to the function.
 ///
@@ -55,7 +62,8 @@ pub unsafe fn observe(
     let replacement: Function = match layer {
         Layer::AddItem => detoured::<0>,
         Layer::AddItemAnnounced => detoured::<1>,
-        Layer::NewEntry => detoured::<2>,
+        Layer::AddFromChest => detoured::<2>,
+        Layer::NewEntry => detoured::<3>,
     };
     // SAFETY: the caller vouches for `address`; `replacement` has a compatible signature.
     let detour =
@@ -87,7 +95,9 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let layer = LAYERS[LAYER];
         let (item, quantity) = match layer {
-            Layer::AddItem | Layer::AddItemAnnounced => (Process.i32(a1).map(|id| ItemId(id as u32)), a2),
+            Layer::AddItem | Layer::AddItemAnnounced | Layer::AddFromChest => {
+                (Process.i32(a1).map(|id| ItemId(id as u32)), a2)
+            }
             Layer::NewEntry => (None, a3),
         };
         (hook.observer)(Call {
@@ -104,8 +114,8 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
 /// Adds one of an item through the add-item function at `address`.
 ///
 /// # Safety
-/// `address` must be that of `AddItem` or `AddItemAnnounced`, and the player must be in the garage,
-/// where the game leaves the inventory alone unless a menu is used.
+/// `address` must be that of `AddItem` or `AddItemAnnounced`, and the player must be in the garage
+/// or in a mission, at a moment when the game is not adding items itself.
 pub unsafe fn give(address: u64, item: ItemId) {
     let id = item.0;
     // SAFETY: the caller vouches for the function, whose parameters these are.
@@ -113,6 +123,39 @@ pub unsafe fn give(address: u64, item: ItemId) {
         let add = std::mem::transmute::<*const (), unsafe extern "system" fn(*const u32, i32) -> bool>(address as _);
         add(&id, 1);
     }
+}
+
+/// Where `MapItemMan` keeps the parts found in the mission, which the game shows after a win.
+pub const POPUPS: u64 = 0x80;
+/// Number of parts in that list. The game leaves out any beyond the sixth.
+const POPUP_COUNT: u64 = 0xD0;
+const MAX_POPUPS: u64 = 6;
+
+/// Adds an item to the ones shown after the mission, like a chest does. False if the list is full.
+///
+/// # Safety
+/// `push` must be the address of `PushPopup`, and `map_item_man` that of the object.
+pub unsafe fn announce_later(push: u64, map_item_man: u64, item: ItemId) -> bool {
+    #[repr(C)]
+    struct Popup {
+        item: u32,
+        quantity: i32,
+        unknown: u32,
+    }
+    if Process.u64(map_item_man + POPUP_COUNT).is_none_or(|n| n >= MAX_POPUPS) {
+        return false;
+    }
+    let popup = Popup {
+        item: item.0,
+        quantity: 1,
+        unknown: 0,
+    };
+    // SAFETY: the caller vouches for the function and the list, which has room left.
+    unsafe {
+        let push = std::mem::transmute::<*const (), unsafe extern "system" fn(u64, *const Popup)>(push as _);
+        push(map_item_man + POPUPS, &popup);
+    }
+    true
 }
 
 #[inline(never)]

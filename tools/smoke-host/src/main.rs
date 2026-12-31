@@ -88,10 +88,34 @@ mod host {
         "reset_player:",
         ".byte 0x48, 0x8B, 0xC4, 0x55, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x68, 0xA1",
         ".byte 0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00, 0x48, 0xC7, 0x45, 0x9F, 0xFE, 0xFF, 0xFF, 0xFF",
+        ".byte 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x70, 0x20, 0x48, 0x8B, 0x05, 0, 0, 0, 0",
+        ".byte 0x48, 0x33, 0xC4, 0x48, 0x89, 0x45, 0x2F, 0x45, 0x8B, 0xF0, 0x48, 0x8B, 0xFA, 0x8B, 0xF1, 0xF7, 0xC1",
+        ".long 0",
         ".seh_endprologue",
-        "call add_item",
+        "call add_item_announced",
         "ret",
         ".seh_endproc",
+        // int (const int* item, int quantity, ...), and the code that calls it to empty a chest.
+        ".globl add_from_chest",
+        ".seh_proc add_from_chest",
+        "add_from_chest:",
+        "sub rsp, 0x48",
+        ".seh_stackalloc 0x48",
+        ".seh_endprologue",
+        "call {add_item}",
+        "xor eax, eax",
+        "add rsp, 0x48",
+        "ret",
+        ".seh_endproc",
+        ".globl chest_site",
+        "chest_site:",
+        ".byte 0x89, 0x75, 0x6F, 0x8B, 0xD3, 0x48, 0x8D, 0x4D, 0x6F",
+        "call add_from_chest",
+        ".byte 0x85, 0xC0, 0x74, 0x00",
+        ".byte 0x49, 0x83, 0xBF, 0xD0, 0, 0, 0, 0x06, 0x89, 0x75, 0xAF, 0x89, 0x5D, 0xB3, 0x44, 0x88, 0x6D, 0xB7",
+        ".byte 0x73, 0x10, 0x49, 0x8D, 0x8F, 0x80, 0, 0, 0, 0x48, 0x8D, 0x55, 0xAF",
+        "call add_item",
+        "ret",
         // int (inventory, const u32* handle, int quantity, ...): returns the quantity.
         ".globl new_entry",
         ".seh_proc new_entry",
@@ -139,6 +163,8 @@ mod host {
         fn grant_site(item: *const i32, quantity: i32);
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
         fn reset_player();
+        fn chest_site();
+        fn add_from_chest(item: *const i32, quantity: i32) -> i32;
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
     }
 
@@ -227,11 +253,45 @@ mod host {
         }
     }
 
+    /// The script of a mission: event 0 hands event 2660 to the state machine, and event 2660
+    /// waits for character 200 to run out of AP.
+    fn mission_script() -> Block {
+        const SIZE: u32 = 0x200;
+        let script = Block::new(SIZE as usize);
+        for (i, word) in [0x0044_5645, 0xFF01_FF00u32, 0xCD, SIZE, 2].into_iter().enumerate() {
+            script.put(i * 4, word);
+        }
+        // Where events, instructions, parameters and arguments start.
+        for (at, start) in [(0x18, 0x90u64), (0x28, 0xF0), (0x58, 0x150), (0x78, 0x150)] {
+            script.put(at, start);
+        }
+        for (at, [id, count, first]) in [(0x90, [0u64, 1, 0]), (0xC0, [2660, 2, 0x20])] {
+            script.put(at, id);
+            script.put(at + 8, count);
+            script.put(at + 16, first);
+        }
+        let mut data = 0;
+        let instructions: [([u32; 2], &[u32]); 3] =
+            [([2000, 7], &[0, 2660, 0]), ([4, 2], &[0, 200, 0]), ([2004, 8], &[0, 0])];
+        for (i, (kind, args)) in instructions.into_iter().enumerate() {
+            let at = 0xF0 + i * 0x20;
+            script.put(at, kind);
+            script.put(at + 8, args.len() as u64 * 4);
+            script.put(at + 16, data);
+            for arg in args {
+                script.put(0x150 + data as usize, *arg);
+                data += 4;
+            }
+        }
+        script
+    }
+
     pub fn main() {
         std::hint::black_box((
             flag_man_site as *const (),
             game_data_site as *const (),
             reset_player as *const (),
+            chest_site as *const (),
         ));
 
         // Global flag groups 3 and 5, and one from the mission with mstID 140. Group 5 is the root.
@@ -292,26 +352,34 @@ mod host {
         let added = unsafe { new_entry(Block::new(0x1000).0, &1, 7) };
         assert_eq!(added, 7, "the hook must pass the call through");
 
-        // F2 reports the objective of mission 140; play the game's part in what follows.
+        let chest_item = 50_070_300i32;
+        assert_eq!(unsafe { add_from_chest(&chest_item, 1) }, 0);
+        assert_eq!(
+            granted(),
+            (chest_item, 1),
+            "the hook must pass the chest's item through"
+        );
+
+        // F2 replaces the wait at the start of event 2660 with the instruction that does nothing.
+        let mission = mission_script();
+        let instruction = |at: usize| (0..0x20).map(|i| mission.get(at + i)).collect::<Vec<_>>();
         press(0x71);
-        sleep(Duration::from_millis(500));
-        assert_eq!(blocks.get(375 + 660 / 8), 0x08, "flag 2101402660 must be on");
+        sleep(Duration::from_millis(1500));
+        assert_eq!(instruction(0x110), instruction(0x130), "the wait must be gone");
+        assert_eq!(mission.get(0xF0 + 4), 7, "other instructions must stay");
         blocks.put(progress, 0x60u8);
         sleep(Duration::from_millis(300));
         blocks.put(progress, 0x70u8);
         sleep(Duration::from_millis(300));
 
-        // F1 does nothing outside the garage.
+        // F1 does nothing between missions.
         press(0x70);
         sleep(Duration::from_millis(200));
-        assert_eq!(granted(), (item, 1), "F1 must wait for the garage");
+        assert_eq!(granted(), (chest_item, 1), "F1 must wait for the garage");
         blocks.put(125 + 11 / 8, 0x10u8); // 5011
         press(0x70);
         sleep(Duration::from_millis(200));
-        assert!(
-            granted().0 < 0 && granted().1 == 1,
-            "F1 must use the announcing function"
-        );
+        assert!(granted().0 < 0 && granted().1 == 1, "F1 must use the reward function");
 
         // F9 has to save these two files, and only once.
         let machine = Block::new(0x200);

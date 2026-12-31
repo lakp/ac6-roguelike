@@ -6,6 +6,7 @@
 pub mod catalogue;
 pub mod config;
 pub mod flags;
+pub mod graph;
 pub mod inventory;
 pub mod item;
 pub mod memory;

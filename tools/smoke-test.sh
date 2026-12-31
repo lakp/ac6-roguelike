@@ -35,14 +35,17 @@ FLAG 3409 ON  <first garage visit>
 "RF-024 TURNER (R)" (0x0098bdf4): 0 -> 1
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
-F2: 2101402660 set
+F2: removed 1 waits, from events 2660
+AddFromChest hook: installed
+CALL AddFromChest 
+PushPopup: ok
 F2: the game accepted the objective
 F2: the game counts the mission as won
-F1: ignored, only works in the garage
+F1: ignored, only works in the garage and during missions
 F1: adding 
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
-, 2 new, searched
+, 3 new, searched
 , 0 new, searched
 WANT
 # The function's first bytes are the hook's.

@@ -22,6 +22,8 @@ struct Site {
 
 pub const ADD_ITEM: &str = "AddItem";
 pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
+pub const ADD_FROM_CHEST: &str = "AddFromChest";
+pub const PUSH_POPUP: &str = "PushPopup";
 pub const NEW_GAME: &str = "NewGame";
 pub const RESET_PLAYER: &str = "ResetPlayer";
 pub const NEW_ENTRY: &str = "NewInventoryEntry";
@@ -62,6 +64,17 @@ const SITES: &[Site] = &[
         pattern: "4C 8D 05 ?? ?? ?? ?? 8B D3 48 8D 4C 24 48 E8 ?? ?? ?? ?? 84 C0 74",
         resolve: Resolve::Relative(3, 7),
     },
+    // Two calls in the function that empties a chest.
+    Site {
+        name: ADD_FROM_CHEST,
+        pattern: "89 75 6F 8B D3 48 8D 4D 6F E8 ?? ?? ?? ?? 85 C0 74",
+        resolve: Resolve::Relative(10, 14),
+    },
+    Site {
+        name: PUSH_POPUP,
+        pattern: "49 83 BF D0 00 00 00 06 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 73 ?? 49 8D 8F 80 00 00 00 48 8D 55 AF E8",
+        resolve: Resolve::Relative(32, 36),
+    },
     Site {
         name: NEW_GAME,
         pattern: "48 83 EC 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C9 75 2E \
@@ -71,7 +84,8 @@ const SITES: &[Site] = &[
     },
     Site {
         name: RESET_PLAYER,
-        pattern: "48 8B C4 55 57 41 54 41 56 41 57 48 8D 68 A1 48 81 EC 00 01 00 00 48 C7 45 9F FE FF FF FF",
+        pattern: "48 8B C4 55 57 41 54 41 56 41 57 48 8D 68 A1 48 81 EC 00 01 00 00 48 C7 45 9F FE FF FF FF \
+                  48 89 58 08 48 89 70 20 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 2F 45 8B F0 48 8B FA 8B F1 F7 C1",
         resolve: Resolve::At(0),
     },
     Site {

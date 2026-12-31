@@ -1,9 +1,10 @@
 //! Records what the game does.
 
-use crate::debug::{self, WeakEnemies, Winner};
+use crate::debug::{Award, WeakEnemies, Winner};
 use crate::log;
 use ac6rl_core::config::Config;
 use ac6rl_core::flags::{self, Snapshot};
+use ac6rl_core::graph;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
@@ -12,7 +13,8 @@ use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::locate::{
-    self, ADD_ITEM, ANNOUNCE_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY, NEW_GAME, RESET_PLAYER,
+    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY, NEW_GAME,
+    PUSH_POPUP, RESET_PLAYER,
 };
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::process::Process;
@@ -53,11 +55,15 @@ const NOISE: [(&str, usize); 4] = [
 /// From here on `CSMissionMan` holds pointers and reused memory.
 const MISSION_MAN_BYTES: usize = 0x20;
 
+/// The list, its count, and nothing after it.
+const POPUP_BYTES: usize = 0x58;
+
 /// Row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
 /// what a reward's popup needs, and the game's own way back to a new game.
-const CODE_WANTED: [(&str, u32); 3] = [(ANNOUNCE_ITEM, 2), (RESET_PLAYER, 1), (NEW_GAME, 2)];
+const CODE_WANTED: [(&str, u32); 4] = [(PUSH_POPUP, 1), (ADD_FROM_CHEST, 1), (RESET_PLAYER, 1), (NEW_GAME, 2)];
+const GARAGE: i32 = 9001;
 /// Time for a mission's scripts to load after it becomes the current one.
 const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
@@ -170,10 +176,11 @@ impl CodeSaver {
         }
     }
 
+    /// Saves these functions and everything they call directly.
     fn save_callers(&mut self, game: &GameModule, callers: &[u64]) {
         let Some(file) = &mut self.file else { return };
         for caller in callers {
-            if let Some((start, bytes)) = self.capture.function(game, *caller) {
+            for (start, bytes) in self.capture.tree(game, *caller, 1) {
                 let _ = writeln!(file, "{:x} {}", game.rva(start), hex(&bytes));
             }
         }
@@ -194,6 +201,7 @@ fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeSav
     for (name, layer) in [
         (ADD_ITEM, Layer::AddItem),
         (ANNOUNCE_ITEM, Layer::AddItemAnnounced),
+        (ADD_FROM_CHEST, Layer::AddFromChest),
         (NEW_ENTRY, Layer::NewEntry),
     ] {
         let target = found.get(name).and_then(Found::unique);
@@ -269,6 +277,55 @@ impl ScriptSaver {
             start.elapsed().as_millis()
         );
     }
+}
+
+/// Writes the memory around the names of maps in the repository of state machines, or around the
+/// repository itself if there are none. One line for each stretch: address and contents.
+fn save_machines(module: &GameModule, repository: u64, mission: i32) {
+    const SEARCHED: usize = 0x4000;
+    const SAVED: usize = 0x2000;
+    const SAVED_WITHOUT_NAMES: usize = 0x800;
+    let start = Instant::now();
+    let ignore = |p| module.contains(p);
+    let near = graph::reachable(&Process, &[repository], SEARCHED, ignore);
+    let (mut names, mut roots) = (BTreeSet::new(), BTreeSet::new());
+    for (at, block) in &near {
+        let found = graph::map_names(&block.bytes);
+        if !found.is_empty() {
+            roots.extend([*at, block.parent]);
+            names.extend(found);
+        }
+    }
+    let saved = if roots.is_empty() {
+        graph::reachable(&Process, &[repository], SAVED_WITHOUT_NAMES, ignore)
+    } else {
+        graph::reachable(&Process, &roots.into_iter().collect::<Vec<_>>(), SAVED, ignore)
+    };
+    let names: Vec<_> = names.into_iter().take(20).collect();
+    let written = log::side_file(&format!("ac6-roguelike.machines-{mission}.txt")).and_then(|mut file| {
+        writeln!(file, "repository {repository:x}, maps {}", names.join(" "))?;
+        let mut next = 0;
+        for (at, block) in &saved {
+            if *at != next {
+                write!(file, "\n{at:x} ")?;
+            }
+            file.write_all(hex(&block.bytes).as_bytes())?;
+            next = at + graph::BLOCK;
+        }
+        writeln!(file)
+    });
+    log!(
+        "state machines at {mission}: {} blocks searched, maps [{}], {} blocks saved in {} ms{}",
+        near.len(),
+        names.join(" "),
+        saved.len(),
+        start.elapsed().as_millis(),
+        if written.is_ok() {
+            ""
+        } else {
+            ", but the file could not be written"
+        }
+    );
 }
 
 struct Watcher {
@@ -355,6 +412,9 @@ impl Watcher {
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() {
             self.save_scripts(&now.to_string());
+            if now != GARAGE {
+                self.save_machines(now);
+            }
         }
     }
 
@@ -369,6 +429,19 @@ impl Watcher {
         });
     }
 
+    /// Saves what the game keeps about the state machine of the current map, whatever its form.
+    fn save_machines(&self, mission: i32) {
+        let (Some(saver), Some(root)) = (self.scripts.clone(), self.instance(&["EsdRepository"], None)) else {
+            return;
+        };
+        let module = self.module.clone();
+        std::thread::spawn(move || {
+            // Wait for the script search, which shares the file system and memory bandwidth.
+            let _turn = saver.lock().unwrap_or_else(PoisonError::into_inner);
+            save_machines(&module, root, mission);
+        });
+    }
+
     fn award_part(&mut self) {
         let function = [ANNOUNCE_ITEM, ADD_ITEM]
             .iter()
@@ -378,8 +451,12 @@ impl Watcher {
             .event_flag_man()
             .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
         let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
+        let push = self.found.get(PUSH_POPUP).and_then(Found::unique);
+        let popup = push
+            .filter(|f| self.module.is_code(*f))
+            .zip(self.instance(&["MapItemMan"], None));
         match (function, flags, inventory) {
-            (Some(function), Some(flags), Some(inventory)) => debug::award(function, &flags, &inventory),
+            (Some(add_item), Some(flags), Some(inventory)) => Award { add_item, popup }.give(&flags, &inventory),
             _ => log!("F1: ignored, the game is not ready or its add-item function was not found"),
         }
     }
@@ -459,9 +536,7 @@ impl Watcher {
                 }
             }
         }
-        if let Some(manager) = self.event_flag_man() {
-            self.winner.step(manager, &now);
-        }
+        self.winner.step(&now);
         self.flags = Some(now);
     }
 
@@ -484,12 +559,14 @@ impl Watcher {
     fn poll_words(&mut self) {
         let game_data = self.game_data_man();
         let mut regions = vec![("GameDataMan", game_data), ("PlayerGameData", self.player_game_data())];
+        let popups = self.instance(&["MapItemMan"], None).map(|m| m + grants::POPUPS);
+        regions.push(("PartsToShow", popups));
         regions.extend(STATE_SINGLETONS.map(|name| (name, self.instance(&[name], None))));
         for (region, base) in regions {
-            let size = if region == "CSMissionMan" {
-                MISSION_MAN_BYTES
-            } else {
-                WATCHED_BYTES
+            let size = match region {
+                "CSMissionMan" => MISSION_MAN_BYTES,
+                "PartsToShow" => POPUP_BYTES,
+                _ => WATCHED_BYTES,
             };
             let Some(now) = base.and_then(|b| Process.bytes(b, size)) else {
                 continue;
@@ -606,5 +683,24 @@ fn log_inventory(inv: &Inventory) {
     );
     for (item, n) in &inv.items {
         log!("  {item} x{n}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_memory_around_map_names() {
+        let dir = std::env::temp_dir();
+        log::open(&dir);
+        let name: Vec<u16> = "m01_02_60_00".encode_utf16().chain([0; 0x200]).collect();
+        let machine = [0x5EED_5EEDu64, name.as_ptr() as u64];
+        let repository = [machine.as_ptr() as u64];
+        let module = GameModule::current().unwrap();
+        save_machines(&module, repository.as_ptr() as u64, 1);
+        let saved = std::fs::read_to_string(dir.join("ac6-roguelike.machines-1.txt")).unwrap();
+        assert!(saved.lines().next().unwrap().ends_with("maps m01_02_60_00"));
+        assert!(saved.contains("ed5eed5e00000000"));
     }
 }

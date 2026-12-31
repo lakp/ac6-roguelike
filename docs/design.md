@@ -45,10 +45,19 @@ From a new game played through the first six missions, one failure and one aband
 
 - All five function patterns match and resolve to one address each.
 - Menu locks match the modded file they were first read from, except that shop row 10052 also uses flag 3127.
-- **There are two add-item functions**, and the game always goes through one place to reach them, +0xd30840, which gets
-  the function to use as its third argument. Shop purchases use `AddItem` (+0xd30670). The Loghunt reward used its twin
-  at +0xd30730. A filter at +0xd30840 would see both. Not yet seen: a chest, and the C3 set.
-- Both lead to +0x474d80, for items not held yet. It also fills the inventories of enemy ACs.
+- **Parts arrive in three ways.** The filter needs two hooks, +0xd30840 and +0xa4add0:
+
+  | Source | Path |
+  |---|---|
+  | Shop | +0xd30840, which gets the function to use as its third argument, here `AddItem` (+0xd30670) |
+  | Loghunt reward | +0xd30840 with a twin of `AddItem` (+0xd30730), from the reward routine at +0x436480 |
+  | Chests | +0xa4add0, at the moment the chest is opened. It does not use +0xd30840 |
+
+  Not yet seen: the C3 set.
+- **The game shows a popup only for chests and Loghunt rewards, and only after the mission.** The add-item functions show
+  none. A chest adds its part to a list in `MapItemMan` (+0x80, count at +0xd0, six at most) with +0xa4f140. The Loghunt
+  routine returns a list of what it gave, which the results screen then uses. A purchase shows nothing.
+- All of them lead to +0x474d80, for items not held yet. It also fills the inventories of enemy ACs.
 - Hooking +0x46bfa0, one step before that, does not work: the hook installs, but the original bytes are back later.
 - **The game has a routine that resets the player to a new game** (+0x47e840). It gives the starting loadout, and runs at
   startup, when entering a save from the title, and on return to the title. A candidate for the resets.
@@ -58,7 +67,7 @@ From a new game played through the first six missions, one failure and one aband
 - The Loghunt reward (04-101 MIND ALPHA) arrives during the results of the mission that earned it, before the garage
   and before flag 6401.
 - A mission's own flags start at 2,100,000,000 + 10,000 x its `mstID`. The last four digits are the script event that
-  sets the flag, and events 5400-5499 are shared by all missions. Seen in all three missions won while recording:
+  sets the flag, and events 5400-5499 are shared by all missions. Seen in all missions won while recording:
 
   | Flag | Script name | When |
   |---|---|---|
@@ -70,10 +79,11 @@ From a new game played through the first six missions, one failure and one aband
 
   Being destroyed sets +5402 and +5414 at once, +5425 (failure screen) 5 s later, +5415 2 s after that, and then the
   garage loads. **+5414 is the sign of a death in a mission.** Abandoning a mission sets none of these flags.
-- **These flags only report.** Setting +5402 to +5405 and global flag 5074 by hand does nothing, and the mission still
-  ends normally when it is won. The scripts show why: these events have no conditions. Something outside the scripts
-  starts them, most likely a state machine file (ESD), once an event of the mission itself has ended. In Attack the
-  Watchpoint that event is probably 2906, "Boss HP0", which ended 0.3 s before +5402. F2 sets that flag instead.
+- **These flags only report.** Setting them by hand does nothing, neither the shared ones nor that of the mission's last
+  objective. Something outside the scripts, most likely a state machine file (ESD), starts the events and waits for them
+  to end. No such file has turned up in memory under its usual signature.
+- An event ends once its script gets past its waits, such as "until the boss has 0 AP". F2 replaces those waits, in the
+  loaded script, with an instruction that does nothing.
 - The Loghunt reward (44-141 JVLN ALPHA) again came with the payout, 9 s after the result.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
@@ -88,10 +98,9 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Does setting the flag of a mission's last objective end it? If not, the state machines, now saved with the scripts,
-  should show what does.
-- Do chests and the C3 set go through +0xd30840 too?
-- Does the twin of `AddItem` show the game's own popup when the mod calls it? F1 tries this.
+- Does a mission end when its events no longer wait for anything (F2)?
+- Does a part that the mod adds to the list in `MapItemMan` get the game's popup (F1 during a mission)?
+- Does the C3 set go through +0xd30840 too?
 - How does the game tell an arena win from a loss?
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
 - Which value counts playthroughs, and what does the game reset when NG+ starts?

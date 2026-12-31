@@ -11,6 +11,9 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 
 const CHUNK: usize = 0x10_0000;
+const UNFAMILIAR_BYTES: usize = 0x200;
+/// Length of the longest signature.
+const OVERLAP: usize = 8;
 
 /// Calls `found` with the address and contents of each file, and returns how many bytes were
 /// searched. Takes seconds, so run it on a thread of its own.
@@ -19,7 +22,7 @@ const CHUNK: usize = 0x10_0000;
 pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
     // SAFETY: only affects the calling thread.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
-    let finders = SIGNATURES.each_ref().map(memmem::Finder::new);
+    let finders = SIGNATURES.map(memmem::Finder::new);
     let mut buf = vec![0; CHUNK];
     let own = buf.as_ptr() as u64..buf.as_ptr() as u64 + CHUNK as u64;
     let mut searched = 0;
@@ -33,7 +36,10 @@ pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
                     if own.contains(&addr) {
                         continue;
                     }
-                    let size = Process.bytes(addr, HEADER_SIZE).and_then(|h| script::size(&h));
+                    let header = Process.bytes(addr, HEADER_SIZE).unwrap_or_default();
+                    // An unfamiliar state machine is still worth a look.
+                    let unfamiliar = header.starts_with(SIGNATURES[1]) || header.starts_with(SIGNATURES[2]);
+                    let size = script::size(&header).or(unfamiliar.then_some(UNFAMILIAR_BYTES));
                     if let Some(bytes) = size.and_then(|s| Process.bytes(addr, s)) {
                         found(addr, bytes);
                     }
@@ -42,7 +48,7 @@ pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
             searched += part.len() as u64;
             // Overlap, for a signature that straddles two chunks.
             let step = if part.len() == CHUNK {
-                CHUNK - SIGNATURES[0].len() + 1
+                CHUNK - OVERLAP + 1
             } else {
                 CHUNK
             };
@@ -50,6 +56,25 @@ pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
         }
     }
     searched
+}
+
+/// Makes events of the running mission end without waiting, as described at
+/// [`script::without_waits`]. Returns the events that were changed.
+///
+/// # Safety
+/// Changes what the game does next, in ways its scripts were not tested for.
+pub unsafe fn remove_waits(pick: impl Fn(u32) -> bool) -> Vec<u32> {
+    let mut edits = Vec::new();
+    search(|addr, bytes| {
+        let found = script::without_waits(&bytes, &pick);
+        edits.extend(found.into_iter().map(|e| (addr + e.offset as u64, e)));
+    });
+    // Write only where the script still is.
+    edits.retain(|(at, e)| {
+        // SAFETY: replaces an instruction of a loaded script with another one from the same script.
+        Process.bytes(*at, e.old.len()).is_some_and(|now| now == e.old) && unsafe { Process.write(*at, &e.new) }
+    });
+    edits.into_iter().map(|(_, e)| e.event).collect()
 }
 
 /// Ordinary read-write memory. Leaves out files, and memory shared with the graphics card,
