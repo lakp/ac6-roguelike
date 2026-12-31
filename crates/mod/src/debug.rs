@@ -1,54 +1,75 @@
 //! Testing shortcuts. Unlike the rest of this build, these change the game.
 
 use crate::log;
-use ac6rl_core::flags::{self, MISSION_WON, Snapshot};
+use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::memory::Memory;
+use ac6rl_core::mission::{self, Step, Win};
 use ac6rl_core::params::enemy_hp;
 use ac6rl_game::process::Process;
 use std::time::{Duration, Instant};
 
-/// The payout came 7 to 10 seconds after the flag in every mission recorded.
-const PAYOUT_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Raises the flag that comes on when a mission is won. Whether the game acts on it, or
-/// only reports with it, is what the log line that follows tells us.
+/// Takes the running mission to a win through its own progress flags. The log shows which
+/// steps the game made by itself, and so which flags it really acts on.
 #[derive(Debug)]
 pub struct WinAttempt {
-    at: Instant,
+    start: Instant,
+    win: Win,
     earned: i32,
 }
 
 impl WinAttempt {
-    pub fn start(manager: u64, flags: &Snapshot, earned: i32) -> Option<Self> {
-        if !flags::in_mission(flags) {
-            log!("F2: ignored, not in a mission");
+    pub fn start(flags: &Snapshot, earned: i32) -> Option<Self> {
+        let Some(base) = mission::running(flags) else {
+            log!("F2: ignored, no mission is running");
             return None;
-        }
-        let set = flags::locate(&Process, manager, MISSION_WON).is_some_and(|(addr, mask)| {
-            // SAFETY: sets one event flag, which the game itself does at this point of a mission.
-            Process
-                .u8(addr)
-                .is_some_and(|b| unsafe { Process.write(addr, &[b | mask]) })
-        });
-        log!("F2: mission-won flag {}", if set { "set" } else { "could not be set" });
-        set.then(|| Self {
-            at: Instant::now(),
+        };
+        log!("F2: winning the mission with flags {base}+");
+        Some(Self {
+            start: Instant::now(),
+            win: Win::new(base, Duration::ZERO),
             earned,
         })
     }
 
-    /// Logs the outcome once it is known.
-    pub fn finished(&self, earned: i32) -> bool {
-        let secs = self.at.elapsed().as_secs();
-        if earned > self.earned {
-            log!("F2: WORKED, paid out after {secs} s");
-        } else if self.at.elapsed() > PAYOUT_TIMEOUT {
-            log!("F2: no payout after {secs} s, the flag alone does not end a mission");
-        } else {
-            return false;
+    /// Returns true once there is nothing left to do.
+    pub fn poll(&mut self, manager: u64, flags: &Snapshot, earned: i32) -> bool {
+        let now = self.start.elapsed();
+        let secs = now.as_secs();
+        match self.win.step(now, flags, earned > self.earned) {
+            Step::Wait => return false,
+            Step::Reached(flag) => log!("F2: the game set {} by itself, {secs} s", self.win.flag(flag)),
+            Step::Force(list) => {
+                for flag in list.iter().map(|f| self.win.flag(*f)) {
+                    log!(
+                        "F2: {} {flag}, {secs} s",
+                        if set_flag(manager, flag) {
+                            "set"
+                        } else {
+                            "COULD NOT SET"
+                        }
+                    );
+                }
+            }
+            Step::PaidOut => {
+                log!("F2: WORKED, paid out after {secs} s");
+                return true;
+            }
+            Step::GaveUp => {
+                log!("F2: gave up after {secs} s, no payout");
+                return true;
+            }
         }
-        true
+        false
     }
+}
+
+fn set_flag(manager: u64, flag: u32) -> bool {
+    flags::locate(&Process, manager, flag).is_some_and(|(addr, mask)| {
+        // SAFETY: turns on one event flag, which the game itself does in every won mission.
+        Process
+            .u8(addr)
+            .is_some_and(|b| unsafe { Process.write(addr, &[b | mask]) })
+    })
 }
 
 /// Gives ordinary enemies 1 AP. Applies to enemies that spawn while it is on.

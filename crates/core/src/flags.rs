@@ -154,24 +154,10 @@ pub fn locate(mem: &impl Memory, manager: u64, flag: u32) -> Option<(u64, u8)> {
     None
 }
 
-/// On from the end of a won mission until the garage loads. Never seen on a failure.
-pub const MISSION_WON: u32 = 5074;
-const SESSION_STARTED: u32 = 2001;
-const IN_GARAGE: u32 = 5011;
-const GARAGE_LOADING: u32 = 3200;
-const SORTIE_LOADING: u32 = 5084;
-
-/// Whether the player is in a mission that has not ended, judging by flags observed in play.
-pub fn in_mission(s: &Snapshot) -> bool {
-    s.is_set(SESSION_STARTED)
-        && ![IN_GARAGE, GARAGE_LOADING, SORTIE_LOADING, MISSION_WON]
-            .iter()
-            .any(|f| s.is_set(*f))
-}
-
 /// What a flag is believed to mean, for readable logs.
 pub fn label(flag: u32) -> Option<&'static str> {
-    LABELS.binary_search_by_key(&flag, |l| l.0).ok().map(|i| LABELS[i].1)
+    let known = LABELS.binary_search_by_key(&flag, |l| l.0).ok().map(|i| LABELS[i].1);
+    known.or_else(|| crate::mission::label(flag))
 }
 
 /// Story and rank flags come from the Archipelago mod's in-game scans; 31xx from
@@ -211,6 +197,22 @@ const LABELS: &[(u32, &str)] = &[
     (6409, "Loghunt rank 9"), (6410, "Loghunt rank 10"), (6411, "Loghunt rank 11"), (6412, "Loghunt rank 12"),
     (6413, "Loghunt rank 13"), (6414, "Loghunt rank 14"), (6415, "Loghunt rank 15"),
 ];
+
+#[cfg(test)]
+impl Snapshot {
+    /// A snapshot with just these flags on.
+    pub(crate) fn of(flags: &[u32]) -> Self {
+        let mut groups = BTreeMap::new();
+        for f in flags {
+            let block = groups.entry(f / 1000).or_insert_with(|| vec![0u8; 125]);
+            block[(f % 1000 / 8) as usize] |= 0x80 >> (f % 1000 % 8);
+        }
+        Self {
+            flags_per_group: 1000,
+            groups,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -282,25 +284,6 @@ mod tests {
         assert_eq!(locate(&m, BASE, 7), Some((BASE + 0x1800, 0x01)));
         assert_eq!(locate(&m, BASE, 4000), None);
         assert_eq!(locate(&FakeMemory::new(0x100), BASE, 7), None);
-    }
-
-    #[test]
-    fn knows_when_a_mission_is_running() {
-        let with = |flags: &[u32]| {
-            let mut groups = BTreeMap::new();
-            for f in flags {
-                groups.entry(f / 1000).or_insert_with(|| vec![0u8; 125])[(f % 1000 / 8) as usize] |= 0x80 >> (f % 8);
-            }
-            Snapshot {
-                flags_per_group: 1000,
-                groups,
-            }
-        };
-        assert!(in_mission(&with(&[2001, 3400])));
-        for not in [&[][..], &[2001, 5011], &[2001, 3200], &[2001, 5084], &[2001, 5074]] {
-            assert!(!in_mission(&with(not)), "{not:?}");
-        }
-        assert!(!in_mission(&Snapshot::default()));
     }
 
     #[test]

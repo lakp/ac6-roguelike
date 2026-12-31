@@ -13,8 +13,8 @@ pub struct Config {
 pub struct Diagnostics {
     /// Hook the game's add-item function to log where each grant comes from.
     pub hook_grants: bool,
-    /// Watch the inventory, COAM and mission-end flag with CPU breakpoints to log what writes them.
-    pub trace_writes: bool,
+    /// Save the machine code of the inventory functions next to the log.
+    pub save_code: bool,
     pub poll_interval: Duration,
     /// How long to wait after the game window appears before touching anything.
     pub startup_delay: Duration,
@@ -32,7 +32,7 @@ impl Default for Config {
             debug_keys: true,
             diagnostics: Diagnostics {
                 hook_grants: true,
-                trace_writes: true,
+                save_code: true,
                 poll_interval: Duration::from_millis(250),
                 startup_delay: Duration::from_millis(5000),
                 window_timeout: Duration::from_millis(120_000),
@@ -73,7 +73,7 @@ impl Config {
         let d = &mut self.diagnostics;
         match (section, key) {
             ("diagnostics", "hook_grants") => d.hook_grants = boolean(value)?,
-            ("diagnostics", "trace_writes") => d.trace_writes = boolean(value)?,
+            ("diagnostics", "save_code") => d.save_code = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("diagnostics", "poll_interval_ms") => d.poll_interval = millis(value, 50)?,
             ("diagnostics", "startup_delay_ms") => d.startup_delay = millis(value, 0)?,

@@ -139,9 +139,9 @@ mod host {
     pub fn main() {
         std::hint::black_box((flag_man_site as *const (), game_data_site as *const ()));
 
-        // Flag groups 2 (2000-2999), 3 and 5, in one tree with group 3 at the root.
+        // Global flag groups 3 and 5, and one from the mission with mstID 140. Group 5 is the root.
         let (man, head, blocks) = (Block::new(0x40), Block::new(0x40), Block::new(3 * 125));
-        let nodes = [2, 3, 5].map(|key: i32| (Block::new(0x40), key));
+        let nodes = [3, 5, 2_101_405].map(|key: i32| (Block::new(0x40), key));
         man.put(0x1C, 1000i32);
         man.put(0x20, 125i32);
         man.put(0x28, blocks.0);
@@ -157,9 +157,10 @@ mod host {
         }
         nodes[1].0.put(0x00, nodes[0].0.0);
         nodes[1].0.put(0x10, nodes[2].0.0);
-        blocks.put(1 / 8, 0x40u8); // 2001: session started
-        blocks.put(125 + 400 / 8, 0x80u8); // 3400
-        let mission_won = unsafe { blocks.0.add(250 + 74 / 8) }; // 5074 is 0x20 here
+        blocks.put(400 / 8, 0x80u8); // 3400
+        // 2101405401 is 0x40 here: started. 5402 is 0x20, 5403 0x10, 5404 0x08, 5405 0x04.
+        let progress = 250 + 400 / 8;
+        blocks.put(progress, 0x40u8);
 
         let (gdm, player, list) = (Block::new(0x200), Block::new(0x800), Block::new(0x40));
         gdm.put(0x08, player.0);
@@ -180,12 +181,11 @@ mod host {
         }
         sleep(Duration::from_millis(2500));
 
-        blocks.put(125 + 409 / 8, 0x40u8); // 3409
+        blocks.put(400 / 8 + 1, 0x40u8); // 3409
         list.put(0x10, 2i32);
         list.put(0x14, 10_010_100i32); // RF-024 TURNER (R)
         list.put(0x18, 1i32);
         gdm.put(0x40, 1i32);
-        player.put(0x618, 5i32); // traced
         let item = 30_270_000i32; // VE-60SNA (R)
         unsafe {
             grant_site(&item, 1);
@@ -197,15 +197,20 @@ mod host {
         }
         sleep(Duration::from_millis(800));
 
-        // F2 has to raise the flag; answer with a payout, as the game would.
+        // F2 has to end the in-mission part. Carry on from there as the game would.
         press(0x71);
-        sleep(Duration::from_millis(500));
-        assert_eq!(unsafe { mission_won.read_volatile() }, 0x20, "F2 must set flag 5074");
-        player.put(0x74, 1000i32); // traced
+        sleep(Duration::from_millis(400));
+        assert_eq!(
+            unsafe { blocks.0.add(progress).read_volatile() },
+            0x60,
+            "F2 must set only 5402 at first"
+        );
+        blocks.put(progress, 0x7Cu8);
+        sleep(Duration::from_millis(400));
         player.put(0x78, 1000i32);
-        sleep(Duration::from_millis(500));
+        sleep(Duration::from_millis(400));
         press(0x71); // the mission is over, so this one must be refused
-        sleep(Duration::from_millis(500));
+        sleep(Duration::from_millis(400));
 
         // The game tearing its data down must not take the DLL with it.
         man.put(0x38, 0xDEAD_0000u64);

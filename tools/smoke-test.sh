@@ -31,12 +31,15 @@ FLAG 3409 ON  <first garage visit>
 "RF-024 TURNER (R)" (0x0098bdf4): 0 -> 1
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
-WRITE inventory count by +
-WRITE COAM by +
-F2: mission-won flag set
+saved the code of
+F2: set 2101405402
+FLAG 2101405402 ON  <mission: in-mission part over>
+F2: the game set 2101405404 by itself
+F2: the game set 2101405405 by itself
 F2: WORKED
-F2: ignored, not in a mission
+F2: ignored, no mission is running
 WANT
+grep -qE "^[0-9a-f]+ 8b01" "$dir/ac6-roguelike.code.txt" || { echo "MISSING: AddItem code" >&2; status=1; }
 if grep -q PANIC "$log"; then echo "PANIC in log" >&2; status=1; fi
 [ "$status" = 0 ] && echo "smoke test passed"
 exit "$status"

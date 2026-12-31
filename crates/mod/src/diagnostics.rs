@@ -9,11 +9,11 @@ use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
+use ac6rl_game::capture;
 use ac6rl_game::grants::{self, Grant};
 use ac6rl_game::locate::{self, ADD_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::process::Process;
-use ac6rl_game::trace::{Target, Tracer};
 use ac6rl_game::window::{self, Hotkey};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -43,12 +43,8 @@ const NOISE: [(&str, usize); 4] = [
     ("PlayerGameData", 0x3C),
 ];
 
-const COAM: u64 = 0x74;
 /// Sum of all COAM ever earned.
 const COAM_EARNED: u64 = 0x78;
-const INVENTORY_COUNT: u64 = 0x618;
-const TRACED: [&str; ac6rl_game::trace::SLOTS] = ["inventory count", "COAM", "mission-won flag"];
-const TRACE_INTERVAL: Duration = Duration::from_secs(2);
 
 pub fn run(config: &Config) {
     let cfg = &config.diagnostics;
@@ -74,14 +70,15 @@ pub fn run(config: &Config) {
     for (name, f) in &found {
         log_site(&module, name, f);
     }
+    // Before hooking, which changes the code.
+    if cfg.save_code {
+        save_code(&module, &found);
+    }
     if cfg.hook_grants {
         hook_grants(&module, &found);
     }
 
-    let tracer = cfg.trace_writes.then(|| Tracer::new(&module)).flatten();
-    log!("write tracing: {}", if tracer.is_some() { "on" } else { "off" });
-
-    let mut watcher = Watcher::new(cfg, module, found, tracer);
+    let mut watcher = Watcher::new(cfg, module, found);
     let (mut win, mut weak) = (Hotkey::new(VK_F2), Hotkey::new(VK_F3));
     let mut marker = Hotkey::new(VK_F9);
     let mut marks = 0;
@@ -135,6 +132,25 @@ fn log_site(module: &GameModule, name: &str, f: &Found) {
     log!("{name}: {verdict}, {} match(es): {}", f.matches, targets.join(", "));
 }
 
+/// Writes one line per function: its relative address, then its bytes.
+fn save_code(module: &GameModule, found: &BTreeMap<&str, Found>) {
+    const DEPTH: u32 = 3;
+    let roots: Vec<_> = [ADD_ITEM, "RemoveItem", "AddCOAM"]
+        .iter()
+        .filter_map(|n| found.get(n)?.unique())
+        .collect();
+    let code = capture::functions(module, &roots, DEPTH);
+    let mut text = String::new();
+    for (addr, bytes) in &code {
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        text += &format!("{:x} {hex}\n", module.rva(*addr));
+    }
+    match log::write_file("ac6-roguelike.code.txt", &text) {
+        Ok(()) => log!("saved the code of {} functions", code.len()),
+        Err(e) => log!("could not save code: {}", e.kind()),
+    }
+}
+
 fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>) {
     let Some(target) = found
         .get(ADD_ITEM)
@@ -175,19 +191,12 @@ struct Watcher {
     words: BTreeMap<&'static str, Vec<u8>>,
     word_muter: Muter<(&'static str, usize)>,
     params_logged: bool,
-    tracer: Option<Tracer>,
-    next_arm: Instant,
     win: Option<WinAttempt>,
     weak: WeakEnemies,
 }
 
 impl Watcher {
-    fn new(
-        cfg: &ac6rl_core::config::Diagnostics,
-        module: GameModule,
-        found: BTreeMap<&'static str, Found>,
-        tracer: Option<Tracer>,
-    ) -> Self {
+    fn new(cfg: &ac6rl_core::config::Diagnostics, module: GameModule, found: BTreeMap<&'static str, Found>) -> Self {
         Self {
             module,
             found,
@@ -200,8 +209,6 @@ impl Watcher {
             words: BTreeMap::new(),
             word_muter: Muter::new(cfg.mute_after),
             params_logged: false,
-            tracer,
-            next_arm: Instant::now(),
             win: None,
             weak: WeakEnemies::default(),
         }
@@ -212,7 +219,6 @@ impl Watcher {
         self.poll_flags();
         self.poll_inventory();
         self.poll_words();
-        self.poll_trace();
         self.poll_win();
         if !self.params_logged {
             self.params_logged = self.log_params().is_some();
@@ -243,17 +249,19 @@ impl Watcher {
     }
 
     fn win_mission(&mut self) {
-        let attempt = self.event_flag_man().zip(self.flags.as_ref()).zip(self.coam_earned());
-        match attempt {
-            Some(((manager, flags), earned)) => self.win = WinAttempt::start(manager, flags, earned),
+        match self.flags.as_ref().zip(self.coam_earned()) {
+            _ if self.win.is_some() => log!("F2: already working on it"),
+            Some((flags, earned)) => self.win = WinAttempt::start(flags, earned),
             None => log!("F2: ignored, the game is not ready"),
         }
     }
 
     fn poll_win(&mut self) {
-        let Some(earned) = self.coam_earned() else { return };
-        if self.win.as_ref().is_some_and(|w| w.finished(earned)) {
-            self.win = None;
+        let Some(mut win) = self.win.take() else { return };
+        let ready = self.event_flag_man().zip(self.flags.as_ref()).zip(self.coam_earned());
+        let done = ready.is_some_and(|((manager, flags), earned)| win.poll(manager, flags, earned));
+        if !done {
+            self.win = Some(win);
         }
     }
 
@@ -262,38 +270,6 @@ impl Watcher {
         match rows {
             Some(rows) => self.weak.toggle(&rows),
             None => log!("F3: ignored, the enemy table is not loaded"),
-        }
-    }
-
-    /// Logs what wrote to the traced addresses, and follows them when they move.
-    fn poll_trace(&mut self) {
-        let player = self.player_game_data();
-        let won = self
-            .event_flag_man()
-            .and_then(|m| flags::locate(&Process, m, flags::MISSION_WON));
-        let Some(tracer) = &mut self.tracer else { return };
-        let (writes, stopped) = tracer.drain();
-        for w in writes {
-            let code: Vec<_> = w.code.iter().map(|c| format!("+{:#x}", self.module.rva(*c))).collect();
-            log!("WRITE {} by {}", TRACED[w.slot], code.join(" < "));
-        }
-        if stopped {
-            log!("write tracing: stopped, too many writes");
-        }
-        if Instant::now() < self.next_arm {
-            return;
-        }
-        self.next_arm = Instant::now() + TRACE_INTERVAL;
-        let at = |offset| {
-            player.map_or_else(Target::default, |p| Target {
-                addr: p + offset,
-                len: 4,
-            })
-        };
-        let flag = won.map_or_else(Target::default, |(addr, _)| Target { addr, len: 1 });
-        let (ok, failed) = tracer.arm([at(INVENTORY_COUNT), at(COAM), flag]);
-        if ok + failed > 0 {
-            log!("write tracing: set up on {ok} thread(s), {failed} refused");
         }
     }
 

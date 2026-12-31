@@ -9,6 +9,7 @@ pub mod flags;
 pub mod inventory;
 pub mod item;
 pub mod memory;
+pub mod mission;
 pub mod params;
 pub mod pattern;
 pub mod watch;
