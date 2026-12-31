@@ -35,9 +35,12 @@ mod host {
         "grant_site:",
         "push rdi",
         ".seh_pushreg rdi",
-        "sub rsp, 0x40",
-        ".seh_stackalloc 0x40",
+        "push rbp",
+        ".seh_pushreg rbp",
+        "sub rsp, 0x48",
+        ".seh_stackalloc 0x48",
         ".seh_endprologue",
+        "lea rbp, [rsp + 0x40]",
         "mov eax, [rcx]",
         "mov [rsp + 0x30], eax",
         "mov edi, edx",
@@ -47,7 +50,8 @@ mod host {
         ".byte 0x8B, 0xD7",             // mov edx, edi
         ".byte 0x49, 0x8D, 0x4A, 0x00", // lea rcx, [r10]
         "call add_item",
-        "add rsp, 0x40",
+        "add rsp, 0x48",
+        "pop rbp",
         "pop rdi",
         "ret",
         ".seh_endproc",
@@ -103,6 +107,35 @@ mod host {
         "pop rbp",
         "ret",
         ".seh_endproc",
+        // extern "system" fn(handler, command, context): runs a state machine's command.
+        ".globl handle_command",
+        ".seh_proc handle_command",
+        "handle_command:",
+        "push rsi",
+        ".seh_pushreg rsi",
+        "push rbx",
+        ".seh_pushreg rbx",
+        "sub rsp, 0x38",
+        ".seh_stackalloc 0x38",
+        ".seh_endprologue",
+        "mov rbx, rdx",
+        ".byte 0x48, 0x8B, 0x02, 0x48, 0x8B, 0xCA, 0xFF, 0x50, 0x10", // the command's number
+        ".byte 0x48, 0x63, 0xF0, 0x81, 0xFE, 0x03, 0x01, 0x00, 0x00", // cmp esi, 0x103
+        "mov rcx, rbx",
+        "call {command_item}",
+        "mov [rsp + 0x30], eax",
+        "lea rcx, [rsp + 0x30]",
+        "xor edx, edx",
+        "call give_fixed",
+        "add rsp, 0x38",
+        "pop rbx",
+        "pop rsi",
+        "ret",
+        ".seh_endproc",
+        // The start of one of the copy protection's checks.
+        ".globl check_site",
+        "check_site:",
+        ".byte 0x6A, 0x10, 0x48, 0xF7, 0xC4, 0x0F, 0, 0, 0, 0xC3",
         // The code that hands each of them on; only its bytes matter.
         "announce_site:",
         "lea r8, [rip + add_item]",
@@ -127,6 +160,7 @@ mod host {
         "ret",
         ".seh_endproc",
         // int (const int* item, int quantity, ...), and the code that calls it to empty a chest.
+        ".p2align 4",
         ".globl add_from_chest",
         ".seh_proc add_from_chest",
         "add_from_chest:",
@@ -186,13 +220,15 @@ mod host {
         data = sym GAME_DATA_MAN,
         add_item = sym on_add_item,
         announced = sym on_announced,
+        command_item = sym command_item,
     );
 
     unsafe extern "system" {
         fn flag_man_site();
         fn game_data_site();
         fn grant_site(item: *const i32, quantity: i32);
-        fn give_fixed(item: *const i32, announce: bool) -> bool;
+        fn handle_command(handler: *const Handler, command: *const Command, context: *const u8);
+        fn check_site();
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
         fn reset_player();
         fn chest_site();
@@ -268,6 +304,85 @@ mod host {
         unsafe { GRANTED = (-item.read(), quantity) };
     }
 
+    /// Handles commands, through a table of functions like the game's.
+    #[repr(C)]
+    struct Handler(&'static HandlerTable);
+
+    #[repr(C)]
+    struct HandlerTable {
+        destroy: extern "system" fn(),
+        run: unsafe extern "system" fn(*const Handler, *const Command, *const u8),
+    }
+
+    static HANDLER: HandlerTable = HandlerTable {
+        destroy: nothing,
+        run: handle_command,
+    };
+
+    extern "system" fn nothing() {}
+
+    #[repr(C)]
+    struct Value {
+        number: i32,
+        unused: i32,
+        kind: i32,
+    }
+
+    #[repr(C)]
+    struct Command {
+        table: &'static CommandTable,
+        values: [Value; 4],
+    }
+
+    #[repr(C)]
+    struct CommandTable {
+        unused: [extern "system" fn(); 2],
+        number: extern "system" fn(&Command) -> i32,
+        count: extern "system" fn(&Command) -> i32,
+        value: extern "system" fn(&Command, u32) -> *const Value,
+    }
+
+    static COMMAND: CommandTable = CommandTable {
+        unused: [nothing; 2],
+        number: command_number,
+        count: command_count,
+        value: command_value,
+    };
+
+    extern "system" fn command_number(c: &Command) -> i32 {
+        c.values[0].number
+    }
+
+    extern "system" fn command_count(c: &Command) -> i32 {
+        c.values.len() as i32
+    }
+
+    extern "system" fn command_value(c: &Command, index: u32) -> *const Value {
+        &c.values[index as usize]
+    }
+
+    extern "system" fn command_item(c: &Command) -> i32 {
+        c.values[1].number << 28 | c.values[2].number
+    }
+
+    fn run_command(number: i32, category: i32, row: i32) {
+        const INTEGER: i32 = 2;
+        let command = Command {
+            table: &COMMAND,
+            values: [number, category, row, 1].map(|number| Value {
+                number,
+                unused: 0,
+                kind: INTEGER,
+            }),
+        };
+        let handler = std::hint::black_box(Handler(&HANDLER));
+        unsafe {
+            // Volatile, because the DLL changes the table.
+            let run = std::ptr::addr_of!(handler.0.run).read_volatile();
+            run(&handler, &command, std::ptr::null());
+        }
+    }
+
     fn granted() -> (i32, i32) {
         unsafe { std::ptr::addr_of!(GRANTED).read_volatile() }
     }
@@ -304,7 +419,10 @@ mod host {
             game_data_site as *const (),
             reset_player as *const (),
             chest_site as *const (),
+            check_site as *const (),
         ));
+        let chest_function = add_from_chest as *mut u8;
+        let chest_code = unsafe { chest_function.cast::<[u8; 8]>().read() };
 
         // Global flag groups 3 and 5, and one from the mission with mstID 140. Group 5 is the root.
         let (man, head, blocks) = (Block::new(0x40), Block::new(0x40), Block::new(4 * 125));
@@ -361,16 +479,14 @@ mod host {
         }
         sleep(Duration::from_millis(800));
 
-        let (jailbreak, sna) = (0x1308_AC20i32, 30_270_000i32);
-        let give = |item: i32| unsafe { give_fixed(&item, false) };
-        assert!(give(sna), "VE-60SNA is given as usual");
-        assert_eq!(granted(), (sna, 1));
-        assert!(!give(jailbreak), "JAILBREAK is blocked");
-        assert_eq!(granted(), (sna, 1), "the game's function must not run");
-        // The game undoing the change must not let the part through for long.
-        undo_hook(give_fixed as *mut u8, &[0x40, 0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30]);
-        sleep(Duration::from_millis(500));
-        assert!(!give(jailbreak), "the block must come back");
+        let (jailbreak, sna) = ((1, 50_900_000), (0, 30_270_000));
+        run_command(250, sna.0, sna.1);
+        assert_eq!(granted(), (sna.1, 1), "VE-60SNA is given as usual");
+        run_command(250, jailbreak.0, jailbreak.1);
+        assert_eq!(granted(), (sna.1, 1), "JAILBREAK is blocked");
+        run_command(251, jailbreak.0, jailbreak.1);
+        let other = (jailbreak.0 << 28 | jailbreak.1, 1);
+        assert_eq!(granted(), other, "other commands run");
 
         let added = unsafe { new_entry(Block::new(0x1000).0, &1, 7) };
         assert_eq!(added, 7, "the hook must pass the call through");
@@ -399,6 +515,8 @@ mod host {
         press(0x70);
         sleep(Duration::from_millis(200));
         assert_eq!(granted(), (chest_item, 1), "F1 must wait for the garage");
+        // The DLL notices this when the player comes to the garage.
+        undo_hook(chest_function, &chest_code);
         blocks.put(125 + 11 / 8, 0x10u8); // 5011
         press(0x70);
         sleep(Duration::from_millis(200));

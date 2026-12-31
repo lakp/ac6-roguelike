@@ -36,10 +36,11 @@ FLAG 3409 ON  <first garage visit>
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
 AddFromChest hook: installed
-GiveFixedPart hook: installed, fixed parts are blocked
+copy protection is active (1 checks)
+fixed parts are blocked, in the table at +
 JAILBREAK" (0x1308ac20): BLOCKED
 "VE-60SNA (R)" (0x01cde230): allowed
-was undone by the game, installed again
+was undone by the game, seen in the garage, installed again
 CALL AddFromChest 
 F2: told the game to win the mission: true
 F2: the mission is over, flag reset: true

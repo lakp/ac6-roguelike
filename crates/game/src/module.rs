@@ -19,6 +19,8 @@ pub struct GameModule {
     pub base: u64,
     pub size: u64,
     pub code: Vec<Range<u64>>,
+    /// The other sections.
+    pub data: Vec<Range<u64>>,
 }
 
 impl GameModule {
@@ -31,22 +33,25 @@ impl GameModule {
         let header = mem.bytes(nt, 0x108)?;
         let u16_at = |o: usize| u16::from_le_bytes([header[o], header[o + 1]]);
         let u32_at = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-        let sections = nt + 0x18 + u64::from(u16_at(0x14));
-        let table = mem.bytes(sections, usize::from(u16_at(0x06)) * 0x28)?;
-        let code = table
-            .as_chunks::<0x28>()
-            .0
-            .iter()
-            .filter(|s| u32_at(*s, 0x24) & EXECUTABLE != 0)
-            .map(|s| {
+        let headers = nt + 0x18 + u64::from(u16_at(0x14));
+        let table = mem.bytes(headers, usize::from(u16_at(0x06)) * 0x28)?;
+        let sections = |executable: bool| {
+            let wanted = table
+                .as_chunks::<0x28>()
+                .0
+                .iter()
+                .filter(move |s| (u32_at(*s, 0x24) & EXECUTABLE != 0) == executable);
+            let ranges = wanted.map(|s| {
                 let start = base + u64::from(u32_at(s, 0x0C));
                 start..start + u64::from(u32_at(s, 0x08))
-            })
-            .collect();
+            });
+            ranges.collect()
+        };
         Some(Self {
             base,
             size: u32_at(&header, 0x50).into(),
-            code,
+            code: sections(true),
+            data: sections(false),
         })
     }
 
@@ -56,6 +61,22 @@ impl GameModule {
 
     pub fn contains(&self, addr: u64) -> bool {
         (self.base..self.base + self.size).contains(&addr)
+    }
+
+    /// Copies a section, leaving unreadable pages as zeroes.
+    pub fn copy(section: &Range<u64>) -> Vec<u8> {
+        const CHUNK: usize = 0x10_0000;
+        const PAGE: usize = 0x1000;
+        let mut bytes = vec![0; (section.end - section.start) as usize];
+        for (i, chunk) in bytes.chunks_mut(CHUNK).enumerate() {
+            let at = section.start + (i * CHUNK) as u64;
+            if !Process.read(at, chunk) {
+                for (j, page) in chunk.chunks_mut(PAGE).enumerate() {
+                    Process.read(at + (j * PAGE) as u64, page);
+                }
+            }
+        }
+        bytes
     }
 
     /// Address relative to the module base, which is stable between runs.

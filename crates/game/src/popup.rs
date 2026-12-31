@@ -97,6 +97,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     open: None,
     opened: 0,
 });
+type Job = Box<dyn FnOnce() + Send>;
+static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 /// Number of the popup that is open, and of the one to close, or 0.
 static CURRENT: AtomicU64 = AtomicU64::new(0);
@@ -116,6 +118,16 @@ pub fn announce(item: ItemId) {
 /// Whether new popups may open.
 pub fn allow(allowed: bool) {
     ALLOWED.store(allowed, Relaxed);
+}
+
+/// Runs `job` on the game's own thread, right after a window has run. There it cannot get in the way
+/// of the game's own work. Returns the job if windows are not being followed.
+pub fn on_game_thread(job: Job) -> Result<(), Job> {
+    if HOOK.get().is_none() {
+        return Err(job);
+    }
+    JOBS.lock().unwrap_or_else(PoisonError::into_inner).push(job);
+    Ok(())
 }
 
 /// Number of the popup that is being created or is open.
@@ -165,6 +177,10 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
     if !BUSY.swap(true, Relaxed) {
         // SAFETY: the original has just written the status.
         let running = is_running(unsafe { status.read() });
+        // First, so that a popup asked for by a job can open right away.
+        for job in std::mem::take(&mut *JOBS.lock().unwrap_or_else(PoisonError::into_inner)) {
+            let _ = catch_unwind(AssertUnwindSafe(job));
+        }
         let _ = catch_unwind(AssertUnwindSafe(|| hook.frame(step, running, now)));
         CURRENT.store(state().open.as_ref().map_or(0, |o| o.number), Relaxed);
         BUSY.store(false, Relaxed);
@@ -374,6 +390,7 @@ mod tests {
             item: ItemId(id),
             parent: &raw const parent as u64,
         };
+        assert!(on_game_thread(Box::new(|| ())).is_err(), "it would never run");
         // SAFETY: as above.
         unsafe {
             install(run as *const () as u64, create as *const () as u64, |e| {
@@ -383,7 +400,8 @@ mod tests {
         }
         let both = [&*first, &*second];
 
-        announce(ItemId(5));
+        assert!(on_game_thread(Box::new(|| announce(ItemId(5)))).is_ok());
+        assert_eq!(waiting().0, 0, "jobs wait for a window");
         frame(&both);
         frame(&both);
         let windows: Vec<_> = all_events()

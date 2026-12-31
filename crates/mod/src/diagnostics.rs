@@ -14,6 +14,7 @@ use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
+use ac6rl_game::commands;
 use ac6rl_game::crash::{self, Fault};
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::hook;
@@ -25,6 +26,7 @@ use ac6rl_game::menu::{self, Step};
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
+use ac6rl_game::protection;
 use ac6rl_game::scripts;
 use ac6rl_game::window::{self, Hotkey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +34,7 @@ use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F9};
@@ -78,6 +81,10 @@ const CODE_WANTED: [(&str, u32); 7] = [
     (RESET_PLAYER, 1),
     (NEW_GAME, 2),
 ];
+/// The window with the garage's menu. It opens when the player can start to use it.
+const GARAGE_MENU: &str = "01_GarageTopMenu";
+/// Set when that window opens.
+static GARAGE_MENU_OPENED: AtomicBool = AtomicBool::new(false);
 /// Time for a mission's scripts to load after it becomes the current one.
 const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
@@ -112,8 +119,11 @@ pub fn run(config: &Config) {
             log!("code of {name}: {} functions saved", code.save(&module, address, depth));
         }
     }
+    match protection::active_checks(&module) {
+        0 => log!("copy protection: disabled"),
+        n => log!("WARNING: copy protection is active ({n} checks). Set disable_arxan = true in the .me3 file"),
+    }
     block_fixed_parts(&module, &found);
-    keep_hooks(&module);
     if cfg.hook_grants {
         install_hooks(&module, &found, code);
     }
@@ -133,6 +143,9 @@ pub fn run(config: &Config) {
     loop {
         std::thread::sleep(INPUT_INTERVAL);
         dismisser.step();
+        if GARAGE_MENU_OPENED.swap(false, Relaxed) {
+            let _ = catch_unwind(AssertUnwindSafe(|| watcher.enter_garage()));
+        }
         let marked = marker.pressed();
         if marked || Instant::now() >= next_poll {
             let started = Instant::now();
@@ -173,30 +186,36 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
         allowed
     };
     // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match unsafe { grants::filter_fixed(function, allow) } {
+    match unsafe { commands::filter_items(module, function, Box::new(allow)) } {
+        Ok(at) => {
+            log!(
+                "fixed parts are blocked, in the table at +{:#x} for +{:#x}",
+                module.rva(at.entry),
+                module.rva(at.handler)
+            );
+            if at.complete {
+                return;
+            }
+            log!("{GIVE_FIXED} has other callers too");
+        }
+        Err(e) => log!("fixed parts: the command could not be filtered, {e}"),
+    }
+    // The other way, which the game can undo.
+    // SAFETY: as above.
+    match unsafe { grants::filter_fixed(function, Box::new(allow)) } {
         Ok(()) => log!("{GIVE_FIXED} hook: installed, fixed parts are blocked"),
-        Err(e) => log!("ERROR: fixed parts are not blocked, {e}"),
+        Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, {e}"),
     }
 }
 
-/// Watches the replaced functions from another thread, because the main one can be busy for long.
-fn keep_hooks(module: &GameModule) {
-    const INTERVAL: Duration = Duration::from_millis(10);
-    let module = module.clone();
-    std::thread::spawn(move || {
-        let mut muter = Muter::new(10);
-        loop {
-            std::thread::sleep(INTERVAL);
-            for address in hook::repair() {
-                if !matches!(muter.check(address), Verdict::Skip) {
-                    log!(
-                        "HOOK at +{:#x} was undone by the game, installed again",
-                        module.rva(address)
-                    );
-                }
-            }
-        }
-    });
+/// Reports changes that the game has undone, and makes them again.
+fn check_hooks(module: &GameModule, when: &str) {
+    for address in hook::repair() {
+        log!(
+            "HOOK at +{:#x} was undone by the game, seen {when}, installed again",
+            module.rva(address)
+        );
+    }
 }
 
 fn log_site(module: &GameModule, name: &str, f: &Found) {
@@ -351,12 +370,15 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
     let muter = Mutex::new(Muter::new(4));
     let observer = move |event| match event {
         popup::Event::Window { step, window, parent } => {
+            let name = movie(step);
+            if name == GARAGE_MENU {
+                GARAGE_MENU_OPENED.store(true, Relaxed);
+            }
             let kind = Process.ptr(window).unwrap_or_default();
             let verdict = muter.lock().map(|mut m| m.check(kind));
             if !matches!(verdict, Ok(Verdict::Skip)) {
                 log!(
-                    "WINDOW {} opened by step {step:x}: {}, parent {}",
-                    movie(step),
+                    "WINDOW {name} opened by step {step:x}: {}, parent {}",
                     describe(&game, window),
                     describe(&game, parent)
                 );
@@ -576,6 +598,8 @@ struct Watcher {
     winner: Winner,
     /// Since when the player has been in the garage.
     garage: Option<Instant>,
+    /// Whether the garage's menu has opened since then.
+    garage_menu: bool,
     popup_overdue: bool,
     earned: Earned,
     machines: Option<MachineSaver>,
@@ -601,6 +625,7 @@ impl Watcher {
             weak: WeakEnemies::default(),
             winner: Winner::default(),
             garage: None,
+            garage_menu: false,
             popup_overdue: false,
             earned: Earned::default(),
             machines: cfg.save_scripts.then(MachineSaver::default),
@@ -654,12 +679,19 @@ impl Watcher {
 
     /// Hands out a part for a mission won, if there is one to give.
     fn give_reward(&mut self) {
-        let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
-        if self.earned.parts > 0
-            && let Some((award, inventory)) = self.award().zip(inventory)
-        {
-            self.earned.parts -= 1;
-            award.give_random("REWARD", &inventory);
+        let Some((award, data)) = self.award().zip(self.game_data_man()) else {
+            return;
+        };
+        if self.earned.parts == 0 || Inventory::read(&Process, data).is_none() {
+            return;
+        }
+        self.earned.parts -= 1;
+        let give = move || match Inventory::read(&Process, data) {
+            Some(inventory) => award.give_random("REWARD", &inventory),
+            None => log!("ERROR: a reward was lost, the inventory cannot be read"),
+        };
+        if let Err(give) = popup::on_game_thread(Box::new(give)) {
+            give();
         }
     }
 
@@ -670,6 +702,7 @@ impl Watcher {
         };
         if self.mission != Some(now) {
             self.mission = Some(now);
+            check_hooks(&self.module, &format!("when row {now} began"));
             self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() {
@@ -801,15 +834,35 @@ impl Watcher {
         self.flags = Some(now);
     }
 
-    /// Lets popups open once the garage has settled.
+    /// The garage's menu has just opened.
+    fn enter_garage(&mut self) {
+        self.garage = Some(Instant::now());
+        self.garage_menu = true;
+        popup::allow(true);
+        self.give_reward();
+        check_hooks(&self.module, "in the garage");
+    }
+
+    /// Lets popups open while the player is in the garage.
     fn poll_garage(&mut self) {
+        /// The flag for the garage can come on this long after its menu opens.
+        const LAG: Duration = Duration::from_secs(2);
+        /// If the menu was not recognised, wait this long for it.
         const SETTLE: Duration = Duration::from_secs(3);
         const OVERDUE: Duration = Duration::from_secs(10);
+        let stay = |garage: Option<Instant>| garage.map(|since| since.elapsed()).unwrap_or_default();
         let here = self.flags.as_ref().is_some_and(debug::in_garage);
-        self.garage = here.then(|| self.garage.unwrap_or_else(Instant::now));
-        let stay = self.garage.map(|since| since.elapsed()).unwrap_or_default();
-        popup::allow(stay > SETTLE);
-        if stay > SETTLE {
+        if here && self.garage.is_none() {
+            self.garage = Some(Instant::now());
+            check_hooks(&self.module, "in the garage");
+        } else if !here && !(self.garage_menu && stay(self.garage) < LAG) {
+            self.garage = None;
+            self.garage_menu = false;
+        }
+        let stay = stay(self.garage);
+        let ready = self.garage_menu || stay > SETTLE;
+        popup::allow(ready);
+        if ready {
             self.give_reward();
         }
         let (waiting, frames) = popup::waiting();

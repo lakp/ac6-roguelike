@@ -9,7 +9,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-/// The first eight bytes of a replaced function.
+/// Eight bytes that were changed: the start of a replaced function, or an entry in a class's table
+/// of functions.
 struct Patch {
     address: u64,
     before: u64,
@@ -42,34 +43,58 @@ pub unsafe fn install(address: u64, replacement: *const (), prepare: impl FnOnce
     Ok(())
 }
 
-/// Replaces the functions again that the game has put back, and returns their addresses.
+/// Makes the entry at `slot` of a class's table of functions point to `replacement`. This changes no
+/// code, so the game's copy protection, which looks after code, does not mind.
 ///
-/// It was seen to do so minutes after the start. Functions that hold anything but their original
-/// code are left alone.
+/// # Safety
+/// `slot` must be such an entry, and `replacement` a function that can take the place of its own.
+pub unsafe fn replace_entry(slot: u64, replacement: *const ()) -> Result<(), String> {
+    let before = Process.u64(slot).filter(|_| slot.is_multiple_of(8));
+    let before = before.ok_or("the entry cannot be read")?;
+    let after = replacement as u64;
+    // SAFETY: the caller vouches for the entry.
+    if !unsafe { change(slot, 8, || AtomicU64::from_ptr(slot as *mut u64).store(after, SeqCst)) } {
+        return Err("the entry cannot be changed".into());
+    }
+    let patch = Patch {
+        address: slot,
+        before,
+        after,
+    };
+    PATCHES.lock().unwrap_or_else(PoisonError::into_inner).push(patch);
+    Ok(())
+}
+
+/// Makes the changes again that the game has undone, and returns where they are. Places that hold
+/// anything but their original contents are left alone.
 pub fn repair() -> Vec<u64> {
     let patches = PATCHES.lock().unwrap_or_else(PoisonError::into_inner);
-    // SAFETY: `install` has read these addresses before, and the game's code is never unloaded.
-    let now = |p: &Patch| unsafe { AtomicU64::from_ptr(p.address as *mut u64) }.load(SeqCst);
-    let undone = patches.iter().filter(|p| now(p) == p.before);
+    // SAFETY: the address was read before, and the game's executable is never unloaded.
+    let word = |p: &Patch| unsafe { AtomicU64::from_ptr(p.address as *mut u64) };
+    let undone = patches.iter().filter(|p| word(p).load(SeqCst) == p.before);
     undone
-        .filter(|p| write_code(p.address, p.after))
+        // SAFETY: makes the same change as before. All eight bytes change at once, so that other
+        // threads see either the old or the new ones.
+        .filter(|p| unsafe { change(p.address, 8, || word(p).store(p.after, SeqCst)) })
         .map(|p| p.address)
         .collect()
 }
 
-/// Writes eight bytes of code at once, so that other threads run either the old or the new ones.
-fn write_code(address: u64, code: u64) -> bool {
-    let at = address as *mut u64;
+/// Lets `write` change `length` bytes of the game's executable.
+///
+/// # Safety
+/// The address must be inside the executable, and the game must tolerate the change.
+pub(crate) unsafe fn change(address: u64, length: usize, write: impl FnOnce()) -> bool {
+    let at = address as *mut std::ffi::c_void;
     let mut old = 0;
-    // SAFETY: only called for the start of functions that `install` has changed before, in the
-    // same way. The page stays executable throughout.
+    // SAFETY: the page stays executable throughout; the caller vouches for the rest.
     unsafe {
-        if VirtualProtect(at.cast(), 8, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+        if VirtualProtect(at, length, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
             return false;
         }
-        AtomicU64::from_ptr(at).store(code, SeqCst);
-        VirtualProtect(at.cast(), 8, old, &mut old);
-        FlushInstructionCache(GetCurrentProcess(), at.cast(), 8);
+        write();
+        VirtualProtect(at, length, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at, length);
     }
     true
 }

@@ -14,7 +14,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   Chests holding anything else are untouched.
 - **No free parts at fixed points** (built in 0.9.0)**.** ALBA, MELANDER C3 and every other part the game gives in the
   story or for training only come from random drops, C3 whether or not the player owns the DLC. JAILBREAK is the start kit.
-  The function that gives them is blocked. Parts are not taken away again afterwards.
+  The command that gives them is blocked. Parts are not taken away again afterwards.
 - **Only the starting mission's loadout is edited.** Another mission (row 4200) puts the player in an AC of its own. It
   stays as it is, and so do its hidden parts.
 - **VE-60SNA, left and right:** never drawn at random. The game grants them as usual.
@@ -40,7 +40,7 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 |---|---|
 | Menu locks | Point rows of `UnlockParam_MenuCommand` at a flag that is never set (shop 3127, replay 3134) |
 | Starter frame | Edit `CharaInitParam` 30000020 in memory |
-| Fixed parts | Block +0xaf40d0 for all parts but VE-60SNA |
+| Fixed parts | Filter command 1:250 of the state machines, for all parts but VE-60SNA |
 | Mission reward | Count wins by flag +5403 in story missions, and give the parts in the garage |
 | Chests, Loghunt | A filter on the game's part grants: allow, replace or block |
 | Resets | The game's own functions, not save snapshots. A small marker file finishes a reset interrupted by quitting |
@@ -64,8 +64,15 @@ From a new game played through the first six missions, one failure and one aband
   `bool (const int* item, bool)`. No other recorded machine has it. It names 25 parts: the C3, 5008xxxx, ALBA (flag
   6523, after row 5040) and JAILBREAK (flag 6522, after row 4200) frames, VE-60SNA (R), and eight for the training
   missions 9200-9205. The machine only shows a popup if the function returns true.
-- **The game puts some hooked functions back.** The hook on `AddItem` saw VE-60SNA being given 13 minutes in, but not
-  JAILBREAK 7 minutes later, on the same path. Hooks are therefore checked all the time and installed again.
+- **The block changes no code.** All commands of bank 1 go to +0x179f7d0, the only function that calls +0xaf40d0. State
+  machines reach it through the second entry of its class's table, and the mod replaces that entry. A command's own
+  table has its number at +0x10, its count of values at +0x18 and a value by index at +0x20.
+- **Without `disable_arxan = true` the game puts hooked functions back.** Its copy protection, Arxan, checks the code from
+  time to time. In one session five hooks went at once, 231 s in, just after the ending. All logs up to 0.9.0 were made
+  without that setting, and the protection's code was intact in them. Whether hooks stay with the setting on is not
+  tested yet. The mod looks for undone hooks when a mission or the garage begins, logs them and installs them again.
+- **The garage's menu is the window `01_GarageTopMenu`.** It opens 20 ms after `01_GarageTerminal`, and flag 5011 comes on
+  up to 0.2 s later. Fixed parts are given just before both.
 - `GameDataMan` +0x170 counts playthroughs. It goes from 0 to 1 just after the ending, and the story flags are cleared.
 - Mission rows below 9000 are story missions, 9001 is the garage, 92xx is training and 94xx is the arena.
 - **The game shows a popup only for chests and Loghunt rewards, and only after the mission.** The add-item functions show

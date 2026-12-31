@@ -23,6 +23,13 @@ The build also records what the game does, for the rules still to come, and has 
 me3 copies your save to `AC6Roguelike.sl2` the first time and uses only the copy afterwards.
 The profile keeps the game offline.
 
+If you use a profile of your own, it needs this line. Without it the game's copy protection, Arxan, keeps running and
+undoes the mod's changes to the game's functions after a while. The log warns about it.
+
+```toml
+disable_arxan = true
+```
+
 | Key | Does |
 |---|---|
 | **F1** | Awards a random part you do not own, in the garage or during a mission. Its popup shows in the garage |

@@ -1,10 +1,9 @@
 //! Finds the game's functions and global objects.
 
+use crate::capture::bounds;
 use crate::module::GameModule;
-use crate::process::Process;
-use ac6rl_core::memory::Memory;
 use ac6rl_core::pattern::{Pattern, relative_target};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
 enum Resolve {
@@ -149,7 +148,7 @@ impl Found {
 pub fn scan(module: &GameModule) -> BTreeMap<&'static str, Found> {
     let mut found: BTreeMap<_, _> = SITES.iter().map(|s| (s.name, Found::default())).collect();
     for range in &module.code {
-        let code = read_code(range.start, (range.end - range.start) as usize);
+        let code = GameModule::copy(range);
         for site in SITES {
             let Some(pattern) = Pattern::parse(site.pattern) else {
                 continue;
@@ -185,20 +184,30 @@ fn separate_announcer(found: &mut BTreeMap<&'static str, Found>) {
     }
 }
 
-/// Copies a code section, leaving unreadable pages as zeroes.
-fn read_code(start: u64, len: usize) -> Vec<u8> {
-    const CHUNK: usize = 0x10_0000;
-    const PAGE: usize = 0x1000;
-    let mut code = vec![0; len];
-    for (i, chunk) in code.chunks_mut(CHUNK).enumerate() {
-        let at = start + (i * CHUNK) as u64;
-        if !Process.read(at, chunk) {
-            for (j, page) in chunk.chunks_mut(PAGE).enumerate() {
-                Process.read(at + (j * PAGE) as u64, page);
-            }
-        }
+/// Starts of the functions that call `target` directly.
+pub fn callers(module: &GameModule, target: u64) -> BTreeSet<u64> {
+    let calls = module.code.iter().flat_map(|range| {
+        let code = GameModule::copy(range);
+        let calls_target = |at: &usize| {
+            let to = relative_target(&code, at + 1, at + 5).and_then(|o| range.start.checked_add_signed(o));
+            to == Some(target)
+        };
+        let places: Vec<_> = memchr::memchr_iter(0xE8, &code).filter(calls_target).collect();
+        places.into_iter().map(|at| range.start + at as u64)
+    });
+    calls.filter_map(|at| Some(bounds(module, at)?.start)).collect()
+}
+
+/// Places in the game's data that hold this address.
+pub fn pointers(module: &GameModule, address: u64) -> Vec<u64> {
+    let mut found = Vec::new();
+    for range in &module.data {
+        let data = GameModule::copy(range);
+        let words = data.as_chunks::<8>().0.iter().enumerate();
+        let hits = words.filter(|(_, word)| u64::from_le_bytes(**word) == address);
+        found.extend(hits.map(|(i, _)| range.start + 8 * i as u64));
     }
-    code
+    found
 }
 
 /// Names of the game's singletons and the addresses of the pointers to them.

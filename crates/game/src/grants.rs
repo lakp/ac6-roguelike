@@ -114,9 +114,12 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
 /// garage's state machine calls it for every such part, and shows no popup if it returns false.
 type FixedGrant = unsafe extern "system" fn(*const u32, u64, u64, u64) -> u64;
 
+/// Decides whether the player may get an item.
+pub type Allow = Box<dyn Fn(ItemId) -> bool + Send + Sync>;
+
 struct Filter {
     original: FixedGrant,
-    allow: Box<dyn Fn(ItemId) -> bool + Send + Sync>,
+    allow: Allow,
 }
 
 static FILTER: OnceLock<Filter> = OnceLock::new();
@@ -125,14 +128,13 @@ static FILTER: OnceLock<Filter> = OnceLock::new();
 ///
 /// # Safety
 /// `address` must be that of the function described above.
-pub unsafe fn filter_fixed(address: u64, allow: impl Fn(ItemId) -> bool + Send + Sync + 'static) -> Result<(), String> {
+pub unsafe fn filter_fixed(address: u64, allow: Allow) -> Result<(), String> {
     if FILTER.get().is_some() {
         return Err("already hooked".into());
     }
     let prepare = |original| {
         // SAFETY: the original has this signature, or fewer parameters.
         let original = unsafe { std::mem::transmute::<*const (), FixedGrant>(original) };
-        let allow = Box::new(allow);
         let _ = FILTER.set(Filter { original, allow });
     };
     // SAFETY: the caller vouches for `address`.

@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 pub mod capture;
+pub mod commands;
 pub mod crash;
 pub mod grants;
 pub mod health;
@@ -11,5 +12,6 @@ pub mod menu;
 pub mod module;
 pub mod popup;
 pub mod process;
+pub mod protection;
 pub mod scripts;
 pub mod window;

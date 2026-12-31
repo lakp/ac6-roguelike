@@ -73,7 +73,7 @@ impl Capture {
 
 /// Extent of the function around this address, from the unwind table. The compiler can split a
 /// function into several entries, of which all but the first refer back to the one before.
-fn bounds(module: &GameModule, addr: u64) -> Option<Range<u64>> {
+pub(crate) fn bounds(module: &GameModule, addr: u64) -> Option<Range<u64>> {
     const MAX_PARTS: usize = 64;
     let base = module.base;
     let mut first = lookup(addr)?;
