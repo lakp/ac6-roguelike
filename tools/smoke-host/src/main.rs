@@ -181,6 +181,49 @@ mod host {
         ".byte 0x73, 0x10, 0x49, 0x8D, 0x8F, 0x80, 0, 0, 0, 0x48, 0x8D, 0x55, 0xAF",
         "call add_item",
         "ret",
+        // extern "system" fn(manager, const Lot*): hands out what a chest holds.
+        ".p2align 4",
+        ".globl empty_chest",
+        ".seh_proc empty_chest",
+        "empty_chest:",
+        ".byte 0x4C, 0x8B, 0xDC", // mov r11, rsp
+        "push rbp",
+        ".seh_pushreg rbp",
+        "push r15",
+        ".seh_pushreg r15",
+        ".byte 0x49, 0x8D, 0x6B, 0xA1", // lea rbp, [r11 - 0x5f]
+        "sub rsp, 0xC8",
+        ".seh_stackalloc 0xC8",
+        ".seh_endprologue",
+        ".byte 0x8B, 0x02, 0x4C, 0x8B, 0xF9, 0x85, 0xC0, 0x0F, 0x84", // return if the lot is empty
+        ".long 3f - . - 4",
+        ".byte 0x49, 0x89, 0x5B, 0x08", // mov [r11 + 8], rbx
+        "3:",
+        "mov rcx, rdx",
+        "call {on_lot}",
+        "add rsp, 0xC8",
+        "pop r15",
+        "pop rbp",
+        "ret",
+        ".seh_endproc",
+        // extern "system" fn(item: *const i32, quantity: i32) -> bool, and the code that calls it.
+        ".p2align 4",
+        ".globl give_loghunt",
+        ".seh_proc give_loghunt",
+        "give_loghunt:",
+        "sub rsp, 0x28",
+        ".seh_stackalloc 0x28",
+        ".seh_endprologue",
+        "call {add_item}",
+        "mov eax, 1",
+        "add rsp, 0x28",
+        "ret",
+        ".seh_endproc",
+        ".globl loghunt_site",
+        "loghunt_site:",
+        ".byte 0x8B, 0x45, 0x40, 0x89, 0x45, 0x50, 0xBA, 1, 0, 0, 0, 0x48, 0x8D, 0x4D, 0x50",
+        "call give_loghunt",
+        ".byte 0x84, 0xC0, 0x0F, 0x84, 0, 0, 0, 0, 0xC3",
         // int (inventory, const u32* handle, int quantity, ...): returns the quantity.
         ".globl new_entry",
         ".seh_proc new_entry",
@@ -221,6 +264,7 @@ mod host {
         add_item = sym on_add_item,
         announced = sym on_announced,
         command_item = sym command_item,
+        on_lot = sym on_lot,
     );
 
     unsafe extern "system" {
@@ -232,6 +276,9 @@ mod host {
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
         fn reset_player();
         fn chest_site();
+        fn empty_chest(manager: *const u8, lot: *const Lot);
+        fn give_loghunt(item: *const i32, quantity: i32) -> u8;
+        fn loghunt_site();
         fn add_from_chest(item: *const i32, quantity: i32) -> i32;
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
         fn VirtualProtect(at: *mut c_void, size: usize, protection: u32, old: *mut u32) -> i32;
@@ -302,6 +349,28 @@ mod host {
     #[inline(never)]
     extern "system" fn on_announced(item: *const i32, quantity: i32) {
         unsafe { GRANTED = (-item.read(), quantity) };
+    }
+
+    /// How many items a chest holds, and for each its ID, quantity and something else.
+    #[repr(C)]
+    struct Lot(i32, [[i32; 3]; 6]);
+
+    static mut HANDED_OUT: Lot = Lot(0, [[0; 3]; 6]);
+
+    #[inline(never)]
+    extern "system" fn on_lot(lot: *const Lot) {
+        unsafe { HANDED_OUT = lot.read() };
+    }
+
+    fn open_chest(items: &[i32]) -> Lot {
+        let mut lot = Lot(items.len() as i32, [[0; 3]; 6]);
+        for (entry, item) in lot.1.iter_mut().zip(items) {
+            *entry = [*item, 1, 9];
+        }
+        unsafe {
+            empty_chest(std::ptr::null(), &lot);
+            std::ptr::addr_of!(HANDED_OUT).read_volatile()
+        }
     }
 
     /// Handles commands, through a table of functions like the game's.
@@ -419,6 +488,7 @@ mod host {
             game_data_site as *const (),
             reset_player as *const (),
             chest_site as *const (),
+            loghunt_site as *const (),
             check_site as *const (),
         ));
         let chest_function = add_from_chest as *mut u8;
@@ -498,6 +568,26 @@ mod host {
             (chest_item, 1),
             "the hook must pass the chest's item through"
         );
+
+        // The ini asks for seven frame parts for each chest, and for one Loghunt reward.
+        let (combat_log, nebula) = (0x40C6_B308, 10_150_200);
+        assert_eq!(open_chest(&[combat_log]).1[0][0], combat_log);
+        assert_eq!(open_chest(&[sna.1]).1[0][0], sna.1);
+        assert_eq!(granted(), (chest_item, 1), "nothing is added to other chests");
+        let Lot(count, entries) = open_chest(&[combat_log, nebula]);
+        assert_eq!((count, entries[0]), (6, [combat_log, 1, 9]));
+        let frames = entries[1..].iter().filter(|e| e[0] >> 28 == 1 && e[1..] == [1, 9]);
+        assert_eq!(frames.count(), 5, "the chest must give frame parts: {entries:x?}");
+        assert!(granted().0 < 0, "the others are given as rewards");
+
+        assert_eq!(unsafe { give_loghunt(&combat_log, 1) }, 1);
+        assert_eq!(granted(), (combat_log, 1), "other Loghunt rewards are given");
+        assert_eq!(unsafe { give_loghunt(&nebula, 1) }, 0, "no popup for the original");
+        assert!(granted().0 < 0, "a random part is given instead");
+        assert_eq!(unsafe { give_loghunt(&combat_log, 1) }, 1);
+        assert_eq!(unsafe { give_loghunt(&nebula, 1) }, 0);
+        assert_eq!(granted(), (combat_log, 1), "only once for each reward");
+        unsafe { add_from_chest(&chest_item, 1) };
 
         // F2 turns on 5051 until the mission's objective counts as met.
         let win = 125 + 51 / 8;

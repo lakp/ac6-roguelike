@@ -20,6 +20,12 @@ use std::time::{Duration, Instant};
 const IN_GARAGE: u32 = 5011;
 const SORTIE_LOADING: u32 = 5084;
 
+/// A random number.
+pub fn random() -> u64 {
+    // Each `RandomState` has different keys.
+    RandomState::new().build_hasher().finish()
+}
+
 /// Awards parts, with the game's function at this address.
 #[derive(Clone, Copy, Debug)]
 pub struct Award(pub u64);
@@ -37,8 +43,6 @@ impl Award {
     /// The same with several parts, for a caller that knows the player is in the garage. Stops when
     /// there are none left. `why` is for the log.
     pub fn give_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) {
-        // Each `RandomState` has different keys, which makes this a random number.
-        let random = || RandomState::new().build_hasher().finish();
         let mut added = BTreeSet::new();
         for _ in 0..parts {
             let owned = |p| inventory.items.contains_key(&p) || added.contains(&p);

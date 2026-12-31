@@ -20,6 +20,11 @@ pub fn may_be_fixed(item: ItemId) -> bool {
     !is_part || is_exempt(item)
 }
 
+/// Whether a chest or Loghunt gives random parts instead of this item.
+pub fn is_replaced(item: ItemId) -> bool {
+    !may_be_fixed(item) && catalogue::name(item).is_some()
+}
+
 /// How likely each kind of part is, compared to the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Odds {

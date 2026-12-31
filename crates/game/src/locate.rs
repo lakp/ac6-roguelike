@@ -22,6 +22,10 @@ struct Site {
 pub const ADD_ITEM: &str = "AddItem";
 pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
 pub const ADD_FROM_CHEST: &str = "AddFromChest";
+/// Hands out what a chest holds.
+pub const EMPTY_CHEST: &str = "EmptyChest";
+/// Gives the player a Loghunt reward.
+pub const GIVE_LOGHUNT: &str = "GiveLoghuntReward";
 /// Gives the player a part at a fixed point in the story.
 pub const GIVE_FIXED: &str = "GiveFixedPart";
 /// Makes the menu step that shows large popups for new parts.
@@ -75,6 +79,18 @@ const SITES: &[Site] = &[
         name: ADD_FROM_CHEST,
         pattern: "89 75 6F 8B D3 48 8D 4D 6F E8 ?? ?? ?? ?? 85 C0 74",
         resolve: Resolve::Relative(10, 14),
+    },
+    Site {
+        name: EMPTY_CHEST,
+        pattern: "4C 8B DC 55 41 57 49 8D 6B A1 48 81 EC C8 00 00 00 8B 02 4C 8B F9 85 C0 0F 84 ?? ?? ?? ?? \
+                  49 89 5B 08",
+        resolve: Resolve::At(0),
+    },
+    // A call in the routine that goes through the Loghunt rewards.
+    Site {
+        name: GIVE_LOGHUNT,
+        pattern: "8B 45 40 89 45 50 BA 01 00 00 00 48 8D 4D 50 E8 ?? ?? ?? ?? 84 C0 0F 84",
+        resolve: Resolve::Relative(16, 20),
     },
     Site {
         name: GIVE_FIXED,

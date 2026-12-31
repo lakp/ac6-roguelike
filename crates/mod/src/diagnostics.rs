@@ -3,24 +3,25 @@
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
+use crate::rewards::{self, Giver};
 use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::esd;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::mission::Earned;
+use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::commands;
 use ac6rl_game::crash::{self, Fault};
-use ac6rl_game::grants::{self, Call, Layer};
+use ac6rl_game::grants::{self, Call, Grant, Layer};
 use ac6rl_game::hook;
 use ac6rl_game::locate::{
-    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
-    NEW_ENTRY, NEW_GAME, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
+    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN,
+    GIVE_FIXED, GIVE_LOGHUNT, NEW_ENTRY, NEW_GAME, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::menu::{self, Step};
 use ac6rl_game::module::{GameModule, game_version};
@@ -119,12 +120,22 @@ pub fn run(config: &Config) {
             log!("code of {name}: {} functions saved", code.save(&module, address, depth));
         }
     }
+    // How the game decides which Loghunt rewards to give.
+    let loghunt = found.get(GIVE_LOGHUNT).and_then(Found::unique);
+    for caller in loghunt.map(|f| locate::callers(&module, f)).unwrap_or_default() {
+        let saved = code.save(&module, caller, 2);
+        log!(
+            "code of the Loghunt routine at +{:#x}: {saved} functions saved",
+            module.rva(caller)
+        );
+    }
     let checks = protection::checks(&module);
     log!("copy protection: {checks:?}");
     if checks.active() {
         log!("WARNING: copy protection is active. Set disable_arxan = true in the .me3 file");
     }
     block_fixed_parts(&module, &found);
+    replace_rewards(&module, &found, config.rewards);
     if cfg.hook_grants {
         install_hooks(&module, &found, code);
     }
@@ -204,9 +215,37 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
     }
     // The other way, which the game can undo.
     // SAFETY: as above.
-    match unsafe { grants::filter_fixed(function, Box::new(allow)) } {
+    match unsafe { grants::filter(Grant::Fixed, function, Box::new(allow)) } {
         Ok(()) => log!("{GIVE_FIXED} hook: installed, fixed parts are blocked"),
         Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, {e}"),
+    }
+}
+
+/// Makes chests and Loghunt give random parts.
+fn replace_rewards(module: &GameModule, found: &BTreeMap<&str, Found>, rewards: Rewards) {
+    let function = |name| found.get(name).and_then(Found::unique).filter(|f| module.is_code(*f));
+    let game_data = found.get(GAME_DATA_MAN).and_then(Found::unique);
+    let Some((award, game_data)) = function(ANNOUNCE_ITEM).zip(game_data) else {
+        log!("ERROR: chests and Loghunt are unchanged, what giving parts takes was not found with certainty");
+        return;
+    };
+    let giver = Giver {
+        award: Award(award),
+        game_data,
+        rewards,
+    };
+    // SAFETY (both): the pattern identified exactly one place, inside the game's code.
+    let chests = |f| unsafe { giver.replace_chests(f) };
+    let loghunt = |f| unsafe { giver.replace_loghunt(f) };
+    for (name, install) in [
+        (EMPTY_CHEST, &chests as &dyn Fn(u64) -> Result<(), String>),
+        (GIVE_LOGHUNT, &loghunt),
+    ] {
+        let found = function(name).ok_or("it was not found with certainty".to_owned());
+        match found.and_then(install) {
+            Ok(()) => log!("{name} hook: installed, its parts are replaced"),
+            Err(e) => log!("ERROR: {name} hook: failed, {e}"),
+        }
     }
 }
 
@@ -675,6 +714,10 @@ impl Watcher {
 
     /// Notes when a mission is won that earns a part.
     fn poll_wins(&mut self) {
+        if self.current_mission().is_some_and(|row| row < 0) {
+            // At the title screen. What a chest gave in another save does not matter any more.
+            rewards::take_unshown();
+        }
         if let Some((row, flags)) = self.current_mission().zip(self.flags.as_ref())
             && self.earned.update(row, flags)
         {
@@ -688,6 +731,10 @@ impl Watcher {
 
     /// Hands out the parts for a mission won, if there is one to reward.
     fn give_reward(&mut self) {
+        for part in rewards::take_unshown() {
+            log!("CHEST: the results screen did not show {part}");
+            popup::announce(part);
+        }
         let Some((award, data)) = self.award().zip(self.game_data_man()) else {
             return;
         };
@@ -698,6 +745,7 @@ impl Watcher {
         let Rewards {
             parts_per_mission,
             odds,
+            ..
         } = self.rewards;
         let give = move || match Inventory::read(&Process, data) {
             Some(inventory) => award.give_random("REWARD", &inventory, &odds, parts_per_mission),
@@ -843,6 +891,9 @@ impl Watcher {
         if let Some(manager) = self.event_flag_man() {
             let machines = self.instance(&["EsdRepository"], None);
             self.winner.step(manager, &now, machines);
+        }
+        if mission::results(&now) && !self.flags.as_ref().is_some_and(mission::results) {
+            rewards::take_unshown();
         }
         self.flags = Some(now);
     }

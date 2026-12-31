@@ -11,7 +11,7 @@ dir=$(mktemp -d)
 clean=(env -i HOME="$HOME" PATH="$PATH" WINEPREFIX="$dir/prefix" WINEDEBUG=-all)
 trap '"${clean[@]}" wineserver -k 2>/dev/null || true; rm -rf "$dir"' EXIT
 cp "target/$target/release/"{ac6_roguelike.dll,smoke-host.exe} "$dir"
-printf '[rewards]\nweapon_odds=0\ninternal_odds=0\n[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
+printf '[rewards]\nparts_per_chest=7\nweapon_odds=0\ninternal_odds=0\n[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
 (cd "$dir" && "${clean[@]}" timeout 90 xvfb-run -a wine smoke-host.exe)
 
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="${clean[*]} wine" cargo test -q -p ac6-roguelike -p ac6rl-game --target "$target"
@@ -43,6 +43,12 @@ JAILBREAK" (0x1308ac20): BLOCKED
 "VE-60SNA (R)" (0x01cde230): allowed
 was undone by the game, seen in the garage, installed again
 CALL AddFromChest 
+EmptyChest hook: installed
+GiveLoghuntReward hook: installed
+CHEST: gives Protector
+CHEST: adding Protector
+LOGHUNT: adding Protector
+BLOCKED again, already replaced in this session
 F2: told the game to win the mission: true
 F2: the mission is over, flag reset: true
 popup: not available, its functions were not found with certainty

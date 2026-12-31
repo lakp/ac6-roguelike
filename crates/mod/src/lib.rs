@@ -5,6 +5,7 @@ mod debug;
 mod diagnostics;
 mod dismiss;
 mod log;
+mod rewards;
 
 use ac6rl_core::config::Config;
 use std::ffi::c_void;

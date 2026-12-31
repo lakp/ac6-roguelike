@@ -15,6 +15,10 @@ pub struct Config {
 pub struct Rewards {
     /// Parts for each story mission won.
     pub parts_per_mission: u32,
+    /// For each chest with a part in it.
+    pub parts_per_chest: u32,
+    /// For each Loghunt reward that is a part.
+    pub parts_per_loghunt_reward: u32,
     pub odds: Odds,
 }
 
@@ -22,6 +26,8 @@ impl Default for Rewards {
     fn default() -> Self {
         Self {
             parts_per_mission: 1,
+            parts_per_chest: 1,
+            parts_per_loghunt_reward: 1,
             odds: Odds::default(),
         }
     }
@@ -94,7 +100,8 @@ impl Config {
                 balance_slots: odds.balance_slots,
                 ..Odds::default()
             };
-            warnings.push("all odds are 0, using the defaults; parts_per_mission = 0 turns rewards off".into());
+            warnings
+                .push("all odds are 0, using the defaults; to turn rewards off, set the numbers of parts to 0".into());
         }
         (cfg, warnings)
     }
@@ -108,6 +115,8 @@ impl Config {
             ("diagnostics", "save_scripts") => d.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
+            ("rewards", "parts_per_chest") => r.parts_per_chest = number(value)?,
+            ("rewards", "parts_per_loghunt_reward") => r.parts_per_loghunt_reward = number(value)?,
             ("rewards", "weapon_odds") => r.odds.weapon = number(value)?,
             ("rewards", "frame_odds") => r.odds.frame = number(value)?,
             ("rewards", "internal_odds") => r.odds.internal = number(value)?,
@@ -164,10 +173,12 @@ mod tests {
     #[test]
     fn rewards_take_any_whole_number() {
         let (cfg, warnings) = Config::parse(
-            "[rewards]\nparts_per_mission = 5000\nweapon_odds = 0\nframe_odds = 700\nbalance_slots = false",
+            "[rewards]\nparts_per_mission = 5000\nparts_per_chest=0\nparts_per_loghunt_reward=20\nweapon_odds = 0\nframe_odds = 700\nbalance_slots = false",
         );
         assert_eq!(warnings, Vec::<String>::new());
         assert_eq!(cfg.rewards.parts_per_mission, 5000);
+        assert_eq!(cfg.rewards.parts_per_chest, 0);
+        assert_eq!(cfg.rewards.parts_per_loghunt_reward, 20);
         let odds = Odds {
             weapon: 0,
             frame: 700,

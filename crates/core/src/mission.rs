@@ -52,6 +52,11 @@ pub fn before_results(flags: &Snapshot) -> bool {
     any(flags, WON, &[SUCCESS_SCREEN, SUCCESS_OVER])
 }
 
+/// Whether the results screen, with its large popups, is open or was in this mission.
+pub fn results(flags: &Snapshot) -> bool {
+    any(flags, SUCCESS_SCREEN, &[])
+}
+
 /// Counts the story missions won, each of which earns a reward.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Earned {
@@ -147,6 +152,7 @@ mod tests {
         assert!(!before(&[2_104_605_402]));
         assert!(before(&[2_104_605_402, 2_104_605_403, 2_104_605_404]));
         assert!(!before(&[2_104_605_403, 2_104_605_424]));
+        assert!(results(&Snapshot::of(&[2_104_605_424])) && !results(&Snapshot::of(&[2_104_605_403])));
         assert!(!before(&[2_108_905_403, 2_108_905_405]), "has no such screen");
     }
 }

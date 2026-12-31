@@ -4,6 +4,7 @@
 //! hand it a fake address space.
 
 pub mod catalogue;
+pub mod chest;
 pub mod config;
 pub mod esd;
 pub mod flags;

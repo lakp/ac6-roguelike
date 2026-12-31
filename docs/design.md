@@ -92,7 +92,7 @@ Simulated for 36 rewards of one part each. The choices per slot at the end inclu
 | 40/35/25, `balance_slots = false` | 15 | 4.1 | 4.0 | 75% |
 | 40/35/25, `balance_slots = true` | 15 | 4.2 | 4.0 | 11% |
 
-## Planned: chests and Loghunt rewards
+## Chests and Loghunt rewards (built in 0.11.0)
 
 ```ini
 ; Random parts for each chest that holds a part. Any whole number; 0 leaves these chests empty.
