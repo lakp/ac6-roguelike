@@ -134,10 +134,24 @@ results screen then makes a large popup for every item in that list, with +0x101
   its reward, the parts are given in the garage, with popups there.
 - Parts with another condition than a rank still go by the inventory, and are replaced once per session.
 
-**Confirmed with 0.11.0:** chests give 0, 1 and 8 parts, and Loghunt gives 0, 1 and 3.
+**Confirmed with 0.11.0 and 0.11.1:** chests give 0, 1 and 8 parts, and Loghunt gives 0, 1 and 3. Loghunt popups show on
+the results screen, nothing came twice after a restart, and a player who already owned MIND ALPHA still got the reward for
+rank 1. Each of the 15 ranks gives one part; no rank gives both sides of a weapon.
 
-**To check in the game:** the popups on the results screen, that nothing comes twice after a restart, and the list of ranks
-in the log. MIND ALPHA should have rank 1 and JVLN ALPHA rank 2.
+### Planned: no parts for arena wins
+
+The same routine also gives six parts for beating an arena opponent (type 3, with the row of `ArenaParam`). 0.11.1 treats
+these like Loghunt rewards: random parts come once per session, so again after every restart. Arena wins should give none.
+
+| Opponent | Part |
+|---|---|
+| 128 Freud | Vvc-700LD (L) |
+| 208 NIGHTFALL | HC-2000/BC SHADE EYE |
+| 209 STEEL HAZE ORTUS | EL-PW-01 TRUENO (R) |
+| 210 HAL 826 | IB-C03W1: WLT 011 (R) |
+| 211 Ayre | IA-C01W6: NB-REDSHIFT (R), IA-C01W7: ML-REDSHIFT |
+
+- **Fix:** block each part whose condition is of type 3, and give nothing for it. All six stay in the random pool.
 
 ## Confirmed on 1.09.1
 
