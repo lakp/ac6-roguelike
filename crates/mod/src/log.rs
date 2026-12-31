@@ -18,10 +18,9 @@ pub fn open(dir: &Path) {
     }
 }
 
-/// Writes a separate file next to the log.
-pub fn write_file(name: &str, text: &str) -> std::io::Result<()> {
-    let dir = DIR.get().ok_or(std::io::ErrorKind::NotFound)?;
-    std::fs::write(dir.join(name), text)
+/// Creates a separate, empty file next to the log.
+pub fn side_file(name: &str) -> std::io::Result<File> {
+    File::create(DIR.get().ok_or(std::io::ErrorKind::NotFound)?.join(name))
 }
 
 /// Writes one line straight to disk, so nothing is lost if the game crashes.

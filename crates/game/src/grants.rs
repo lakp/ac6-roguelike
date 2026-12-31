@@ -1,4 +1,4 @@
-//! Observes calls to the game's add-item function.
+//! Observes calls to the game's functions that add items to the inventory.
 
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
@@ -8,61 +8,97 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
-/// One call to the add-item function.
+/// The three functions, outermost first. Each one calls the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// `bool AddItem(const int* item, int quantity)`
+    AddItem,
+    /// `int (EquipGameData*, const u8* category, int row, int quantity, ...)`
+    AddToInventory,
+    /// `int (Inventory*, const u32* handle, int quantity, ...)`. Only for items not held yet.
+    NewEntry,
+}
+
+const LAYERS: [Layer; 3] = [Layer::AddItem, Layer::AddToInventory, Layer::NewEntry];
+
 #[derive(Clone, Debug)]
-pub struct Grant {
+pub struct Call {
+    pub layer: Layer,
+    /// Unknown for `NewEntry`, which gets a handle instead.
     pub item: Option<ItemId>,
     pub quantity: i32,
     /// Return addresses, innermost first.
     pub callers: Vec<u64>,
 }
 
-/// `void AddItem(const int* item, int quantity)`. The other parameters are passed
-/// through untouched in case the real function takes more than is known.
-type AddItem = unsafe extern "system" fn(u64, u64, u64, u64, u64, u64) -> u64;
+/// None of the functions takes more than eight parameters. Extra ones are only copied from the
+/// caller's stack and back, which is harmless.
+type Function = unsafe extern "system" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u64;
 
 struct Hook {
-    original: AddItem,
-    observer: Box<dyn Fn(Grant) + Send + Sync>,
+    original: Function,
+    observer: Box<dyn Fn(Call) + Send + Sync>,
 }
 
-static HOOK: OnceLock<Hook> = OnceLock::new();
+static HOOKS: [OnceLock<Hook>; 3] = [const { OnceLock::new() }; 3];
 
-/// Calls `observer`, on the calling game thread, before each grant.
+/// Calls `observer`, on the calling game thread, before each call to the function.
 ///
 /// # Safety
-/// `add_item` must be the address of the game's add-item function.
-pub unsafe fn observe(add_item: u64, observer: impl Fn(Grant) + Send + Sync + 'static) -> Result<(), String> {
-    // SAFETY: the caller vouches for `add_item`; `detoured` has a compatible signature.
-    let detour = unsafe { RawDetour::new(add_item as *const (), detoured as *const ()) }.map_err(|e| e.to_string())?;
+/// `address` must be that of the game function `layer` stands for.
+pub unsafe fn observe(
+    layer: Layer,
+    address: u64,
+    observer: impl Fn(Call) + Send + Sync + 'static,
+) -> Result<(), String> {
+    let replacement: Function = match layer {
+        Layer::AddItem => detoured::<0>,
+        Layer::AddToInventory => detoured::<1>,
+        Layer::NewEntry => detoured::<2>,
+    };
+    // SAFETY: the caller vouches for `address`; `replacement` has a compatible signature.
+    let detour =
+        unsafe { RawDetour::new(address as *const (), replacement as *const ()) }.map_err(|e| e.to_string())?;
     // SAFETY: the trampoline runs the original function.
-    let original = unsafe { std::mem::transmute::<*const (), AddItem>(std::ptr::from_ref(detour.trampoline())) };
-    if HOOK
-        .set(Hook {
-            original,
-            observer: Box::new(observer),
-        })
-        .is_err()
-    {
+    let original = unsafe { std::mem::transmute::<*const (), Function>(std::ptr::from_ref(detour.trampoline())) };
+    let observer = Box::new(observer);
+    if HOOKS[layer as usize].set(Hook { original, observer }).is_err() {
         return Err("already hooked".into());
     }
-    // SAFETY: HOOK is set, so `detoured` can run from here on.
+    // SAFETY: the hook is set, so `detoured` can run from here on.
     unsafe { detour.enable() }.map_err(|e| e.to_string())?;
     std::mem::forget(detour); // stays for the life of the process
     Ok(())
 }
 
-unsafe extern "system" fn detoured(item: u64, quantity: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64 {
-    let Some(hook) = HOOK.get() else { return 0 };
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn detoured<const LAYER: usize>(
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: u64,
+) -> u64 {
+    let Some(hook) = HOOKS[LAYER].get() else { return 0 };
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        (hook.observer)(Grant {
-            item: Process.i32(item).map(|id| ItemId(id as u32)),
+        let layer = LAYERS[LAYER];
+        let (item, quantity) = match layer {
+            Layer::AddItem => (Process.i32(a1).map(|id| ItemId(id as u32)), a2),
+            Layer::AddToInventory => (Process.u8(a2).map(|c| ItemId(u32::from(c) << 28 | a3 as u32)), a4),
+            Layer::NewEntry => (None, a3),
+        };
+        (hook.observer)(Call {
+            layer,
+            item,
             quantity: quantity as i32,
             callers: callers(),
         });
     }));
     // SAFETY: forwards the game's own arguments.
-    unsafe { (hook.original)(item, quantity, a3, a4, a5, a6) }
+    unsafe { (hook.original)(a1, a2, a3, a4, a5, a6, a7, a8) }
 }
 
 #[inline(never)]

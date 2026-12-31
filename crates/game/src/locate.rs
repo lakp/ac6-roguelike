@@ -21,10 +21,12 @@ struct Site {
 }
 
 pub const ADD_ITEM: &str = "AddItem";
+pub const ADD_TO_INVENTORY: &str = "AddToInventory";
+pub const NEW_ENTRY: &str = "NewInventoryEntry";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
 
-/// Patterns published by the Archipelago mod and The Grand Archives' table.
+/// The first five patterns were published by the Archipelago mod and The Grand Archives' table.
 const SITES: &[Site] = &[
     Site {
         name: EVENT_FLAG_MAN,
@@ -50,6 +52,20 @@ const SITES: &[Site] = &[
     Site {
         name: "AddCOAM",
         pattern: "?? 8B ?? ?? ?? 8D 0C 10 ?? 89 4C ?? 10",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: ADD_TO_INVENTORY,
+        pattern: "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 F9 48 81 EC ?? ?? ?? ?? 48 C7 45 C7 FE FF FF FF \
+                  48 89 9C 24 ?? ?? ?? ?? 45 8B F1 45 8B F8 4C 8B EA 48 8B F1 83 CF FF 89 7D 4F 45 33 E4 \
+                  44 89 65 53 44 89 A1 ?? ?? 00 00 0F B6 02 83 F8 07",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: NEW_ENTRY,
+        pattern: "48 8B C4 41 54 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 10 \
+                  48 89 70 18 48 89 78 20 45 8B E1 45 8B F8 4C 8B F2 48 8B E9 80 BC 24 98 00 00 00 00 75 ?? \
+                  80 B9 ?? ?? 00 00 00",
         resolve: Resolve::At(0),
     },
 ];

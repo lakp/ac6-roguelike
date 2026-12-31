@@ -1,6 +1,6 @@
 //! Records what the game does.
 
-use crate::debug::{WeakEnemies, WinAttempt};
+use crate::debug::WeakEnemies;
 use crate::log;
 use ac6rl_core::config::Config;
 use ac6rl_core::flags::{self, Snapshot};
@@ -9,16 +9,21 @@ use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
-use ac6rl_game::capture;
-use ac6rl_game::grants::{self, Grant};
-use ac6rl_game::locate::{self, ADD_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
+use ac6rl_game::capture::Capture;
+use ac6rl_game::grants::{self, Call, Layer};
+use ac6rl_game::locate::{self, ADD_ITEM, ADD_TO_INVENTORY, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY};
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::process::Process;
+use ac6rl_game::scripts;
 use ac6rl_game::window::{self, Hotkey};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F2, VK_F3, VK_F9};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F3, VK_F9};
 
 const INPUT_INTERVAL: Duration = Duration::from_millis(30);
 const SINGLETON_INTERVAL: Duration = Duration::from_secs(5);
@@ -43,8 +48,13 @@ const NOISE: [(&str, usize); 4] = [
     ("PlayerGameData", 0x3C),
 ];
 
-/// Sum of all COAM ever earned.
-const COAM_EARNED: u64 = 0x78;
+/// From here on `CSMissionMan` holds pointers and reused memory.
+const MISSION_MAN_BYTES: usize = 0x20;
+
+/// Row of the current mission in `MissionParam`, or -1. The garage has one too.
+const CURRENT_MISSION: u64 = 0x24;
+/// Time for a mission's scripts to load after it becomes the current one.
+const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
 pub fn run(config: &Config) {
     let cfg = &config.diagnostics;
@@ -70,22 +80,18 @@ pub fn run(config: &Config) {
     for (name, f) in &found {
         log_site(&module, name, f);
     }
-    // Before hooking, which changes the code.
-    if cfg.save_code {
-        save_code(&module, &found);
-    }
     if cfg.hook_grants {
-        hook_grants(&module, &found);
+        hook_grants(&module, &found, cfg.save_code);
     }
 
     let mut watcher = Watcher::new(cfg, module, found);
-    let (mut win, mut weak) = (Hotkey::new(VK_F2), Hotkey::new(VK_F3));
+    let mut weak = Hotkey::new(VK_F3);
     let mut marker = Hotkey::new(VK_F9);
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
     if config.debug_keys {
-        log!("--- testing keys: F2 wins the mission, F3 toggles weak enemies");
+        log!("--- testing key: F3 toggles weak enemies");
     }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
@@ -97,18 +103,15 @@ pub fn run(config: &Config) {
             // Never spend more than a fifth of the time reading.
             next_poll = Instant::now() + cfg.poll_interval.max(started.elapsed() * 4);
         }
-        // Read both keys every time, so that neither press is remembered for later.
-        let (win, weak) = (win.pressed(), weak.pressed());
-        if config.debug_keys && win {
-            let _ = catch_unwind(AssertUnwindSafe(|| watcher.win_mission()));
-        }
-        if config.debug_keys && weak {
+        // Read the key every time, so that a press is not remembered for later.
+        if weak.pressed() && config.debug_keys {
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.toggle_weak_enemies()));
         }
         if marked {
             marks += 1;
             log!("===== MARKER {marks} =====");
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.log_state()));
+            watcher.save_scripts("marker");
         }
     }
 }
@@ -132,50 +135,88 @@ fn log_site(module: &GameModule, name: &str, f: &Found) {
     log!("{name}: {verdict}, {} match(es): {}", f.matches, targets.join(", "));
 }
 
-/// Writes one line per function: its relative address, then its bytes.
-fn save_code(module: &GameModule, found: &BTreeMap<&str, Found>) {
-    const DEPTH: u32 = 3;
-    let roots: Vec<_> = [ADD_ITEM, "RemoveItem", "AddCOAM"]
-        .iter()
-        .filter_map(|n| found.get(n)?.unique())
-        .collect();
-    let code = capture::functions(module, &roots, DEPTH);
-    let mut text = String::new();
-    for (addr, bytes) in &code {
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        text += &format!("{:x} {hex}\n", module.rva(*addr));
-    }
-    match log::write_file("ac6-roguelike.code.txt", &text) {
-        Ok(()) => log!("saved the code of {} functions", code.len()),
-        Err(e) => log!("could not save code: {}", e.kind()),
+fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, save_code: bool) {
+    let code = save_code
+        .then(|| log::side_file("ac6-roguelike.code.txt").ok())
+        .flatten();
+    let code = Arc::new(Mutex::new((Capture::default(), code)));
+    for (name, layer) in [
+        (ADD_ITEM, Layer::AddItem),
+        (ADD_TO_INVENTORY, Layer::AddToInventory),
+        (NEW_ENTRY, Layer::NewEntry),
+    ] {
+        let target = found.get(name).and_then(Found::unique);
+        let Some(target) = target.filter(|t| module.is_code(*t)) else {
+            log!("{name} hook: skipped, the function was not found with certainty");
+            continue;
+        };
+        let (game, code) = (module.clone(), Arc::clone(&code));
+        let observer = move |call: Call| log_call(&game, &code, name, &call);
+        // SAFETY: the pattern identified exactly one place, inside the game's code.
+        match unsafe { grants::observe(layer, target, observer) } {
+            Ok(()) => log!("{name} hook: installed"),
+            Err(e) => log!("{name} hook: failed, {e}"),
+        }
     }
 }
 
-fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>) {
-    let Some(target) = found
-        .get(ADD_ITEM)
-        .and_then(Found::unique)
-        .filter(|t| module.is_code(*t))
-    else {
-        log!("grant hook: skipped, {ADD_ITEM} was not found with certainty");
-        return;
-    };
-    let game = module.clone();
-    let observer = move |g: Grant| {
-        let item = g.item.map_or_else(|| "unreadable item".to_owned(), |i| i.to_string());
-        let callers: Vec<_> = g
-            .callers
-            .iter()
-            .filter(|c| game.contains(**c))
-            .take(8)
-            .map(|c| format!("+{:#x}", game.rva(*c)))
-            .collect();
-        log!("GRANT {item} x{} from {}", g.quantity, callers.join(" < "));
-    };
-    // SAFETY: the pattern identified exactly one call target, inside the game's code.
-    match unsafe { grants::observe(target, observer) } {
-        Ok(()) => log!("grant hook: installed"),
-        Err(e) => log!("grant hook: failed, {e}"),
+/// Logs a call, and saves the code of the functions it came through: one line for each, with
+/// its relative address and its bytes.
+fn log_call(game: &GameModule, code: &Mutex<(Capture, Option<File>)>, name: &str, call: &Call) {
+    let callers: Vec<_> = call.callers.iter().filter(|c| game.contains(**c)).take(10).collect();
+    let trace: Vec<_> = callers.iter().map(|c| format!("+{:#x}", game.rva(**c))).collect();
+    let item = call.item.map(|i| format!(" {i}")).unwrap_or_default();
+    log!("CALL {name}{item} x{} from {}", call.quantity, trace.join(" < "));
+
+    let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+    let (capture, file) = &mut *code;
+    let Some(file) = file else { return };
+    for caller in callers {
+        if let Some((start, bytes)) = capture.function(game, *caller) {
+            let _ = writeln!(file, "{:x} {}", game.rva(start), hex(&bytes));
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let digit = |d: u8| char::from(DIGITS[usize::from(d)]);
+    bytes.iter().flat_map(|b| [digit(b >> 4), digit(b & 15)]).collect()
+}
+
+/// Saves event scripts, each once per session.
+#[derive(Debug, Default)]
+struct ScriptSaver {
+    file: Option<File>,
+    /// Hashes, because copies of the scripts would be found by the next search.
+    saved: BTreeSet<u64>,
+}
+
+impl ScriptSaver {
+    /// Writes one line per new script: what prompted the search, address, and contents.
+    fn run(&mut self, reason: &str) {
+        if self.file.is_none() {
+            self.file = log::side_file("ac6-roguelike.scripts.txt").ok();
+        }
+        let Some(file) = &mut self.file else {
+            log!("scripts: could not create the file");
+            return;
+        };
+        let start = Instant::now();
+        let (mut seen, mut new) = (0, 0);
+        let searched = scripts::search(|addr, bytes| {
+            seen += 1;
+            let mut hasher = DefaultHasher::new();
+            bytes.hash(&mut hasher);
+            if self.saved.insert(hasher.finish()) && writeln!(file, "{reason} {addr:x} {}", hex(&bytes)).is_ok() {
+                new += 1;
+            }
+        });
+        log!(
+            "scripts at {reason}: {seen} found, {new} new, searched {} MB in {} ms",
+            searched >> 20,
+            start.elapsed().as_millis()
+        );
     }
 }
 
@@ -191,7 +232,10 @@ struct Watcher {
     words: BTreeMap<&'static str, Vec<u8>>,
     word_muter: Muter<(&'static str, usize)>,
     params_logged: bool,
-    win: Option<WinAttempt>,
+    mission: Option<i32>,
+    /// When to save the current mission's scripts, if that is still to be done.
+    scripts_due: Option<Instant>,
+    scripts: Option<Arc<Mutex<ScriptSaver>>>,
     weak: WeakEnemies,
 }
 
@@ -209,7 +253,9 @@ impl Watcher {
             words: BTreeMap::new(),
             word_muter: Muter::new(cfg.mute_after),
             params_logged: false,
-            win: None,
+            mission: None,
+            scripts_due: None,
+            scripts: cfg.save_scripts.then(Arc::default),
             weak: WeakEnemies::default(),
         }
     }
@@ -219,7 +265,7 @@ impl Watcher {
         self.poll_flags();
         self.poll_inventory();
         self.poll_words();
-        self.poll_win();
+        self.poll_mission();
         if !self.params_logged {
             self.params_logged = self.log_params().is_some();
         }
@@ -244,25 +290,30 @@ impl Watcher {
         Process.ptr(self.game_data_man()? + 8)
     }
 
-    fn coam_earned(&self) -> Option<i32> {
-        Process.i32(self.player_game_data()? + COAM_EARNED)
-    }
-
-    fn win_mission(&mut self) {
-        match self.flags.as_ref().zip(self.coam_earned()) {
-            _ if self.win.is_some() => log!("F2: already working on it"),
-            Some((flags, earned)) => self.win = WinAttempt::start(flags, earned),
-            None => log!("F2: ignored, the game is not ready"),
+    /// Saves the scripts of each mission once it has had time to load.
+    fn poll_mission(&mut self) {
+        let manager = self.instance(&["CSEventState"], None);
+        let Some(now) = manager.and_then(|m| Process.i32(m + CURRENT_MISSION)) else {
+            return;
+        };
+        if self.mission != Some(now) {
+            self.mission = Some(now);
+            self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
+        }
+        if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() {
+            self.save_scripts(&now.to_string());
         }
     }
 
-    fn poll_win(&mut self) {
-        let Some(mut win) = self.win.take() else { return };
-        let ready = self.event_flag_man().zip(self.flags.as_ref()).zip(self.coam_earned());
-        let done = ready.is_some_and(|((manager, flags), earned)| win.poll(manager, flags, earned));
-        if !done {
-            self.win = Some(win);
-        }
+    /// Searches on another thread, because it takes seconds. Does nothing if one is running.
+    fn save_scripts(&self, reason: &str) {
+        let Some(saver) = self.scripts.clone() else { return };
+        let reason = reason.to_owned();
+        std::thread::spawn(move || {
+            if let Ok(mut saver) = saver.try_lock() {
+                saver.run(&reason);
+            }
+        });
     }
 
     fn toggle_weak_enemies(&mut self) {
@@ -354,12 +405,17 @@ impl Watcher {
         let mut regions = vec![("GameDataMan", game_data), ("PlayerGameData", self.player_game_data())];
         regions.extend(STATE_SINGLETONS.map(|name| (name, self.instance(&[name], None))));
         for (region, base) in regions {
-            let Some(now) = base.and_then(|b| Process.bytes(b, WATCHED_BYTES)) else {
+            let size = if region == "CSMissionMan" {
+                MISSION_MAN_BYTES
+            } else {
+                WATCHED_BYTES
+            };
+            let Some(now) = base.and_then(|b| Process.bytes(b, size)) else {
                 continue;
             };
             let word = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
             if let Some(old) = self.words.get(region) {
-                let changed: Vec<_> = (0..WATCHED_BYTES)
+                let changed: Vec<_> = (0..size)
                     .step_by(4)
                     .filter(|&i| word(old, i) != word(&now, i) && !NOISE.contains(&(region, i)))
                     .collect();
@@ -462,9 +518,9 @@ fn log_flags(s: &Snapshot) {
 
 fn log_inventory(inv: &Inventory) {
     log!(
-        "inventory: {} entries, tail index {}, {} distinct items",
+        "inventory: {} entries, slots {}, {} distinct items",
         inv.count,
-        inv.tail_index,
+        inv.slots,
         inv.items.len()
     );
     for (item, n) in &inv.items {

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// Enables the testing keys F2 and F3.
+    /// Enables the testing key F3.
     pub debug_keys: bool,
     pub diagnostics: Diagnostics,
 }
@@ -13,8 +13,10 @@ pub struct Config {
 pub struct Diagnostics {
     /// Hook the game's add-item function to log where each grant comes from.
     pub hook_grants: bool,
-    /// Save the machine code of the inventory functions next to the log.
+    /// Save the machine code of functions that add items next to the log.
     pub save_code: bool,
+    /// Save the event scripts of each mission visited next to the log.
+    pub save_scripts: bool,
     pub poll_interval: Duration,
     /// How long to wait after the game window appears before touching anything.
     pub startup_delay: Duration,
@@ -33,6 +35,7 @@ impl Default for Config {
             diagnostics: Diagnostics {
                 hook_grants: true,
                 save_code: true,
+                save_scripts: true,
                 poll_interval: Duration::from_millis(250),
                 startup_delay: Duration::from_millis(5000),
                 window_timeout: Duration::from_millis(120_000),
@@ -74,6 +77,7 @@ impl Config {
         match (section, key) {
             ("diagnostics", "hook_grants") => d.hook_grants = boolean(value)?,
             ("diagnostics", "save_code") => d.save_code = boolean(value)?,
+            ("diagnostics", "save_scripts") => d.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("diagnostics", "poll_interval_ms") => d.poll_interval = millis(value, 50)?,
             ("diagnostics", "startup_delay_ms") => d.startup_delay = millis(value, 0)?,

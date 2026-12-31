@@ -24,22 +24,24 @@ while IFS= read -r want; do
 done <<'WANT'
 EventFlagMan: ok
 AddItem: ok
-grant hook: installed
+AddItem hook: installed
+AddToInventory hook: installed
+NewInventoryEntry hook: installed
 3400 on  <clear: Illegal Entry>
 "AG-J-098 JOSO" (0x53dfd240) x1
 FLAG 3409 ON  <first garage visit>
 "RF-024 TURNER (R)" (0x0098bdf4): 0 -> 1
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
-saved the code of
-F2: set 2101405402
-FLAG 2101405402 ON  <mission: in-mission part over>
-F2: the game set 2101405404 by itself
-F2: the game set 2101405405 by itself
-F2: WORKED
-F2: ignored, no mission is running
+CALL AddToInventory Protector 53000300 "LG-012 MELANDER C3"
+CALL NewInventoryEntry x7 from +
+, 1 new, searched
+, 0 new, searched
 WANT
-grep -qE "^[0-9a-f]+ 8b01" "$dir/ac6-roguelike.code.txt" || { echo "MISSING: AddItem code" >&2; status=1; }
+# The function's first bytes are the hook's.
+grep -qE '^[0-9a-f]+ .*4156415748' "$dir/ac6-roguelike.code.txt" || { echo "MISSING: caller's code" >&2; status=1; }
+[ "$(grep -cE '^marker [0-9a-f]+ 4556440000ff01ff.*ed5eed5e$' "$dir/ac6-roguelike.scripts.txt")" = 1 ] ||
+    { echo "WRONG: scripts file" >&2; status=1; }
 if grep -q PANIC "$log"; then echo "PANIC in log" >&2; status=1; fi
 [ "$status" = 0 ] && echo "smoke test passed"
 exit "$status"

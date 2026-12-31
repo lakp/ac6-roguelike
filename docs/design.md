@@ -46,7 +46,10 @@ From a new game played through the first six missions, one failure and one aband
 - All five function patterns match and resolve to one address each.
 - Menu locks match the modded file they were first read from, except that shop row 10052 also uses flag 3127.
 - **`AddItem` does not see every part gain.** It missed three shop purchases, the Loghunt reward and the C3 set, and
-  saw one later purchase. Why the shop differs is unknown. A filter there would not be enough.
+  saw one later purchase. It calls an inner function at +0x46bfa0, which calls +0x474d80 for items not held yet. The
+  missed gains may enter at one of those.
+- Inventory slots can be empty in the middle, so the item count is not the length of the list. The last used index is
+  at `PlayerGameData` +0x670.
 - The C3 set arrives on the first garage visit, with flag 3400.
 - The Loghunt reward (04-101 MIND ALPHA) arrives during the results of the mission that earned it, before the garage
   and before flag 6401.
@@ -61,8 +64,10 @@ From a new game played through the first six missions, one failure and one aband
   | +5405 | Success ending complete | 8 s after that |
   | payout | | 2 to 3 s after that |
 
-  The scripts name +5413 to +5415 as the same steps for a failure. Not seen in play yet.
-- Setting global flag 5074 alone does nothing.
+  Being destroyed sets +5402 and +5414 at once, +5425 (failure screen) 5 s later, +5415 2 s after that, and then the
+  garage loads. **+5414 is the sign of a death in a mission.** Abandoning a mission sets none of these flags.
+- **These flags only report.** Setting +5402 to +5405 and global flag 5074 by hand does nothing, and the mission still
+  ends normally when it is won.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
 - `NpcParam` hit points decide the AP of ordinary enemies, but not of enemy ACs.
@@ -76,8 +81,8 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Does setting +5402 end a mission, and are the later steps needed?
-- Where do all the ways of getting a part meet? `ac6-roguelike.code.txt` is meant to answer this.
+- What makes a mission end? The scripts saved to `ac6-roguelike.scripts.txt` should show it.
+- Where do all the ways of getting a part meet?
 - How does the game tell an arena win from a loss?
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
 - Which value counts playthroughs, and what does the game reset when NG+ starts?

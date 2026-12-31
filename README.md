@@ -22,7 +22,6 @@ The profile keeps the game offline.
 
 | Key | Does |
 |---|---|
-| **F2** | Tries to win the current mission, not arena fights. Can take half a minute. Experimental |
 | **F3** | Toggles enemies that die in one hit, except ACs. Press it in the garage, before you sortie |
 | **F9** | Adds a numbered marker to the log, along with everything currently known |
 
@@ -31,8 +30,10 @@ The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again.
 
-The build also saves the machine code of a few game functions to `ac6-roguelike.code.txt`, for finding where parts
-are granted. Do not commit or publish that file.
+The build also saves two files next to the log. Both contain parts of the game, so do not commit or publish them:
+
+- `ac6-roguelike.scripts.txt`: the scripts of each mission you play, saved 10 seconds after it loads.
+- `ac6-roguelike.code.txt`: the machine code of the functions that add items.
 
 ## Building
 

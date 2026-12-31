@@ -12,4 +12,5 @@ pub mod memory;
 pub mod mission;
 pub mod params;
 pub mod pattern;
+pub mod script;
 pub mod watch;

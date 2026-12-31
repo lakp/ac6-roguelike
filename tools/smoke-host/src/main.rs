@@ -51,6 +51,88 @@ mod host {
         "pop rdi",
         "ret",
         ".seh_endproc",
+        // int (equip, const u8* category, int row, int quantity, ...): calls new_entry.
+        ".globl add_to_inventory",
+        ".seh_proc add_to_inventory",
+        "add_to_inventory:",
+        ".byte 0x40, 0x55", // push rbp
+        ".seh_pushreg rbp",
+        "push rsi",
+        ".seh_pushreg rsi",
+        "push rdi",
+        ".seh_pushreg rdi",
+        "push r12",
+        ".seh_pushreg r12",
+        "push r13",
+        ".seh_pushreg r13",
+        "push r14",
+        ".seh_pushreg r14",
+        "push r15",
+        ".seh_pushreg r15",
+        "lea rbp, [rsp - 7]",
+        "sub rsp, 0xD0",
+        ".seh_stackalloc 0xD0",
+        ".seh_endprologue",
+        "mov qword ptr [rbp - 0x39], -2",
+        "mov [rsp + 0x120], rbx",
+        ".byte 0x45, 0x8B, 0xF1, 0x45, 0x8B, 0xF8, 0x4C, 0x8B, 0xEA, 0x48, 0x8B, 0xF1", // save arguments
+        "or edi, -1",
+        "mov [rbp + 0x4F], edi",
+        ".byte 0x45, 0x33, 0xE4", // xor r12d, r12d
+        "mov [rbp + 0x53], r12d",
+        "mov [rcx + 0xBCC], r12d",
+        "movzx eax, byte ptr [rdx]",
+        "cmp eax, 7",
+        "mov r8d, r14d",
+        "lea rdx, [rsi + 0x10]",
+        "mov rcx, rsi",
+        "call new_entry",
+        "mov rbx, [rsp + 0x120]",
+        "add rsp, 0xD0",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rdi",
+        "pop rsi",
+        "pop rbp",
+        "ret",
+        ".seh_endproc",
+        // int (inventory, const u32* handle, int quantity, ...): returns the quantity.
+        ".globl new_entry",
+        ".seh_proc new_entry",
+        "new_entry:",
+        ".byte 0x48, 0x8B, 0xC4", // mov rax, rsp
+        "push r12",
+        ".seh_pushreg r12",
+        "push r14",
+        ".seh_pushreg r14",
+        "push r15",
+        ".seh_pushreg r15",
+        "sub rsp, 0x50",
+        ".seh_stackalloc 0x50",
+        ".seh_endprologue",
+        "mov qword ptr [rax - 0x48], -2",
+        "mov [rax + 0x08], rbx",
+        "mov [rax + 0x10], rbp",
+        "mov [rax + 0x18], rsi",
+        "mov [rax + 0x20], rdi",
+        ".byte 0x45, 0x8B, 0xE1, 0x45, 0x8B, 0xF8, 0x4C, 0x8B, 0xF2, 0x48, 0x8B, 0xE9", // save arguments
+        "cmp byte ptr [rsp + 0x98], 0",
+        "jne 2f",
+        "cmp byte ptr [rcx + 0x99], 0",
+        "2:",
+        "mov eax, r15d",
+        "mov rbx, [rsp + 0x70]",
+        "mov rbp, [rsp + 0x78]",
+        "mov rsi, [rsp + 0x80]",
+        "mov rdi, [rsp + 0x88]",
+        "add rsp, 0x50",
+        "pop r15",
+        "pop r14",
+        "pop r12",
+        "ret",
+        ".seh_endproc",
         flags = sym EVENT_FLAG_MAN,
         data = sym GAME_DATA_MAN,
         add_item = sym add_item,
@@ -60,6 +142,7 @@ mod host {
         fn flag_man_site();
         fn game_data_site();
         fn grant_site(item: *const i32, quantity: i32);
+        fn add_to_inventory(equip: *mut u8, category: *const u8, row: i32, quantity: i32) -> i32;
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
     }
 
@@ -197,20 +280,20 @@ mod host {
         }
         sleep(Duration::from_millis(800));
 
-        // F2 has to end the in-mission part. Carry on from there as the game would.
-        press(0x71);
-        sleep(Duration::from_millis(400));
-        assert_eq!(
-            unsafe { blocks.0.add(progress).read_volatile() },
-            0x60,
-            "F2 must set only 5402 at first"
-        );
-        blocks.put(progress, 0x7Cu8);
-        sleep(Duration::from_millis(400));
-        player.put(0x78, 1000i32);
-        sleep(Duration::from_millis(400));
-        press(0x71); // the mission is over, so this one must be refused
-        sleep(Duration::from_millis(400));
+        let (equip, protector) = (Block::new(0x1000), 1u8);
+        let added = unsafe { add_to_inventory(equip.0, &protector, 53_000_300, 7) };
+        assert_eq!(added, 7, "both inner hooks must pass the call through");
+
+        // F9 has to save this script, and only once.
+        let script = Block::new(0x200);
+        for (i, word) in [0x0044_5645, 0xFF01_FF00u32, 0xCD, 0x100, 1].into_iter().enumerate() {
+            script.put(i * 4, word);
+        }
+        script.put(0xFC, 0x5EED_5EEDu32);
+        for _ in 0..2 {
+            press(0x78);
+            sleep(Duration::from_millis(1200));
+        }
 
         // The game tearing its data down must not take the DLL with it.
         man.put(0x38, 0xDEAD_0000u64);
