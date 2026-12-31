@@ -110,6 +110,46 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
     unsafe { (hook.original)(a1, a2, a3, a4, a5, a6, a7, a8) }
 }
 
+/// `bool (const int* item, bool)`. Gives the player a part at a fixed point in the story. The
+/// garage's state machine calls it for every such part, and shows no popup if it returns false.
+type FixedGrant = unsafe extern "system" fn(*const u32, u64, u64, u64) -> u64;
+
+struct Filter {
+    original: FixedGrant,
+    allow: Box<dyn Fn(ItemId) -> bool + Send + Sync>,
+}
+
+static FILTER: OnceLock<Filter> = OnceLock::new();
+
+/// Lets the game give parts at fixed points only if `allow`, called on the game's thread, agrees.
+///
+/// # Safety
+/// `address` must be that of the function described above.
+pub unsafe fn filter_fixed(address: u64, allow: impl Fn(ItemId) -> bool + Send + Sync + 'static) -> Result<(), String> {
+    if FILTER.get().is_some() {
+        return Err("already hooked".into());
+    }
+    let prepare = |original| {
+        // SAFETY: the original has this signature, or fewer parameters.
+        let original = unsafe { std::mem::transmute::<*const (), FixedGrant>(original) };
+        let allow = Box::new(allow);
+        let _ = FILTER.set(Filter { original, allow });
+    };
+    // SAFETY: the caller vouches for `address`.
+    unsafe { hook::install(address, filtered as *const (), prepare) }
+}
+
+unsafe extern "system" fn filtered(item: *const u32, a2: u64, a3: u64, a4: u64) -> u64 {
+    let Some(filter) = FILTER.get() else { return 0 };
+    let id = Process.i32(item as u64).map(|id| ItemId(id as u32));
+    let allowed = catch_unwind(AssertUnwindSafe(|| id.is_none_or(|id| (filter.allow)(id))));
+    if !allowed.unwrap_or(true) {
+        return 0;
+    }
+    // SAFETY: forwards the game's own arguments.
+    unsafe { (filter.original)(item, a2, a3, a4) }
+}
+
 /// Adds one of an item through the add-item function at `address`.
 ///
 /// # Safety

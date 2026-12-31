@@ -72,6 +72,37 @@ mod host {
         "add rsp, 0x38",
         "ret",
         ".seh_endproc",
+        // extern "system" fn(item: *const i32, announce: bool) -> bool: gives a part in the story.
+        ".p2align 4",
+        ".globl give_fixed",
+        ".seh_proc give_fixed",
+        "give_fixed:",
+        ".byte 0x40, 0x55", // push rbp
+        ".seh_pushreg rbp",
+        "push rsi",
+        ".seh_pushreg rsi",
+        "push rdi",
+        ".seh_pushreg rdi",
+        "sub rsp, 0x30",
+        ".seh_stackalloc 0x30",
+        ".seh_endprologue",
+        "mov qword ptr [rsp + 0x20], -2",
+        "mov [rsp + 0x50], rbx",
+        ".byte 0x0F, 0xB6, 0xEA, 0x48, 0x8B, 0xF9, 0x32, 0xDB", // save arguments; xor bl, bl
+        ".byte 0x48, 0x8B, 0x05",                               // mov rax, [rip + GAME_DATA_MAN]
+        ".long {data} - . - 4",
+        ".byte 0x48, 0x8B, 0x70, 0x40, 0x48, 0x85, 0xF6, 0x0F, 0x84, 0, 0, 0, 0", // unused branch
+        "lea rax, [rsp + 0x60]",
+        "mov edx, 1",
+        "call {add_item}",
+        "mov eax, 1",
+        "mov rbx, [rsp + 0x50]",
+        "add rsp, 0x30",
+        "pop rdi",
+        "pop rsi",
+        "pop rbp",
+        "ret",
+        ".seh_endproc",
         // The code that hands each of them on; only its bytes matter.
         "announce_site:",
         "lea r8, [rip + add_item]",
@@ -161,11 +192,13 @@ mod host {
         fn flag_man_site();
         fn game_data_site();
         fn grant_site(item: *const i32, quantity: i32);
+        fn give_fixed(item: *const i32, announce: bool) -> bool;
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
         fn reset_player();
         fn chest_site();
         fn add_from_chest(item: *const i32, quantity: i32) -> i32;
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
+        fn VirtualProtect(at: *mut c_void, size: usize, protection: u32, old: *mut u32) -> i32;
     }
 
     #[link(name = "user32")]
@@ -237,6 +270,18 @@ mod host {
 
     fn granted() -> (i32, i32) {
         unsafe { std::ptr::addr_of!(GRANTED).read_volatile() }
+    }
+
+    /// Puts back the first bytes of a function.
+    fn undo_hook(function: *mut u8, original: &[u8; 8]) {
+        const READ_WRITE_EXECUTE: u32 = 0x40;
+        let mut old = 0;
+        unsafe {
+            assert_ne!(function.cast::<[u8; 8]>().read(), *original, "it was not replaced");
+            assert_ne!(VirtualProtect(function.cast(), 8, READ_WRITE_EXECUTE, &mut old), 0);
+            function.cast::<[u8; 8]>().write_volatile(*original);
+            VirtualProtect(function.cast(), 8, old, &mut old);
+        }
     }
 
     struct Block(*mut u8);
@@ -315,6 +360,17 @@ mod host {
             assert_eq!(granted(), (item, 1), "hook must pass the grant through");
         }
         sleep(Duration::from_millis(800));
+
+        let (jailbreak, sna) = (0x1308_AC20i32, 30_270_000i32);
+        let give = |item: i32| unsafe { give_fixed(&item, false) };
+        assert!(give(sna), "VE-60SNA is given as usual");
+        assert_eq!(granted(), (sna, 1));
+        assert!(!give(jailbreak), "JAILBREAK is blocked");
+        assert_eq!(granted(), (sna, 1), "the game's function must not run");
+        // The game undoing the change must not let the part through for long.
+        undo_hook(give_fixed as *mut u8, &[0x40, 0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30]);
+        sleep(Duration::from_millis(500));
+        assert!(!give(jailbreak), "the block must come back");
 
         let added = unsafe { new_entry(Block::new(0x1000).0, &1, 7) };
         assert_eq!(added, 7, "the hook must pass the call through");

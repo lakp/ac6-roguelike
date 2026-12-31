@@ -30,13 +30,18 @@ impl Award {
             log!("F1: ignored, only works in the garage and during missions");
             return;
         }
+        self.give_random("F1", inventory);
+    }
+
+    /// The same, for a caller that knows the player is in the garage. `why` is for the log.
+    pub fn give_random(self, why: &str, inventory: &Inventory) {
         // Each `RandomState` has different keys, which makes this a random number.
         let random = RandomState::new().build_hasher().finish();
         let Some(part) = pool::draw(|p| inventory.items.contains_key(&p), random) else {
-            log!("F1: every part is owned already");
+            log!("{why}: every part is owned already");
             return;
         };
-        log!("F1: adding {part}");
+        log!("{why}: adding {part}");
         // SAFETY: the caller found it by its code, and the player is where it works.
         unsafe { grants::give(self.0, part) };
         popup::announce(part);

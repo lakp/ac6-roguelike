@@ -3,11 +3,14 @@
 A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
 [me3](https://github.com/garyttierney/me3). Built on Linux, for use under Proton or Windows.
 
-**Current state: diagnostic build.** It records what the game does, so we can confirm the
-functions and flags the real mod needs on game version 1.09.1, and has keys that speed up testing. The rules in
-[docs/design.md](docs/design.md) are not implemented yet.
+**Current state: testing build.** The first two rules of [docs/design.md](docs/design.md) work:
 
-## Running the diagnostic build
+- Winning a story mission gives a random part you do not own, with a popup in the garage.
+- The game no longer gives parts for free at fixed points (ALBA, MELANDER C3 and so on), except VE-60SNA.
+
+The build also records what the game does, for the rules still to come, and has keys that speed up testing.
+
+## Running it
 
 1. Back up your save folder.
 2. Unzip `ac6-roguelike.zip` anywhere and keep its files together.
@@ -30,7 +33,7 @@ The profile keeps the game offline.
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
 
-If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again.
+If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups need that setting.
 
 The build also saves these files next to the log. All contain parts of the game, so do not commit or publish them:
 

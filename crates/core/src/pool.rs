@@ -10,6 +10,16 @@ fn is_exempt(part: ItemId) -> bool {
     part.category() == Category::Weapon && EXEMPT.contains(&part.row())
 }
 
+/// Whether the game may give this at a fixed point in the story. Parts come from the random system
+/// instead; other items are not its business.
+pub fn may_be_fixed(item: ItemId) -> bool {
+    let is_part = matches!(
+        item.category(),
+        Category::Weapon | Category::Protector | Category::Generator | Category::Booster | Category::Fcs
+    );
+    !is_part || is_exempt(item)
+}
+
 /// A part the player does not own, picked by a random number. `None` if they own everything.
 pub fn draw(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
     let pool: Vec<_> = catalogue::all()
@@ -25,6 +35,25 @@ pub fn draw(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn only_the_exempt_parts_may_be_fixed() {
+        // JAILBREAK, ALBA and C3 heads, and a weapon, generator, booster and FCS from the training.
+        let parts = [
+            (1, 50_900_000),
+            (1, 50_080_200),
+            (1, 50_000_300),
+            (0, 10_020_100),
+            (5, 65_010_200),
+            (6, 60_020_000),
+            (7, 70_010_300),
+        ];
+        for (category, row) in parts {
+            assert!(!may_be_fixed(ItemId::from_lot(category, row)));
+        }
+        assert!(may_be_fixed(ItemId::from_lot(0, 30_270_000)));
+        assert!(may_be_fixed(ItemId::from_lot(4, 13_021_500)), "not a part");
+    }
 
     #[test]
     fn reaches_every_part_but_the_exempt_ones() {

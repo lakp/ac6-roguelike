@@ -9,14 +9,17 @@ use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::mission::Earned;
 use ac6rl_core::params::{self, Tables, Unlock};
+use ac6rl_core::pool;
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::crash::{self, Fault};
 use ac6rl_game::grants::{self, Call, Layer};
+use ac6rl_game::hook;
 use ac6rl_game::locate::{
-    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY,
-    NEW_GAME, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
+    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
+    NEW_ENTRY, NEW_GAME, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::menu::{self, Step};
 use ac6rl_game::module::{GameModule, game_version};
@@ -66,7 +69,8 @@ const POPUP_BYTES: usize = 0x58;
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
 /// what a reward's popup needs, and the game's own way back to a new game.
-const CODE_WANTED: [(&str, u32); 6] = [
+const CODE_WANTED: [(&str, u32); 7] = [
+    (GIVE_FIXED, 1),
     (REWARD_POPUP, 3),
     (RUN_WINDOW, 1),
     (SET_HEALTH, 1),
@@ -108,6 +112,8 @@ pub fn run(config: &Config) {
             log!("code of {name}: {} functions saved", code.save(&module, address, depth));
         }
     }
+    block_fixed_parts(&module, &found);
+    keep_hooks(&module);
     if cfg.hook_grants {
         install_hooks(&module, &found, code);
     }
@@ -152,6 +158,45 @@ pub fn run(config: &Config) {
             watcher.save_scripts("marker");
         }
     }
+}
+
+/// Stops the game from giving parts at fixed points in the story.
+fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
+    let function = found.get(GIVE_FIXED).and_then(Found::unique);
+    let Some(function) = function.filter(|f| module.is_code(*f)) else {
+        log!("ERROR: fixed parts are not blocked, {GIVE_FIXED} was not found with certainty");
+        return;
+    };
+    let allow = |item| {
+        let allowed = pool::may_be_fixed(item);
+        log!("FIXED {item}: {}", if allowed { "allowed" } else { "BLOCKED" });
+        allowed
+    };
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    match unsafe { grants::filter_fixed(function, allow) } {
+        Ok(()) => log!("{GIVE_FIXED} hook: installed, fixed parts are blocked"),
+        Err(e) => log!("ERROR: fixed parts are not blocked, {e}"),
+    }
+}
+
+/// Watches the replaced functions from another thread, because the main one can be busy for long.
+fn keep_hooks(module: &GameModule) {
+    const INTERVAL: Duration = Duration::from_millis(10);
+    let module = module.clone();
+    std::thread::spawn(move || {
+        let mut muter = Muter::new(10);
+        loop {
+            std::thread::sleep(INTERVAL);
+            for address in hook::repair() {
+                if !matches!(muter.check(address), Verdict::Skip) {
+                    log!(
+                        "HOOK at +{:#x} was undone by the game, installed again",
+                        module.rva(address)
+                    );
+                }
+            }
+        }
+    });
 }
 
 fn log_site(module: &GameModule, name: &str, f: &Found) {
@@ -532,6 +577,7 @@ struct Watcher {
     /// Since when the player has been in the garage.
     garage: Option<Instant>,
     popup_overdue: bool,
+    earned: Earned,
     machines: Option<MachineSaver>,
 }
 
@@ -556,6 +602,7 @@ impl Watcher {
             winner: Winner::default(),
             garage: None,
             popup_overdue: false,
+            earned: Earned::default(),
             machines: cfg.save_scripts.then(MachineSaver::default),
         }
     }
@@ -563,6 +610,7 @@ impl Watcher {
     fn poll(&mut self) {
         self.poll_singletons();
         self.poll_flags();
+        self.poll_wins();
         self.poll_garage();
         self.poll_inventory();
         self.poll_words();
@@ -591,10 +639,33 @@ impl Watcher {
         Process.ptr(self.game_data_man()? + 8)
     }
 
+    fn current_mission(&self) -> Option<i32> {
+        Process.i32(self.instance(&["CSEventState"], None)? + CURRENT_MISSION)
+    }
+
+    /// Notes when a mission is won that earns a part.
+    fn poll_wins(&mut self) {
+        if let Some((row, flags)) = self.current_mission().zip(self.flags.as_ref())
+            && self.earned.update(row, flags)
+        {
+            log!("REWARD: mission {row} won, parts to give: {}", self.earned.parts);
+        }
+    }
+
+    /// Hands out a part for a mission won, if there is one to give.
+    fn give_reward(&mut self) {
+        let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
+        if self.earned.parts > 0
+            && let Some((award, inventory)) = self.award().zip(inventory)
+        {
+            self.earned.parts -= 1;
+            award.give_random("REWARD", &inventory);
+        }
+    }
+
     /// Saves the scripts of each mission once it has had time to load.
     fn poll_mission(&mut self) {
-        let manager = self.instance(&["CSEventState"], None);
-        let Some(now) = manager.and_then(|m| Process.i32(m + CURRENT_MISSION)) else {
+        let Some(now) = self.current_mission() else {
             return;
         };
         if self.mission != Some(now) {
@@ -627,17 +698,21 @@ impl Watcher {
         }
     }
 
-    fn award_part(&mut self) {
-        let function = [ANNOUNCE_ITEM, ADD_ITEM]
+    fn award(&self) -> Option<Award> {
+        [ANNOUNCE_ITEM, ADD_ITEM]
             .iter()
             .find_map(|name| self.found.get(name).and_then(Found::unique))
-            .filter(|f| self.module.is_code(*f));
+            .filter(|f| self.module.is_code(*f))
+            .map(Award)
+    }
+
+    fn award_part(&mut self) {
         let flags = self
             .event_flag_man()
             .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
         let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
-        match (function, flags, inventory) {
-            (Some(add_item), Some(flags), Some(inventory)) => Award(add_item).give(&flags, &inventory),
+        match (self.award(), flags, inventory) {
+            (Some(award), Some(flags), Some(inventory)) => award.give(&flags, &inventory),
             _ => log!("F1: ignored, the game is not ready or its add-item function was not found"),
         }
     }
@@ -734,6 +809,9 @@ impl Watcher {
         self.garage = here.then(|| self.garage.unwrap_or_else(Instant::now));
         let stay = self.garage.map(|since| since.elapsed()).unwrap_or_default();
         popup::allow(stay > SETTLE);
+        if stay > SETTLE {
+            self.give_reward();
+        }
         let (waiting, frames) = popup::waiting();
         let overdue = waiting > 0 && stay > OVERDUE;
         if overdue && !self.popup_overdue {

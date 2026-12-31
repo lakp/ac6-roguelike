@@ -52,6 +52,34 @@ pub fn before_results(flags: &Snapshot) -> bool {
     any(flags, WON, &[SUCCESS_SCREEN, SUCCESS_OVER])
 }
 
+/// Counts the story missions won, each of which earns a random part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Earned {
+    /// Parts to hand out on the next visit to the garage. Some missions follow another directly.
+    pub parts: u32,
+    /// The flag of the last win counted, for as long as it stays on.
+    counted: Option<u32>,
+}
+
+impl Earned {
+    /// `row` is that of the current mission in `MissionParam`. Returns whether there was a new win.
+    pub fn update(&mut self, row: i32, flags: &Snapshot) -> bool {
+        // The garage is 9001, the training missions are 92xx and the arena is 94xx.
+        const STORY: std::ops::Range<i32> = 1..9000;
+        if row < 0 {
+            // Back at the title screen: the next save may be another one.
+            self.parts = 0;
+        }
+        let won = |f: &u32| *f >= FIRST && *f % PER_MISSION == WON;
+        let won = flags.set_flags().into_iter().find(won);
+        // A save can be loaded with the flag of its last win still on.
+        let new = won.is_some() && won != self.counted && STORY.contains(&row);
+        self.counted = won;
+        self.parts += u32::from(new);
+        new
+    }
+}
+
 /// Whether any mission has the flag of one event on, and those of the others off.
 fn any(flags: &Snapshot, on: u32, off: &[u32]) -> bool {
     flags
@@ -87,6 +115,30 @@ mod tests {
         assert!(undecided(&[2_108_905_401, 2_108_905_402]));
         assert!(!undecided(&[2_108_905_402, 2_108_905_403]));
         assert!(!undecided(&[2_108_905_402, 2_108_905_413]));
+    }
+
+    #[test]
+    fn each_story_win_earns_one_part() {
+        let mut earned = Earned::default();
+        let mut update = |row, events: &[u32]| (earned.update(row, &Snapshot::of(events)), earned.parts);
+        assert_eq!(update(4030, &[2_106_405_401]), (false, 0));
+        assert_eq!(update(4030, &[2_106_405_403]), (true, 1));
+        assert_eq!(update(4030, &[2_106_405_403, 2_106_405_404]), (false, 1), "same win");
+        assert_eq!(update(4200, &[2_108_605_401]), (false, 1), "no garage in between");
+        assert_eq!(update(4200, &[2_108_605_403]), (true, 2));
+        assert_eq!(update(9001, &[2_108_605_403]), (false, 2));
+        assert_eq!(update(9001, &[]), (false, 2));
+        assert_eq!(update(4200, &[2_108_605_403]), (true, 3), "the same mission again");
+        assert_eq!(update(-1, &[]), (false, 0), "title screen");
+    }
+
+    #[test]
+    fn losing_training_and_loading_earn_nothing() {
+        let mut earned = Earned::default();
+        for (row, flag) in [(2050, 2_102_605_413), (9200, 2_109_005_403), (9001, 2_102_605_403)] {
+            assert!(!earned.update(row, &Snapshot::of(&[flag])));
+        }
+        assert_eq!(earned.parts, 0);
     }
 
     #[test]

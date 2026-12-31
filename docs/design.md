@@ -7,12 +7,16 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Start:** the FINDER EYE / ORBITER / TOOL ARM / CRAWLER starter frame is replaced with JAILBREAK.
 - **First garage visit:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
   AG-J-098 JOSO) and one random weapon.
-- **Mission cleared:** one random part the player does not own, announced in the garage with the game's large popup.
+- **Mission cleared** (built in 0.9.0)**:** one random part the player does not own, announced in the garage with the game's large popup.
 - **Arena wins** give no part.
 - **Never unlocked:** shop, training, mission replay.
 - **Loghunt rewards and chests that contain parts:** replaced with a random part, or disabled in the ini.
   Chests holding anything else are untouched.
-- **MELANDER C3:** only from random drops, whether or not the player owns the DLC. Every other route is blocked.
+- **No free parts at fixed points** (built in 0.9.0)**.** ALBA, MELANDER C3 and every other part the game gives in the
+  story or for training only come from random drops, C3 whether or not the player owns the DLC. JAILBREAK is the start kit.
+  The function that gives them is blocked. Parts are not taken away again afterwards.
+- **Only the starting mission's loadout is edited.** Another mission (row 4200) puts the player in an AC of its own. It
+  stays as it is, and so do its hidden parts.
 - **VE-60SNA, left and right:** never drawn at random. The game grants them as usual.
 - **Left and right versions** of a weapon are separate parts.
 - **Random starting weapon:** anything but a shield. EULE/60D counts as a weapon. A weapon the starter
@@ -36,7 +40,9 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 |---|---|
 | Menu locks | Point rows of `UnlockParam_MenuCommand` at a flag that is never set (shop 3127, replay 3134) |
 | Starter frame | Edit `CharaInitParam` 30000020 in memory |
-| Chests, Loghunt, C3 | One filter on the game's part grants: allow, replace or block |
+| Fixed parts | Block +0xaf40d0 for all parts but VE-60SNA |
+| Mission reward | Count wins by flag +5403 in story missions, and give the parts in the garage |
+| Chests, Loghunt | A filter on the game's part grants: allow, replace or block |
 | Resets | The game's own functions, not save snapshots. A small marker file finishes a reset interrupted by quitting |
 
 ## Confirmed on 1.09.1
@@ -45,15 +51,23 @@ From a new game played through the first six missions, one failure and one aband
 
 - All five function patterns match and resolve to one address each.
 - Menu locks match the modded file they were first read from, except that shop row 10052 also uses flag 3127.
-- **Parts arrive in three ways.** The filter needs two hooks, +0xd30840 and +0xa4add0:
+- **Parts arrive in four ways:**
 
   | Source | Path |
   |---|---|
   | Shop | +0xd30840, which gets the function to use as its third argument, here `AddItem` (+0xd30670) |
   | Loghunt reward | +0xd30840 with a twin of `AddItem` (+0xd30730), from the reward routine at +0x436480 |
   | Chests | +0xa4add0, at the moment the chest is opened. It does not use +0xd30840 |
+  | Fixed points in the story | +0xd30840 with `AddItem`, from +0xaf40d0 |
 
-  Not yet seen: the C3 set.
+- **Command 1:250 of the garage's state machine (`t001000000`) gives all fixed parts**, through +0xaf40d0
+  `bool (const int* item, bool)`. No other recorded machine has it. It names 25 parts: the C3, 5008xxxx, ALBA (flag
+  6523, after row 5040) and JAILBREAK (flag 6522, after row 4200) frames, VE-60SNA (R), and eight for the training
+  missions 9200-9205. The machine only shows a popup if the function returns true.
+- **The game puts some hooked functions back.** The hook on `AddItem` saw VE-60SNA being given 13 minutes in, but not
+  JAILBREAK 7 minutes later, on the same path. Hooks are therefore checked all the time and installed again.
+- `GameDataMan` +0x170 counts playthroughs. It goes from 0 to 1 just after the ending, and the story flags are cleared.
+- Mission rows below 9000 are story missions, 9001 is the garage, 92xx is training and 94xx is the arena.
 - **The game shows a popup only for chests and Loghunt rewards, and only after the mission.** The add-item functions show
   none. A chest adds its part to a list in `MapItemMan` (+0x80, count at +0xd0, six at most) with +0xa4f140. The Loghunt
   routine returns a list of what it gave, from which +0x10158d0 makes the popup. A purchase shows nothing.
@@ -64,7 +78,6 @@ From a new game played through the first six missions, one failure and one aband
   skip that screen, like Attack the Watchpoint, never show the large one.
 - Menus are chains of steps. +0xd428b0 calls the stored function that creates the next one.
 - All of them lead to +0x474d80, for items not held yet. It also fills the inventories of enemy ACs.
-- Hooking +0x46bfa0, one step before that, does not work: the hook installs, but the original bytes are back later.
 - **The game has a routine that resets the player to a new game** (+0x47e840). It gives the starting loadout, and runs at
   startup, when entering a save from the title, and on return to the title. A candidate for the resets.
 - Inventory slots can be empty in the middle, so the item count is not the length of the list. The last used index is
@@ -114,11 +127,6 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Does the large popup react to the player if it shares the parent of the newest window (F1)? With that of another one
-  it shows, but the menu keeps getting the input.
-- Why do enemy ACs survive F3?
-- Does the C3 set go through +0xd30840 too?
 - How does the game tell an arena win from a loss?
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
-- Which value counts playthroughs, and what does the game reset when NG+ starts?
 - Does the game remove C3 parts from players without the DLC?
