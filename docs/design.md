@@ -39,7 +39,7 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 
 | Feature | Approach |
 |---|---|
-| Menu locks | Point rows of `UnlockParam_MenuCommand` at a flag that is never set (shop 3127, replay 3134) |
+| Menu locks | Point rows of `UnlockParam_MenuCommand` at a flag that is never set, see below |
 | Starter frame | Edit the row of `CharaInitParam` for a new game in memory, and lend no AC in mission 2010 |
 | Starting weapon | Empty the weapon slots, remove the weapons and add a random one with the game's own functions, in the garage |
 | Fixed parts | Filter command 1:250 of the state machines, for all parts but VE-60SNA |
@@ -194,6 +194,24 @@ playthrough. After quitting in between, it is due if the player owns exactly the
 **Confirmed with 0.12.0** in a new game, from the start to the garage after the second mission: the frame was JAILBREAK,
 the three weapons were removed and the game went on as usual.
 
+## Menu locks (planned)
+
+Each entry of the garage's menus has a row in `UnlockParam_MenuCommand` with the flag that unlocks it. The mod points these
+rows, in memory, at a flag that no script sets:
+
+| Menu | Rows | Flag now |
+|---|---|---|
+| Shop: enter, buy, sell, try on | 10050 to 10053 | 3127 |
+| Training | 10100 | 3123, the same as for Assembly, from the first garage visit |
+| Replay missions | 10072 | 3134, from the first garage visit |
+
+- The save is not touched: the original flags still come on as usual. That way existing saves are locked too, NG+ stays
+  locked, and removing the mod brings the menus back.
+- Row 10100 has two published names, "Assemble" and "training unlock". The second fits, because Assembly has rows of its
+  own (10000, 10010). To check in the game. If it is wrong, the command that makes the training missions available
+  (1:221 with 9200 to 9206) can be blocked like the one for fixed parts.
+- `[debug] lock_menus = false` keeps the menus open, because replays make testing much faster.
+
 ## Confirmed on 1.09.1
 
 From a new game played through the first six missions, one failure and one abandoned mission:
@@ -285,5 +303,5 @@ From a new game played through the first six missions, one failure and one aband
 
 - How does the game tell an arena win from a loss? `ArenaParam` has COAM for the first win and for rematches, but none for
   losing. Two fights were recorded, and both paid and set the same flags. If a loss pays nothing, that is the sign of it.
-- What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
+- What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?
