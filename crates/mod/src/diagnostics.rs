@@ -119,9 +119,10 @@ pub fn run(config: &Config) {
             log!("code of {name}: {} functions saved", code.save(&module, address, depth));
         }
     }
-    match protection::active_checks(&module) {
-        0 => log!("copy protection: disabled"),
-        n => log!("WARNING: copy protection is active ({n} checks). Set disable_arxan = true in the .me3 file"),
+    let checks = protection::checks(&module);
+    log!("copy protection: {checks:?}");
+    if checks.active() {
+        log!("WARNING: copy protection is active. Set disable_arxan = true in the .me3 file");
     }
     block_fixed_parts(&module, &found);
     if cfg.hook_grants {
@@ -193,10 +194,11 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
                 module.rva(at.entry),
                 module.rva(at.handler)
             );
-            if at.complete {
+            if at.others.is_empty() {
                 return;
             }
-            log!("{GIVE_FIXED} has other callers too");
+            let others: Vec<_> = at.others.iter().map(|f| format!("+{:#x}", module.rva(*f))).collect();
+            log!("{GIVE_FIXED} has other callers too: {}", others.join(", "));
         }
         Err(e) => log!("fixed parts: the command could not be filtered, {e}"),
     }

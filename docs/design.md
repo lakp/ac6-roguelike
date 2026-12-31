@@ -45,6 +45,37 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 | Chests, Loghunt | A filter on the game's part grants: allow, replace or block |
 | Resets | The game's own functions, not save snapshots. A small marker file finishes a reset interrupted by quitting |
 
+## Planned: number and kind of parts
+
+A playthrough has about 37 missions, and 192 of the 312 parts in the pool are weapons, 84 frame parts and 36 internals.
+With every part equally likely, one recorded playthrough gave 25 weapons, 8 frame parts and 3 internals.
+
+```ini
+[rewards]
+; Parts for each mission cleared, 0 to 10. Each has a popup of its own.
+parts_per_mission = 1
+; How likely each kind of part is. These are weights: they need not add up to 100, and 0 means never.
+weapon_odds = 40
+frame_odds = 35
+internal_odds = 25
+```
+
+- First the kind is drawn by these odds, then a slot of that kind, then a part for it that the player does not own.
+- The slot is the one the player owns the fewest parts for, at random between equals. Weapons have four slots (each arm,
+  each side of the back), frames four (head, core, arms, legs) and internals three (generator, booster, FCS).
+- The inventory says what the player owns, so there is nothing extra to save.
+- A kind of which the player owns everything is left out, and the others share its odds.
+- F1, replaced chests and replaced Loghunt rewards use the same odds. The random starting weapon is always a weapon.
+
+Simulated for 36 rewards at one part each, starting from the kit, the average choices per slot at the end:
+
+| | Weapons in total | Per frame slot | Per internal slot | Runs in which a frame or internal slot has 2 or fewer |
+|---|---|---|---|---|
+| Now | 24 | 3.4 | 2.3 | 99% |
+| 40/35/25, any slot | 15 | 4.2 | 4.0 | 78% |
+| 40/35/25, slot with the fewest | 15 | 4.2 | 4.0 | 11% |
+| 50/30/20, slot with the fewest | 19 | 3.7 | 3.4 | 34% |
+
 ## Confirmed on 1.09.1
 
 From a new game played through the first six missions, one failure and one abandoned mission:
@@ -68,9 +99,9 @@ From a new game played through the first six missions, one failure and one aband
   machines reach it through the second entry of its class's table, and the mod replaces that entry. A command's own
   table has its number at +0x10, its count of values at +0x18 and a value by index at +0x20.
 - **Without `disable_arxan = true` the game puts hooked functions back.** Its copy protection, Arxan, checks the code from
-  time to time. In one session five hooks went at once, 231 s in, just after the ending. All logs up to 0.9.0 were made
-  without that setting, and the protection's code was intact in them. Whether hooks stay with the setting on is not
-  tested yet. The mod looks for undone hooks when a mission or the garage begins, logs them and installs them again.
+  time to time. In one session five hooks went at once, 231 s in, just after the ending. With the setting on, me3
+  overwrites the start of each check, and no hook was undone in a whole playthrough, ending included. One place that
+  looks like a check stays intact.
 - **The garage's menu is the window `01_GarageTopMenu`.** It opens 20 ms after `01_GarageTerminal`, and flag 5011 comes on
   up to 0.2 s later. Fixed parts are given just before both.
 - `GameDataMan` +0x170 counts playthroughs. It goes from 0 to 1 just after the ending, and the story flags are cleared.

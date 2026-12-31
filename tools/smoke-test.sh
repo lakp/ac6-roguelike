@@ -36,7 +36,8 @@ FLAG 3409 ON  <first garage visit>
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
 AddFromChest hook: installed
-copy protection is active (1 checks)
+Checks { intact: 1, disabled: 0 }
+WARNING: copy protection is active
 fixed parts are blocked, in the table at +
 JAILBREAK" (0x1308ac20): BLOCKED
 "VE-60SNA (R)" (0x01cde230): allowed

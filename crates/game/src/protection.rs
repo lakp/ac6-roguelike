@@ -2,12 +2,32 @@
 //! functions back, unless me3 disables it.
 
 use crate::module::GameModule;
+use ac6rl_core::pattern::Pattern;
 
-/// `test rsp, 0xF`, which every check starts with and compilers have no use for. me3 overwrites it.
-const CHECK: [u8; 7] = [0x48, 0xF7, 0xC4, 0x0F, 0, 0, 0];
+/// How the checks that were found start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Checks {
+    /// With `test rsp, 0xF`, which compilers have no use for. A few of these are not checks, and
+    /// me3 leaves them alone.
+    pub intact: usize,
+    /// With the jump that me3 writes over the first five of its seven bytes.
+    pub disabled: usize,
+}
 
-/// Number of checks that can still run.
-pub fn active_checks(module: &GameModule) -> usize {
-    let count = |range| memchr::memmem::find_iter(&GameModule::copy(range), &CHECK).count();
-    module.code.iter().map(count).sum()
+impl Checks {
+    pub fn active(self) -> bool {
+        self.intact > self.disabled
+    }
+}
+
+pub fn checks(module: &GameModule) -> Checks {
+    let mut checks = Checks::default();
+    for range in &module.code {
+        let code = GameModule::copy(range);
+        let count = |pattern| Pattern::parse(pattern).map_or(0, |p| p.find_all(&code).len());
+        checks.intact += count("48 F7 C4 0F 00 00 00");
+        // After `push 0x10`, like the original.
+        checks.disabled += count("6A 10 E9 ?? ?? ?? ?? 00 00");
+    }
+    checks
 }

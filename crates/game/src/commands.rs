@@ -37,13 +37,13 @@ struct Filter {
 static FILTER: OnceLock<Filter> = OnceLock::new();
 
 /// Where commands are now filtered.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Installed {
     pub handler: u64,
     /// The entry that was replaced.
     pub entry: u64,
-    /// Whether nothing but the handler calls the function.
-    pub complete: bool,
+    /// Other functions that call the one for the command.
+    pub others: Vec<u64>,
 }
 
 /// Lets state machines give the player an item only if `allow`, called on the game's thread, agrees.
@@ -77,7 +77,7 @@ pub unsafe fn filter_items(module: &GameModule, give: u64, allow: Allow) -> Resu
     Ok(Installed {
         handler,
         entry,
-        complete: callers.len() == 1,
+        others: callers.into_iter().filter(|f| *f != handler).collect(),
     })
 }
 
