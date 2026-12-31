@@ -4,7 +4,7 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
 [me3](https://github.com/garyttierney/me3). Built on Linux, for use under Proton or Windows.
 
 **Current state: diagnostic build.** It records what the game does, so we can confirm the
-functions and flags the real mod needs on game version 1.09.1, and has two keys that speed up testing. The rules in
+functions and flags the real mod needs on game version 1.09.1, and has keys that speed up testing. The rules in
 [docs/design.md](docs/design.md) are not implemented yet.
 
 ## Running the diagnostic build
@@ -22,8 +22,15 @@ The profile keeps the game offline.
 
 | Key | Does |
 |---|---|
+| **F1** | Awards a random part you do not own. Only works in the garage; close all menus first |
+| **F2** | Tries to win the current mission. Experimental, see below |
 | **F3** | Toggles enemies that die in one hit, except ACs. Press it in the garage, before you sortie |
 | **F9** | Adds a numbered marker to the log, along with everything currently known |
+
+F2 reports a mission's last objective as done. It knows the objectives of five missions from recorded wins: Destroy the
+Weaponized Mining Ship, Operation Wallclimber, Attack the Watchpoint, Retrieve Combat Logs and Investigate BAWS Arsenal
+No. 2. It guesses at 12 more, listed in `crates/core/src/mission.rs`, and does nothing in the rest. The log says how far
+it got.
 
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
@@ -32,8 +39,8 @@ If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try ag
 
 The build also saves two files next to the log. Both contain parts of the game, so do not commit or publish them:
 
-- `ac6-roguelike.scripts.txt`: the scripts of each mission you play, saved 10 seconds after it loads.
-- `ac6-roguelike.code.txt`: the machine code of the functions that add items.
+- `ac6-roguelike.scripts.txt`: the scripts and state machines of each mission you play, saved 10 seconds after it loads.
+- `ac6-roguelike.code.txt`: the machine code of functions that add items or reset the player.
 
 ## Building
 

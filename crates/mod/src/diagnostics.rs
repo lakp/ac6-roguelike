@@ -1,6 +1,6 @@
 //! Records what the game does.
 
-use crate::debug::WeakEnemies;
+use crate::debug::{self, WeakEnemies, Winner};
 use crate::log;
 use ac6rl_core::config::Config;
 use ac6rl_core::flags::{self, Snapshot};
@@ -11,7 +11,9 @@ use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::grants::{self, Call, Layer};
-use ac6rl_game::locate::{self, ADD_ITEM, ADD_TO_INVENTORY, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY};
+use ac6rl_game::locate::{
+    self, ADD_ITEM, ANNOUNCE_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY, NEW_GAME, RESET_PLAYER,
+};
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::process::Process;
 use ac6rl_game::scripts;
@@ -23,7 +25,7 @@ use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F3, VK_F9};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F9};
 
 const INPUT_INTERVAL: Duration = Duration::from_millis(30);
 const SINGLETON_INTERVAL: Duration = Duration::from_secs(5);
@@ -53,6 +55,9 @@ const MISSION_MAN_BYTES: usize = 0x20;
 
 /// Row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
+/// Functions to save together with those they call, and how many levels of calls to follow:
+/// what a reward's popup needs, and the game's own way back to a new game.
+const CODE_WANTED: [(&str, u32); 3] = [(ANNOUNCE_ITEM, 2), (RESET_PLAYER, 1), (NEW_GAME, 2)];
 /// Time for a mission's scripts to load after it becomes the current one.
 const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
@@ -80,18 +85,27 @@ pub fn run(config: &Config) {
     for (name, f) in &found {
         log_site(&module, name, f);
     }
+    let mut code = CodeSaver::new(cfg.save_code);
+    // Before the hooks, which overwrite the start of a function.
+    for (name, depth) in CODE_WANTED {
+        if let Some(address) = found.get(name).and_then(Found::unique) {
+            code.save_tree(&module, name, address, depth);
+        }
+    }
     if cfg.hook_grants {
-        hook_grants(&module, &found, cfg.save_code);
+        hook_grants(&module, &found, code);
     }
 
     let mut watcher = Watcher::new(cfg, module, found);
+    let mut award = Hotkey::new(VK_F1);
+    let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
     let mut marker = Hotkey::new(VK_F9);
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
     if config.debug_keys {
-        log!("--- testing key: F3 toggles weak enemies");
+        log!("--- testing keys: F1 awards a part, F2 wins the mission, F3 toggles weak enemies");
     }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
@@ -103,9 +117,15 @@ pub fn run(config: &Config) {
             // Never spend more than a fifth of the time reading.
             next_poll = Instant::now() + cfg.poll_interval.max(started.elapsed() * 4);
         }
-        // Read the key every time, so that a press is not remembered for later.
-        if weak.pressed() && config.debug_keys {
-            let _ = catch_unwind(AssertUnwindSafe(|| watcher.toggle_weak_enemies()));
+        // Read the keys every time, so that a press is not remembered for later.
+        for (key, action) in [
+            (&mut award, Watcher::award_part as fn(&mut Watcher)),
+            (&mut win, Watcher::win_mission),
+            (&mut weak, Watcher::toggle_weak_enemies),
+        ] {
+            if key.pressed() && config.debug_keys {
+                let _ = catch_unwind(AssertUnwindSafe(|| action(&mut watcher)));
+            }
         }
         if marked {
             marks += 1;
@@ -135,14 +155,45 @@ fn log_site(module: &GameModule, name: &str, f: &Found) {
     log!("{name}: {verdict}, {} match(es): {}", f.matches, targets.join(", "));
 }
 
-fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, save_code: bool) {
-    let code = save_code
-        .then(|| log::side_file("ac6-roguelike.code.txt").ok())
-        .flatten();
-    let code = Arc::new(Mutex::new((Capture::default(), code)));
+/// Writes the machine code of functions to a file: one line for each, with its relative address
+/// and its bytes.
+struct CodeSaver {
+    capture: Capture,
+    file: Option<File>,
+}
+
+impl CodeSaver {
+    fn new(enabled: bool) -> Self {
+        Self {
+            capture: Capture::default(),
+            file: enabled.then(|| log::side_file("ac6-roguelike.code.txt").ok()).flatten(),
+        }
+    }
+
+    fn save_callers(&mut self, game: &GameModule, callers: &[u64]) {
+        let Some(file) = &mut self.file else { return };
+        for caller in callers {
+            if let Some((start, bytes)) = self.capture.function(game, *caller) {
+                let _ = writeln!(file, "{:x} {}", game.rva(start), hex(&bytes));
+            }
+        }
+    }
+
+    fn save_tree(&mut self, game: &GameModule, name: &str, root: u64, depth: u32) {
+        let Some(file) = &mut self.file else { return };
+        let functions = self.capture.tree(game, root, depth);
+        for (start, bytes) in &functions {
+            let _ = writeln!(file, "{:x} {}", game.rva(*start), hex(bytes));
+        }
+        log!("code of {name}: {} functions saved", functions.len());
+    }
+}
+
+fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeSaver) {
+    let code = Arc::new(Mutex::new(code));
     for (name, layer) in [
         (ADD_ITEM, Layer::AddItem),
-        (ADD_TO_INVENTORY, Layer::AddToInventory),
+        (ANNOUNCE_ITEM, Layer::AddItemAnnounced),
         (NEW_ENTRY, Layer::NewEntry),
     ] {
         let target = found.get(name).and_then(Found::unique);
@@ -160,22 +211,22 @@ fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, save_code: bo
     }
 }
 
-/// Logs a call, and saves the code of the functions it came through: one line for each, with
-/// its relative address and its bytes.
-fn log_call(game: &GameModule, code: &Mutex<(Capture, Option<File>)>, name: &str, call: &Call) {
-    let callers: Vec<_> = call.callers.iter().filter(|c| game.contains(**c)).take(10).collect();
-    let trace: Vec<_> = callers.iter().map(|c| format!("+{:#x}", game.rva(**c))).collect();
+/// Logs a call, and saves the code of the functions it came through.
+fn log_call(game: &GameModule, code: &Mutex<CodeSaver>, name: &str, call: &Call) {
+    let callers: Vec<_> = call
+        .callers
+        .iter()
+        .copied()
+        .filter(|c| game.contains(*c))
+        .take(10)
+        .collect();
+    let trace: Vec<_> = callers.iter().map(|c| format!("+{:#x}", game.rva(*c))).collect();
     let item = call.item.map(|i| format!(" {i}")).unwrap_or_default();
     log!("CALL {name}{item} x{} from {}", call.quantity, trace.join(" < "));
 
-    let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
-    let (capture, file) = &mut *code;
-    let Some(file) = file else { return };
-    for caller in callers {
-        if let Some((start, bytes)) = capture.function(game, *caller) {
-            let _ = writeln!(file, "{:x} {}", game.rva(start), hex(&bytes));
-        }
-    }
+    code.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .save_callers(game, &callers);
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -184,7 +235,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().flat_map(|b| [digit(b >> 4), digit(b & 15)]).collect()
 }
 
-/// Saves event scripts, each once per session.
+/// Saves event scripts and state machines, each once per session.
 #[derive(Debug, Default)]
 struct ScriptSaver {
     file: Option<File>,
@@ -237,6 +288,7 @@ struct Watcher {
     scripts_due: Option<Instant>,
     scripts: Option<Arc<Mutex<ScriptSaver>>>,
     weak: WeakEnemies,
+    winner: Winner,
 }
 
 impl Watcher {
@@ -257,6 +309,7 @@ impl Watcher {
             scripts_due: None,
             scripts: cfg.save_scripts.then(Arc::default),
             weak: WeakEnemies::default(),
+            winner: Winner::default(),
         }
     }
 
@@ -314,6 +367,31 @@ impl Watcher {
                 saver.run(&reason);
             }
         });
+    }
+
+    fn award_part(&mut self) {
+        let function = [ANNOUNCE_ITEM, ADD_ITEM]
+            .iter()
+            .find_map(|name| self.found.get(name).and_then(Found::unique))
+            .filter(|f| self.module.is_code(*f));
+        let flags = self
+            .event_flag_man()
+            .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
+        let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
+        match (function, flags, inventory) {
+            (Some(function), Some(flags), Some(inventory)) => debug::award(function, &flags, &inventory),
+            _ => log!("F1: ignored, the game is not ready or its add-item function was not found"),
+        }
+    }
+
+    fn win_mission(&mut self) {
+        let flags = self
+            .event_flag_man()
+            .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
+        match flags {
+            Some(flags) => self.winner.start(&flags),
+            None => log!("F2: ignored, the game is not ready"),
+        }
     }
 
     fn toggle_weak_enemies(&mut self) {
@@ -380,6 +458,9 @@ impl Watcher {
                     }
                 }
             }
+        }
+        if let Some(manager) = self.event_flag_man() {
+            self.winner.step(manager, &now);
         }
         self.flags = Some(now);
     }

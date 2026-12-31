@@ -46,56 +46,50 @@ mod host {
         ".byte 0x8B, 0x45, 0x00, 0x89, 0x45, 0x00", // mov eax,[rbp]; mov [rbp],eax
         ".byte 0x8B, 0xD7",             // mov edx, edi
         ".byte 0x49, 0x8D, 0x4A, 0x00", // lea rcx, [r10]
-        "call {add_item}",
+        "call add_item",
         "add rsp, 0x40",
         "pop rdi",
         "ret",
         ".seh_endproc",
-        // int (equip, const u8* category, int row, int quantity, ...): calls new_entry.
-        ".globl add_to_inventory",
-        ".seh_proc add_to_inventory",
-        "add_to_inventory:",
-        ".byte 0x40, 0x55", // push rbp
-        ".seh_pushreg rbp",
-        "push rsi",
-        ".seh_pushreg rsi",
-        "push rdi",
-        ".seh_pushreg rdi",
-        "push r12",
-        ".seh_pushreg r12",
-        "push r13",
-        ".seh_pushreg r13",
-        "push r14",
-        ".seh_pushreg r14",
-        "push r15",
-        ".seh_pushreg r15",
-        "lea rbp, [rsp - 7]",
-        "sub rsp, 0xD0",
-        ".seh_stackalloc 0xD0",
+        // The two add-item functions, next to each other like the game's.
+        ".globl add_item",
+        ".seh_proc add_item",
+        "add_item:",
+        "sub rsp, 0x28",
+        ".seh_stackalloc 0x28",
         ".seh_endprologue",
-        "mov qword ptr [rbp - 0x39], -2",
-        "mov [rsp + 0x120], rbx",
-        ".byte 0x45, 0x8B, 0xF1, 0x45, 0x8B, 0xF8, 0x4C, 0x8B, 0xEA, 0x48, 0x8B, 0xF1", // save arguments
-        "or edi, -1",
-        "mov [rbp + 0x4F], edi",
-        ".byte 0x45, 0x33, 0xE4", // xor r12d, r12d
-        "mov [rbp + 0x53], r12d",
-        "mov [rcx + 0xBCC], r12d",
-        "movzx eax, byte ptr [rdx]",
-        "cmp eax, 7",
-        "mov r8d, r14d",
-        "lea rdx, [rsi + 0x10]",
-        "mov rcx, rsi",
+        "call {add_item}",
+        "add rsp, 0x28",
+        "ret",
+        ".seh_endproc",
+        ".globl add_item_announced",
+        ".seh_proc add_item_announced",
+        "add_item_announced:",
+        "sub rsp, 0x38",
+        ".seh_stackalloc 0x38",
+        ".seh_endprologue",
+        "call {announced}",
+        "add rsp, 0x38",
+        "ret",
+        ".seh_endproc",
+        // The code that hands each of them on; only its bytes matter.
+        "announce_site:",
+        "lea r8, [rip + add_item]",
+        ".byte 0x8B, 0xD3, 0x48, 0x8D, 0x4C, 0x24, 0x48", // mov edx, ebx; lea rcx, [rsp + 0x48]
         "call new_entry",
-        "mov rbx, [rsp + 0x120]",
-        "add rsp, 0xD0",
-        "pop r15",
-        "pop r14",
-        "pop r13",
-        "pop r12",
-        "pop rdi",
-        "pop rsi",
-        "pop rbp",
+        ".byte 0x84, 0xC0, 0x74, 0x00",
+        "lea r8, [rip + add_item_announced]",
+        ".byte 0x8B, 0xD3, 0x48, 0x8D, 0x4C, 0x24, 0x48",
+        "call new_entry",
+        ".byte 0x84, 0xC0, 0x74, 0x00, 0xC3",
+        // The start of the game's reset routine, calling one other function.
+        ".globl reset_player",
+        ".seh_proc reset_player",
+        "reset_player:",
+        ".byte 0x48, 0x8B, 0xC4, 0x55, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x68, 0xA1",
+        ".byte 0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00, 0x48, 0xC7, 0x45, 0x9F, 0xFE, 0xFF, 0xFF, 0xFF",
+        ".seh_endprologue",
+        "call add_item",
         "ret",
         ".seh_endproc",
         // int (inventory, const u32* handle, int quantity, ...): returns the quantity.
@@ -135,14 +129,16 @@ mod host {
         ".seh_endproc",
         flags = sym EVENT_FLAG_MAN,
         data = sym GAME_DATA_MAN,
-        add_item = sym add_item,
+        add_item = sym on_add_item,
+        announced = sym on_announced,
     );
 
     unsafe extern "system" {
         fn flag_man_site();
         fn game_data_site();
         fn grant_site(item: *const i32, quantity: i32);
-        fn add_to_inventory(equip: *mut u8, category: *const u8, row: i32, quantity: i32) -> i32;
+        fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
+        fn reset_player();
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
     }
 
@@ -204,8 +200,17 @@ mod host {
     static mut GRANTED: (i32, i32) = (0, 0);
 
     #[inline(never)]
-    extern "system" fn add_item(item: *const i32, quantity: i32) {
+    extern "system" fn on_add_item(item: *const i32, quantity: i32) {
         unsafe { GRANTED = (item.read(), quantity) };
+    }
+
+    #[inline(never)]
+    extern "system" fn on_announced(item: *const i32, quantity: i32) {
+        unsafe { GRANTED = (-item.read(), quantity) };
+    }
+
+    fn granted() -> (i32, i32) {
+        unsafe { std::ptr::addr_of!(GRANTED).read_volatile() }
     }
 
     struct Block(*mut u8);
@@ -217,14 +222,21 @@ mod host {
         fn put<T>(&self, at: usize, v: T) {
             unsafe { self.0.add(at).cast::<T>().write_volatile(v) }
         }
+        fn get(&self, at: usize) -> u8 {
+            unsafe { self.0.add(at).read_volatile() }
+        }
     }
 
     pub fn main() {
-        std::hint::black_box((flag_man_site as *const (), game_data_site as *const ()));
+        std::hint::black_box((
+            flag_man_site as *const (),
+            game_data_site as *const (),
+            reset_player as *const (),
+        ));
 
         // Global flag groups 3 and 5, and one from the mission with mstID 140. Group 5 is the root.
-        let (man, head, blocks) = (Block::new(0x40), Block::new(0x40), Block::new(3 * 125));
-        let nodes = [3, 5, 2_101_405].map(|key: i32| (Block::new(0x40), key));
+        let (man, head, blocks) = (Block::new(0x40), Block::new(0x40), Block::new(4 * 125));
+        let nodes = [3, 5, 2_101_405, 2_101_402].map(|key: i32| (Block::new(0x40), key));
         man.put(0x1C, 1000i32);
         man.put(0x20, 125i32);
         man.put(0x28, blocks.0);
@@ -240,6 +252,7 @@ mod host {
         }
         nodes[1].0.put(0x00, nodes[0].0.0);
         nodes[1].0.put(0x10, nodes[2].0.0);
+        nodes[2].0.put(0x00, nodes[3].0.0);
         blocks.put(400 / 8, 0x80u8); // 3400
         // 2101405401 is 0x40 here: started. 5402 is 0x20, 5403 0x10, 5404 0x08, 5405 0x04.
         let progress = 250 + 400 / 8;
@@ -272,19 +285,40 @@ mod host {
         let item = 30_270_000i32; // VE-60SNA (R)
         unsafe {
             grant_site(&item, 1);
-            assert_eq!(
-                std::ptr::addr_of!(GRANTED).read_volatile(),
-                (item, 1),
-                "hook must pass the grant through"
-            );
+            assert_eq!(granted(), (item, 1), "hook must pass the grant through");
         }
         sleep(Duration::from_millis(800));
 
-        let (equip, protector) = (Block::new(0x1000), 1u8);
-        let added = unsafe { add_to_inventory(equip.0, &protector, 53_000_300, 7) };
-        assert_eq!(added, 7, "both inner hooks must pass the call through");
+        let added = unsafe { new_entry(Block::new(0x1000).0, &1, 7) };
+        assert_eq!(added, 7, "the hook must pass the call through");
 
-        // F9 has to save this script, and only once.
+        // F2 reports the objective of mission 140; play the game's part in what follows.
+        press(0x71);
+        sleep(Duration::from_millis(500));
+        assert_eq!(blocks.get(375 + 660 / 8), 0x08, "flag 2101402660 must be on");
+        blocks.put(progress, 0x60u8);
+        sleep(Duration::from_millis(300));
+        blocks.put(progress, 0x70u8);
+        sleep(Duration::from_millis(300));
+
+        // F1 does nothing outside the garage.
+        press(0x70);
+        sleep(Duration::from_millis(200));
+        assert_eq!(granted(), (item, 1), "F1 must wait for the garage");
+        blocks.put(125 + 11 / 8, 0x10u8); // 5011
+        press(0x70);
+        sleep(Duration::from_millis(200));
+        assert!(
+            granted().0 < 0 && granted().1 == 1,
+            "F1 must use the announcing function"
+        );
+
+        // F9 has to save these two files, and only once.
+        let machine = Block::new(0x200);
+        for (i, word) in [0x4C53_7366, 1, 3, 3, 0x54, 0x100u32].into_iter().enumerate() {
+            machine.put(i * 4, word);
+        }
+        machine.put(0x168, 0x5EED_5EEDu32);
         let script = Block::new(0x200);
         for (i, word) in [0x0044_5645, 0xFF01_FF00u32, 0xCD, 0x100, 1].into_iter().enumerate() {
             script.put(i * 4, word);

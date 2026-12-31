@@ -25,7 +25,9 @@ done <<'WANT'
 EventFlagMan: ok
 AddItem: ok
 AddItem hook: installed
-AddToInventory hook: installed
+AddItemAnnounced: ok
+AddItemAnnounced hook: installed
+code of ResetPlayer: 2 functions saved
 NewInventoryEntry hook: installed
 3400 on  <clear: Illegal Entry>
 "AG-J-098 JOSO" (0x53dfd240) x1
@@ -33,14 +35,19 @@ FLAG 3409 ON  <first garage visit>
 "RF-024 TURNER (R)" (0x0098bdf4): 0 -> 1
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
-CALL AddToInventory Protector 53000300 "LG-012 MELANDER C3"
+F2: 2101402660 set
+F2: the game accepted the objective
+F2: the game counts the mission as won
+F1: ignored, only works in the garage
+F1: adding 
+CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
-, 1 new, searched
+, 2 new, searched
 , 0 new, searched
 WANT
 # The function's first bytes are the hook's.
 grep -qE '^[0-9a-f]+ .*4156415748' "$dir/ac6-roguelike.code.txt" || { echo "MISSING: caller's code" >&2; status=1; }
-[ "$(grep -cE '^marker [0-9a-f]+ 4556440000ff01ff.*ed5eed5e$' "$dir/ac6-roguelike.scripts.txt")" = 1 ] ||
+[ "$(grep -cE '^marker [0-9a-f]+ (4556440000ff01ff|6673534c01000000).*ed5eed5e$' "$dir/ac6-roguelike.scripts.txt")" = 2 ] ||
     { echo "WRONG: scripts file" >&2; status=1; }
 if grep -q PANIC "$log"; then echo "PANIC in log" >&2; status=1; fi
 [ "$status" = 0 ] && echo "smoke test passed"

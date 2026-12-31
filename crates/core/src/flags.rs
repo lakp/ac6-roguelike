@@ -199,6 +199,22 @@ const LABELS: &[(u32, &str)] = &[
 ];
 
 #[cfg(test)]
+impl Snapshot {
+    /// A snapshot with just these flags on.
+    pub(crate) fn of(flags: &[u32]) -> Self {
+        let mut groups = BTreeMap::new();
+        for f in flags {
+            let block = groups.entry(f / 1000).or_insert_with(|| vec![0u8; 125]);
+            block[(f % 1000 / 8) as usize] |= 0x80 >> (f % 1000 % 8);
+        }
+        Self {
+            flags_per_group: 1000,
+            groups,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::memory::fake::{BASE, FakeMemory};

@@ -8,18 +8,19 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
-/// The three functions, outermost first. Each one calls the next.
+/// The functions that are observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     /// `bool AddItem(const int* item, int quantity)`
     AddItem,
-    /// `int (EquipGameData*, const u8* category, int row, int quantity, ...)`
-    AddToInventory,
-    /// `int (Inventory*, const u32* handle, int quantity, ...)`. Only for items not held yet.
+    /// Same parameters. Used for rewards, and tells the menu system about the item.
+    AddItemAnnounced,
+    /// `int (Inventory*, const u32* handle, int quantity, ...)`. Both of the others lead here, but
+    /// only for items not held yet. Also fills the inventories of enemy ACs.
     NewEntry,
 }
 
-const LAYERS: [Layer; 3] = [Layer::AddItem, Layer::AddToInventory, Layer::NewEntry];
+const LAYERS: [Layer; 3] = [Layer::AddItem, Layer::AddItemAnnounced, Layer::NewEntry];
 
 #[derive(Clone, Debug)]
 pub struct Call {
@@ -53,7 +54,7 @@ pub unsafe fn observe(
 ) -> Result<(), String> {
     let replacement: Function = match layer {
         Layer::AddItem => detoured::<0>,
-        Layer::AddToInventory => detoured::<1>,
+        Layer::AddItemAnnounced => detoured::<1>,
         Layer::NewEntry => detoured::<2>,
     };
     // SAFETY: the caller vouches for `address`; `replacement` has a compatible signature.
@@ -86,8 +87,7 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let layer = LAYERS[LAYER];
         let (item, quantity) = match layer {
-            Layer::AddItem => (Process.i32(a1).map(|id| ItemId(id as u32)), a2),
-            Layer::AddToInventory => (Process.u8(a2).map(|c| ItemId(u32::from(c) << 28 | a3 as u32)), a4),
+            Layer::AddItem | Layer::AddItemAnnounced => (Process.i32(a1).map(|id| ItemId(id as u32)), a2),
             Layer::NewEntry => (None, a3),
         };
         (hook.observer)(Call {
@@ -99,6 +99,20 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
     }));
     // SAFETY: forwards the game's own arguments.
     unsafe { (hook.original)(a1, a2, a3, a4, a5, a6, a7, a8) }
+}
+
+/// Adds one of an item through the add-item function at `address`.
+///
+/// # Safety
+/// `address` must be that of `AddItem` or `AddItemAnnounced`, and the player must be in the garage,
+/// where the game leaves the inventory alone unless a menu is used.
+pub unsafe fn give(address: u64, item: ItemId) {
+    let id = item.0;
+    // SAFETY: the caller vouches for the function, whose parameters these are.
+    unsafe {
+        let add = std::mem::transmute::<*const (), unsafe extern "system" fn(*const u32, i32) -> bool>(address as _);
+        add(&id, 1);
+    }
 }
 
 #[inline(never)]

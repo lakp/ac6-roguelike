@@ -45,9 +45,13 @@ From a new game played through the first six missions, one failure and one aband
 
 - All five function patterns match and resolve to one address each.
 - Menu locks match the modded file they were first read from, except that shop row 10052 also uses flag 3127.
-- **`AddItem` does not see every part gain.** It missed three shop purchases, the Loghunt reward and the C3 set, and
-  saw one later purchase. It calls an inner function at +0x46bfa0, which calls +0x474d80 for items not held yet. The
-  missed gains may enter at one of those.
+- **There are two add-item functions**, and the game always goes through one place to reach them, +0xd30840, which gets
+  the function to use as its third argument. Shop purchases use `AddItem` (+0xd30670). The Loghunt reward used its twin
+  at +0xd30730. A filter at +0xd30840 would see both. Not yet seen: a chest, and the C3 set.
+- Both lead to +0x474d80, for items not held yet. It also fills the inventories of enemy ACs.
+- Hooking +0x46bfa0, one step before that, does not work: the hook installs, but the original bytes are back later.
+- **The game has a routine that resets the player to a new game** (+0x47e840). It gives the starting loadout, and runs at
+  startup, when entering a save from the title, and on return to the title. A candidate for the resets.
 - Inventory slots can be empty in the middle, so the item count is not the length of the list. The last used index is
   at `PlayerGameData` +0x670.
 - The C3 set arrives on the first garage visit, with flag 3400.
@@ -67,7 +71,10 @@ From a new game played through the first six missions, one failure and one aband
   Being destroyed sets +5402 and +5414 at once, +5425 (failure screen) 5 s later, +5415 2 s after that, and then the
   garage loads. **+5414 is the sign of a death in a mission.** Abandoning a mission sets none of these flags.
 - **These flags only report.** Setting +5402 to +5405 and global flag 5074 by hand does nothing, and the mission still
-  ends normally when it is won.
+  ends normally when it is won. The scripts show why: these events have no conditions. Something outside the scripts
+  starts them, most likely a state machine file (ESD), once an event of the mission itself has ended. In Attack the
+  Watchpoint that event is probably 2906, "Boss HP0", which ended 0.3 s before +5402. F2 sets that flag instead.
+- The Loghunt reward (44-141 JVLN ALPHA) again came with the payout, 9 s after the result.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
 - `NpcParam` hit points decide the AP of ordinary enemies, but not of enemy ACs.
@@ -81,8 +88,10 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- What makes a mission end? The scripts saved to `ac6-roguelike.scripts.txt` should show it.
-- Where do all the ways of getting a part meet?
+- Does setting the flag of a mission's last objective end it? If not, the state machines, now saved with the scripts,
+  should show what does.
+- Do chests and the C3 set go through +0xd30840 too?
+- Does the twin of `AddItem` show the game's own popup when the mod calls it? F1 tries this.
 - How does the game tell an arena win from a loss?
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
 - Which value counts playthroughs, and what does the game reset when NG+ starts?

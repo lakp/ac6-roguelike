@@ -21,7 +21,9 @@ struct Site {
 }
 
 pub const ADD_ITEM: &str = "AddItem";
-pub const ADD_TO_INVENTORY: &str = "AddToInventory";
+pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
+pub const NEW_GAME: &str = "NewGame";
+pub const RESET_PLAYER: &str = "ResetPlayer";
 pub const NEW_ENTRY: &str = "NewInventoryEntry";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
@@ -54,11 +56,22 @@ const SITES: &[Site] = &[
         pattern: "?? 8B ?? ?? ?? 8D 0C 10 ?? 89 4C ?? 10",
         resolve: Resolve::At(0),
     },
+    // The two callers that pass an add-item function on: the shop's, and the one for rewards.
     Site {
-        name: ADD_TO_INVENTORY,
-        pattern: "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 F9 48 81 EC ?? ?? ?? ?? 48 C7 45 C7 FE FF FF FF \
-                  48 89 9C 24 ?? ?? ?? ?? 45 8B F1 45 8B F8 4C 8B EA 48 8B F1 83 CF FF 89 7D 4F 45 33 E4 \
-                  44 89 65 53 44 89 A1 ?? ?? 00 00 0F B6 02 83 F8 07",
+        name: ANNOUNCE_ITEM,
+        pattern: "4C 8D 05 ?? ?? ?? ?? 8B D3 48 8D 4C 24 48 E8 ?? ?? ?? ?? 84 C0 74",
+        resolve: Resolve::Relative(3, 7),
+    },
+    Site {
+        name: NEW_GAME,
+        pattern: "48 83 EC 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C9 75 2E \
+                  48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C8 4C 8D 05 ?? ?? ?? ?? BA B4 00 00 00 \
+                  48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 74 3F",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: RESET_PLAYER,
+        pattern: "48 8B C4 55 57 41 54 41 56 41 57 48 8D 68 A1 48 81 EC 00 01 00 00 48 C7 45 9F FE FF FF FF",
         resolve: Resolve::At(0),
     },
     Site {
@@ -110,7 +123,21 @@ pub fn scan(module: &GameModule) -> BTreeMap<&'static str, Found> {
             }
         }
     }
+    separate_announcer(&mut found);
     found
+}
+
+/// `ANNOUNCE_ITEM` starts out with both add-item functions. They are neighbours, so keep the one
+/// closest to `ADD_ITEM` that is not `ADD_ITEM` itself.
+fn separate_announcer(found: &mut BTreeMap<&'static str, Found>) {
+    const NEAR: u64 = 0x1000;
+    let add_item = found.get(ADD_ITEM).and_then(Found::unique);
+    if let Some(announcer) = found.get_mut(ANNOUNCE_ITEM) {
+        let distance = |t: &u64| add_item.map_or(u64::MAX, |a| a.abs_diff(*t));
+        announcer.targets.retain(|t| (1..NEAR).contains(&distance(t)));
+        announcer.targets.sort_by_key(distance);
+        announcer.targets.truncate(1);
+    }
 }
 
 /// Copies a code section, leaving unreadable pages as zeroes.

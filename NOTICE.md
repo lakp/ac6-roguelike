@@ -24,3 +24,5 @@
   [The Grand Archives' Cheat Engine table](https://github.com/The-Grand-Archives/ARMORED-CORE-VI-CT-TGA)
   (GPL-3.0). No code was copied from it.
 - Param names and columns were learned from [Paramdex](https://github.com/soulsmods/Paramdex).
+- The meanings of the script events in `crates/core/src/mission.rs` were learned from the event names collected in
+  [DarkScript3](https://github.com/AinTunez/DarkScript3).

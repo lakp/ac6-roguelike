@@ -1,8 +1,8 @@
-//! Finds the event scripts the game has loaded.
+//! Finds the event scripts and state machines the game has loaded.
 
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::script::{self, HEADER_SIZE, SIGNATURE};
+use ac6rl_core::script::{self, HEADER_SIZE, SIGNATURES};
 use memchr::memmem;
 use std::ops::Range;
 use windows_sys::Win32::System::Memory::{
@@ -12,14 +12,14 @@ use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority,
 
 const CHUNK: usize = 0x10_0000;
 
-/// Calls `found` with the address and contents of each script, and returns how many bytes were
+/// Calls `found` with the address and contents of each file, and returns how many bytes were
 /// searched. Takes seconds, so run it on a thread of its own.
 ///
-/// Leftovers of freed scripts can turn up too, and may be damaged.
+/// Leftovers of freed files can turn up too, and may be damaged.
 pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
     // SAFETY: only affects the calling thread.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
-    let finder = memmem::Finder::new(&SIGNATURE);
+    let finders = SIGNATURES.each_ref().map(memmem::Finder::new);
     let mut buf = vec![0; CHUNK];
     let own = buf.as_ptr() as u64..buf.as_ptr() as u64 + CHUNK as u64;
     let mut searched = 0;
@@ -28,7 +28,7 @@ pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
         while at < region.end {
             let part = &mut buf[..CHUNK.min((region.end - at) as usize)];
             if Process.read(at, part) {
-                for hit in finder.find_iter(part) {
+                for hit in finders.iter().flat_map(|f| f.find_iter(part)) {
                     let addr = at + hit as u64;
                     if own.contains(&addr) {
                         continue;
@@ -42,7 +42,7 @@ pub fn search(mut found: impl FnMut(u64, Vec<u8>)) -> u64 {
             searched += part.len() as u64;
             // Overlap, for a signature that straddles two chunks.
             let step = if part.len() == CHUNK {
-                CHUNK - SIGNATURE.len() + 1
+                CHUNK - SIGNATURES[0].len() + 1
             } else {
                 CHUNK
             };

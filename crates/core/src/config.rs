@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// Enables the testing key F3.
+    /// Enables the testing keys F1, F2 and F3.
     pub debug_keys: bool,
     pub diagnostics: Diagnostics,
 }
@@ -15,7 +15,7 @@ pub struct Diagnostics {
     pub hook_grants: bool,
     /// Save the machine code of functions that add items next to the log.
     pub save_code: bool,
-    /// Save the event scripts of each mission visited next to the log.
+    /// Save the scripts and state machines of each mission visited next to the log.
     pub save_scripts: bool,
     pub poll_interval: Duration,
     /// How long to wait after the game window appears before touching anything.
