@@ -8,7 +8,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **First garage visit:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
   AG-J-098 JOSO) and one random weapon.
 - **Mission cleared** (built in 0.9.0)**:** random parts the player does not own, one by default, announced in the garage with the game's large popup.
-- **Arena wins** give no part.
+- **Arena wins** give no part, except for the five opponents that give one in the unmodded game. Those give random parts,
+  as many as the ini says, once each.
 - **Never unlocked:** shop, training, mission replay.
 - **Loghunt rewards and chests that contain parts:** replaced with random parts, as many as the ini says. 0 gives none.
   Chests holding anything else are untouched.
@@ -138,20 +139,30 @@ results screen then makes a large popup for every item in that list, with +0x101
 the results screen, nothing came twice after a restart, and a player who already owned MIND ALPHA still got the reward for
 rank 1. Each of the 15 ranks gives one part; no rank gives both sides of a weapon.
 
-### Planned: no parts for arena wins
+### Planned: arena rewards
 
-The same routine also gives six parts for beating an arena opponent (type 3, with the row of `ArenaParam`). 0.11.1 treats
-these like Loghunt rewards: random parts come once per session, so again after every restart. Arena wins should give none.
+```ini
+; Random parts for each arena opponent that gives a part in the unmodded game: Freud, NIGHTFALL,
+; STEEL HAZE ORTUS, HAL 826 and Ayre. Once for each. Any whole number; 0 gives none.
+parts_per_arena_reward = 1
+```
 
-| Opponent | Part |
-|---|---|
-| 128 Freud | Vvc-700LD (L) |
-| 208 NIGHTFALL | HC-2000/BC SHADE EYE |
-| 209 STEEL HAZE ORTUS | EL-PW-01 TRUENO (R) |
-| 210 HAL 826 | IB-C03W1: WLT 011 (R) |
-| 211 Ayre | IA-C01W6: NB-REDSHIFT (R), IA-C01W7: ML-REDSHIFT |
+The routine for Loghunt rewards also gives six parts for beating an arena opponent (condition of type 3, with the row of
+`ArenaParam`). 0.11.1 treats these like Loghunt rewards without a rank, so they come again after every restart.
 
-- **Fix:** block each part whose condition is of type 3, and give nothing for it. All six stay in the random pool.
+| Opponent | Flag | Part |
+|---|---|---|
+| 128 Freud | 6447 | Vvc-700LD (L) |
+| 208 NIGHTFALL | 6448 | HC-2000/BC SHADE EYE |
+| 209 STEEL HAZE ORTUS | 6449 | EL-PW-01 TRUENO (R) |
+| 210 HAL 826 | 6450 | IB-C03W1: WLT 011 (R) |
+| 211 Ayre | 6451 | IA-C01W6: NB-REDSHIFT (R), IA-C01W7: ML-REDSHIFT |
+
+- **Once per opponent:** the garage's state machine turns the flag on when it is off and the opponent has been beaten,
+  just like the flags for ranks. The mod goes by it in the same way. Ayre's two parts count as one reward.
+- **Popup:** on the results screen if the routine runs before the flag comes on. If not, in the garage, like ranks reached
+  in a mission without a results screen. Which one it is after an arena fight is not known yet.
+- **To check in the game:** that the flags come on after the win, and that NG+ keeps them like those for ranks.
 
 ## Confirmed on 1.09.1
 
