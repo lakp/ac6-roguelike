@@ -27,7 +27,10 @@ AddItem: ok
 AddItem hook: installed
 AddItemAnnounced: ok
 AddItemAnnounced hook: installed
-code of ResetPlayer: 2 functions saved
+code of ResetPlayer: 1 functions saved
+ResetPlayer hook: installed
+START: the game resets the player, mode 2, row 800
+ERROR: a new game starts as in the unmodded game, the tables are not loaded
 NewInventoryEntry hook: installed
 3400 on  <clear: Illegal Entry>
 "AG-J-098 JOSO" (0x53dfd240) x1
@@ -49,7 +52,7 @@ CHEST: gives Protector
 CHEST: adding Protector
 LOGHUNT: adding Protector
 LOGHUNT results: 1 reward(s) due, reached: [Weapon 10150200
-(0x009ae138) BLOCKED, Part(
+(0x009ae138) BLOCKED, due for Weapon 10150200
 LOGHUNT results: 0 reward(s) due, reached: [Weapon 10150200
 F2: told the game to win the mission: true
 F2: the mission is over, flag reset: true

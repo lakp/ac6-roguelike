@@ -97,7 +97,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     open: None,
     opened: 0,
 });
-type Job = Box<dyn FnOnce() + Send>;
+/// Something to do on the game's thread.
+pub type Job = Box<dyn FnOnce() + Send>;
 static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 /// Number of the popup that is open, and of the one to close, or 0.

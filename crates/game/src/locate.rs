@@ -40,6 +40,9 @@ pub const RUN_WINDOW: &str = "RunWindow";
 pub const SET_HEALTH: &str = "SetHealth";
 pub const NEW_GAME: &str = "NewGame";
 pub const RESET_PLAYER: &str = "ResetPlayer";
+/// Puts a part in a slot of the AC, or nothing.
+pub const EQUIP: &str = "EquipPart";
+pub const REMOVE_ITEM: &str = "RemoveItem";
 pub const NEW_ENTRY: &str = "NewInventoryEntry";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
@@ -63,7 +66,7 @@ const SITES: &[Site] = &[
         resolve: Resolve::Relative(17, 21),
     },
     Site {
-        name: "RemoveItem",
+        name: REMOVE_ITEM,
         pattern: "?? 83 EC ?? 8B F2 ?? 8B E9 ?? 85 C0 74",
         resolve: Resolve::At(-8),
     },
@@ -154,6 +157,13 @@ const SITES: &[Site] = &[
         resolve: Resolve::At(0),
     },
     Site {
+        name: EQUIP,
+        pattern: "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 50 8B DA 48 8B F9 48 8D 54 24 40 49 8B C8 41 8B F1 E8 \
+                  ?? ?? ?? ?? 4C 8B C0 C6 44 24 30 00 8B 84 24 80 00 00 00 44 8B CE C6 44 24 28 01 8B D3 48 8B CF \
+                  89 44 24 20 E8",
+        resolve: Resolve::At(0),
+    },
+    Site {
         name: NEW_ENTRY,
         pattern: "48 8B C4 41 54 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 10 \
                   48 89 70 18 48 89 78 20 45 8B E1 45 8B F8 4C 8B F2 48 8B E9 80 BC 24 98 00 00 00 00 75 ?? \
@@ -181,10 +191,22 @@ impl Found {
 
 /// Searches the game's code for every known site.
 pub fn scan(module: &GameModule) -> BTreeMap<&'static str, Found> {
-    let mut found: BTreeMap<_, _> = SITES.iter().map(|s| (s.name, Found::default())).collect();
+    let mut found = search(module, |_| true);
+    separate_announcer(&mut found);
+    found
+}
+
+/// Searches it for one of them.
+pub fn find(module: &GameModule, name: &str) -> Found {
+    search(module, |site| site == name).remove(name).unwrap_or_default()
+}
+
+fn search(module: &GameModule, wanted: impl Fn(&str) -> bool) -> BTreeMap<&'static str, Found> {
+    let sites: Vec<_> = SITES.iter().filter(|s| wanted(s.name)).collect();
+    let mut found: BTreeMap<_, _> = sites.iter().map(|s| (s.name, Found::default())).collect();
     for range in &module.code {
         let code = GameModule::copy(range);
-        for site in SITES {
+        for site in &sites {
             let Some(pattern) = Pattern::parse(site.pattern) else {
                 continue;
             };
@@ -202,7 +224,6 @@ pub fn scan(module: &GameModule) -> BTreeMap<&'static str, Found> {
             }
         }
     }
-    separate_announcer(&mut found);
     found
 }
 

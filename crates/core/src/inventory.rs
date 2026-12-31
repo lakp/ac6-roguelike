@@ -4,7 +4,7 @@ use crate::item::ItemId;
 use crate::memory::{Memory, u32_at};
 use std::collections::BTreeMap;
 
-const PLAYER_GAME_DATA: u64 = 0x8;
+pub(crate) const PLAYER_GAME_DATA: u64 = 0x8;
 const INVENTORY: u64 = 0x600;
 const LIST: u64 = INVENTORY + 0x10;
 const COUNT: u64 = INVENTORY + 0x18;

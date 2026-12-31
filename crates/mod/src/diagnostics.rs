@@ -4,17 +4,19 @@ use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
 use crate::rewards::{self, Giver};
+use crate::start::{self, Swap};
 use ac6rl_core::catalogue;
 use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::esd;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
-use ac6rl_core::loghunt::Ranks;
+use ac6rl_core::loghunt::{Reward, Sources};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
+use ac6rl_core::start::{FIRST_MISSION, first_visit, has_frame, is_cleared, is_kit, playthrough};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::commands;
@@ -22,9 +24,9 @@ use ac6rl_game::crash::{self, Fault};
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::hook;
 use ac6rl_game::locate::{
-    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN,
-    GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
-    SET_HEALTH,
+    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN, Found,
+    GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
+    RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::menu::{self, Step};
@@ -33,6 +35,7 @@ use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use ac6rl_game::protection;
 use ac6rl_game::scripts;
+use ac6rl_game::start::Functions as StartFunctions;
 use ac6rl_game::window::{self, Hotkey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -78,15 +81,16 @@ const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
 /// what a reward's popup needs, the game's own way back to a new game, and how it decides which
 /// Loghunt rewards to give.
-const CODE_WANTED: [(&str, u32); 8] = [
+const CODE_WANTED: [(&str, u32); 9] = [
     (GIVE_FIXED, 1),
     (REWARD_POPUP, 3),
     (RUN_WINDOW, 1),
     (SET_HEALTH, 1),
     (ADD_FROM_CHEST, 1),
-    (RESET_PLAYER, 1),
     (NEW_GAME, 2),
     (GIVE_LOGHUNT, 2),
+    (EQUIP, 2),
+    (REMOVE_ITEM, 1),
 ];
 /// The window with the garage's menu. It opens when the player can start to use it.
 const GARAGE_MENU: &str = "01_GarageTopMenu";
@@ -111,15 +115,17 @@ pub fn run(config: &Config) {
     while !window::exists() && start.elapsed() < cfg.window_timeout {
         std::thread::sleep(Duration::from_millis(250));
     }
-    std::thread::sleep(cfg.startup_delay);
+    let mut code = CodeSaver::new(cfg.save_code);
+    let reset = replace_start(&module, &mut code, cfg.startup_delay);
 
     let started = Instant::now();
-    let found = locate::scan(&module);
+    let mut found = locate::scan(&module);
+    // Its first bytes are different now.
+    found.insert(RESET_PLAYER, reset);
     log!("--- functions (scan took {} ms)", started.elapsed().as_millis());
     for (name, f) in &found {
         log_site(&module, name, f);
     }
-    let mut code = CodeSaver::new(cfg.save_code);
     // Before the hooks, which overwrite the start of a function.
     for (name, depth) in CODE_WANTED {
         if let Some(address) = found.get(name).and_then(Found::unique) {
@@ -180,6 +186,35 @@ pub fn run(config: &Config) {
             watcher.save_scripts("marker");
         }
     }
+}
+
+/// Makes new games start with the kit. The game gets its start ready before the title screen, a few
+/// seconds after its window opens, so this cannot wait for the rest. Takes as long as `delay`.
+fn replace_start(module: &GameModule, code: &mut CodeSaver, delay: Duration) -> Found {
+    const RETRY: Duration = Duration::from_millis(250);
+    let start = Instant::now();
+    let left = || delay.saturating_sub(start.elapsed());
+    let found = loop {
+        let found = locate::find(module, RESET_PLAYER);
+        if found.unique().is_some() || left().is_zero() {
+            break found;
+        }
+        std::thread::sleep(RETRY.min(left()));
+    };
+    match found.unique().filter(|f| module.is_code(*f)) {
+        Some(function) => {
+            let saved = code.save(module, function, 1);
+            log!("code of {RESET_PLAYER}: {saved} functions saved");
+            // SAFETY: the pattern identified exactly one place, inside the game's code.
+            match unsafe { start::replace_start(function) } {
+                Ok(()) => log!("{RESET_PLAYER} hook: installed"),
+                Err(e) => log!("ERROR: {RESET_PLAYER} hook: failed, {e}"),
+            }
+        }
+        None => log!("ERROR: a new game starts as in the unmodded game, {RESET_PLAYER} was not found with certainty"),
+    }
+    std::thread::sleep(left());
+    found
 }
 
 /// Stops the game from giving parts at fixed points in the story.
@@ -397,6 +432,9 @@ fn log_fault(game: &GameModule, code: &Mutex<CodeSaver>, fault: &Fault) {
 
 /// Where `RUN_WINDOW` is on 1.09.1, in case other functions look the same.
 const RUN_WINDOW_AT: u64 = 0xD6_1AF0;
+/// The same for these.
+const EQUIP_AT: u64 = 0x46_E9F0;
+const REMOVE_ITEM_AT: u64 = 0x47_5150;
 
 fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
     let expected = module.base + RUN_WINDOW_AT;
@@ -649,8 +687,8 @@ struct Watcher {
     garage_menu: bool,
     popup_overdue: bool,
     earned: Earned,
-    /// Loghunt ranks whose rewards the results screen did not show.
-    owed_ranks: usize,
+    /// Loghunt and arena rewards that no results screen showed.
+    owed: Vec<Reward>,
     rewards: Rewards,
     machines: Option<MachineSaver>,
 }
@@ -679,7 +717,7 @@ impl Watcher {
             garage_menu: false,
             popup_overdue: false,
             earned: Earned::default(),
-            owed_ranks: 0,
+            owed: Vec::new(),
             rewards: config.rewards,
             machines: cfg.save_scripts.then(MachineSaver::default),
         }
@@ -717,6 +755,10 @@ impl Watcher {
         Process.ptr(self.game_data_man()? + 8)
     }
 
+    fn is_first_playthrough(&self) -> bool {
+        self.game_data_man().and_then(|g| playthrough(&Process, g)) == Some(0)
+    }
+
     fn current_mission(&self) -> Option<i32> {
         Process.i32(self.instance(&["CSEventState"], None)? + CURRENT_MISSION)
     }
@@ -726,8 +768,10 @@ impl Watcher {
         if self.current_mission().is_some_and(|row| row < 0) {
             // At the title screen. What another save gave does not matter any more.
             rewards::forget_save();
-            self.owed_ranks = 0;
+            start::forget_save();
+            self.owed.clear();
         }
+        let first = self.is_first_playthrough();
         if let Some((row, flags)) = self.current_mission().zip(self.flags.as_ref())
             && self.earned.update(row, flags)
         {
@@ -736,11 +780,55 @@ impl Watcher {
                 self.earned.rewards,
                 self.rewards.parts_per_mission
             );
+            // Not when it is played again.
+            if first && row == FIRST_MISSION && !is_cleared(flags) {
+                start::swap_weapons();
+            }
         }
+    }
+
+    /// Whether the weapons are still to be swapped after quitting between the first mission and the
+    /// garage.
+    fn missed_swap(&self, data: u64) -> bool {
+        const GARAGE: i32 = 9001;
+        self.current_mission() == Some(GARAGE)
+            && self.is_first_playthrough()
+            && Inventory::read(&Process, data).is_some_and(|i| is_kit(&i))
+    }
+
+    /// Swaps the weapons of a new game. Returns whether other parts have to wait for that.
+    fn swap_weapons(&self) -> bool {
+        let Some((award, game_data)) = self.award().zip(self.game_data_man()) else {
+            return false;
+        };
+        if self.missed_swap(game_data) {
+            start::swap_weapons();
+        }
+        let functions = self
+            .function(EQUIP, EQUIP_AT)
+            .zip(self.function(REMOVE_ITEM, REMOVE_ITEM_AT));
+        let functions = functions.map(|(equip, remove)| StartFunctions { equip, remove });
+        let swap = Swap {
+            award,
+            game_data,
+            functions,
+        };
+        swap.step(popup::on_game_thread)
+    }
+
+    /// One of the game's functions. `known` is where it is on 1.09.1, in case others look the same.
+    fn function(&self, name: &str, known: u64) -> Option<u64> {
+        let found = self.found.get(name)?;
+        let known = self.module.base + known;
+        let known = found.targets.contains(&known).then_some(known);
+        found.unique().or(known).filter(|f| self.module.is_code(*f))
     }
 
     /// Hands out the parts for a mission won, if there is one to reward.
     fn give_reward(&mut self) {
+        if self.swap_weapons() {
+            return;
+        }
         for part in rewards::take_unshown() {
             log!("CHEST: the results screen did not show {part}");
             popup::announce(part);
@@ -748,15 +836,10 @@ impl Watcher {
         let Some((award, data)) = self.award().zip(self.game_data_man()) else {
             return;
         };
-        let ranks = self.owed_ranks;
-        if (self.earned.rewards == 0 && ranks == 0) || Inventory::read(&Process, data).is_none() {
+        if (self.earned.rewards == 0 && self.owed.is_empty()) || Inventory::read(&Process, data).is_none() {
             return;
         }
-        let mut gifts = Vec::new();
-        if ranks > 0 {
-            self.owed_ranks = 0;
-            gifts.push(("LOGHUNT", rewards::loghunt_parts(&self.rewards, ranks)));
-        }
+        let mut gifts = rewards::parts_for(&self.rewards, &std::mem::take(&mut self.owed));
         if self.earned.rewards > 0 {
             self.earned.rewards -= 1;
             gifts.push(("REWARD", self.rewards.parts_per_mission));
@@ -784,10 +867,23 @@ impl Watcher {
             self.mission = Some(now);
             check_hooks(&self.module, &format!("when row {now} began"));
             self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
+            if now == FIRST_MISSION {
+                self.check_start();
+            }
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() {
             self.save_scripts(&now.to_string());
             self.save_machines();
+        }
+    }
+
+    /// Tells whether the first mission is played with the right AC.
+    fn check_start(&self) {
+        let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
+        match inventory.map(|i| has_frame(&i)) {
+            Some(true) => log!("START: the player has the JAILBREAK frame"),
+            Some(false) => log!("ERROR: the first mission began without the JAILBREAK frame"),
+            None => log!("START: the inventory cannot be read yet"),
         }
     }
 
@@ -915,7 +1011,10 @@ impl Watcher {
             rewards::take_unshown();
         }
         if let Some(old) = &self.flags {
-            self.owed_ranks += rewards::ranks_without_results(old, &now);
+            self.owed.extend(rewards::without_results(old, &now));
+            if self.is_first_playthrough() && first_visit(old, &now) {
+                start::swap_weapons();
+            }
         }
         self.flags = Some(now);
     }
@@ -1054,18 +1153,18 @@ impl Watcher {
                 }
             }
         }
-        match Ranks::conditions(&Process, &tables) {
+        match Sources::conditions(&Process, &tables) {
             Some(conditions) => {
                 for (part, u) in &conditions {
                     log!("  reward {}: type {} ref {}", part_name(*part), u.kind, u.reference);
                 }
-                let ranks = Ranks::new(&conditions);
-                for (rank, part) in ranks.list() {
-                    log!("  Loghunt rank {rank}: {}", part_name(part));
+                let sources = Sources::new(&conditions);
+                for (reward, part) in sources.list() {
+                    log!("  {reward}: {}", part_name(part));
                 }
-                rewards::set_ranks(ranks);
+                rewards::set_sources(sources);
             }
-            None => log!("ERROR: the Loghunt ranks were not found, their rewards may come twice"),
+            None => log!("ERROR: the conditions for Loghunt and arena rewards were not found, they may come twice"),
         }
         for (id, at) in rows("CharaInitParam") {
             // Starter AC, and the row that lists the C3 frame.

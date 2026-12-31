@@ -17,5 +17,6 @@ pub mod params;
 pub mod pattern;
 pub mod pool;
 pub mod script;
+pub mod start;
 pub mod watch;
 pub mod windows;

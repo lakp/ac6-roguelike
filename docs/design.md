@@ -4,8 +4,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 
 ## Rules
 
-- **Start:** the FINDER EYE / ORBITER / TOOL ARM / CRAWLER starter frame is replaced with JAILBREAK.
-- **First garage visit:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
+- **Start** (built in 0.12.0)**:** the FINDER EYE / ORBITER / TOOL ARM / CRAWLER starter frame is replaced with JAILBREAK.
+- **First garage visit** (built in 0.12.0)**:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
   AG-J-098 JOSO) and one random weapon.
 - **Mission cleared** (built in 0.9.0)**:** random parts the player does not own, one by default, announced in the garage with the game's large popup.
 - **Arena wins** give no part, except for the five opponents that give one in the unmodded game. Those give random parts,
@@ -40,7 +40,8 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 | Feature | Approach |
 |---|---|
 | Menu locks | Point rows of `UnlockParam_MenuCommand` at a flag that is never set (shop 3127, replay 3134) |
-| Starter frame | Edit `CharaInitParam` 30000020 in memory |
+| Starter frame | Edit the row of `CharaInitParam` for a new game in memory, and lend no AC in mission 2010 |
+| Starting weapon | Empty the weapon slots, remove the weapons and add a random one with the game's own functions, in the garage |
 | Fixed parts | Filter command 1:250 of the state machines, for all parts but VE-60SNA |
 | Mission reward | Count wins by flag +5403 in story missions, and give the parts in the garage |
 | Chests, Loghunt | A filter on the game's part grants: allow, replace or block |
@@ -139,7 +140,7 @@ results screen then makes a large popup for every item in that list, with +0x101
 the results screen, nothing came twice after a restart, and a player who already owned MIND ALPHA still got the reward for
 rank 1. Each of the 15 ranks gives one part; no rank gives both sides of a weapon.
 
-### Planned: arena rewards
+### Arena rewards (built in 0.12.0)
 
 ```ini
 ; Random parts for each arena opponent that gives a part in the unmodded game: Freud, NIGHTFALL,
@@ -148,7 +149,7 @@ parts_per_arena_reward = 1
 ```
 
 The routine for Loghunt rewards also gives six parts for beating an arena opponent (condition of type 3, with the row of
-`ArenaParam`). 0.11.1 treats these like Loghunt rewards without a rank, so they come again after every restart.
+`ArenaParam`). 0.11.1 treated these like Loghunt rewards without a rank, so they came again after every restart.
 
 | Opponent | Flag | Part |
 |---|---|---|
@@ -163,6 +164,33 @@ The routine for Loghunt rewards also gives six parts for beating an arena oppone
 - **Popup:** on the results screen if the routine runs before the flag comes on. If not, in the garage, like ranks reached
   in a mission without a results screen. Which one it is after an arena fight is not known yet.
 - **To check in the game:** that the flags come on after the win, and that NG+ keeps them like those for ranks.
+
+## The start of a new game (built in 0.12.0)
+
+**What the unmodded game does.** Its reset routine, +0x47e840 `(int mode, PlayerGameData*, int row)`, takes the start from a
+row of `CharaInitParam`. The row has a column for each part, but also one for a stored AC design (+0xa8). If that is not
+-1, the design counts and the columns do not. `MissionParam` +0x11c can lend the player an AC for one mission: 2010
+(Illegal Entry) lends row 30000020, a copy of the starting AC, and 4200 lends 30000000. Apart from training, no other
+mission does.
+
+**What the mod does.**
+
+1. A hook on the routine edits the row just before it is read: no design, and the start kit in the columns. That is the
+   JAILBREAK frame with the weapons and internals of the unmodded game. Mission 2010 no longer lends an AC, so the player
+   uses their own. Mission 4200 is not touched.
+2. The routine first runs about 6 s after launch, before the title screen, so this hook goes in as soon as the game's
+   window is there. The others follow after `startup_delay_ms`.
+3. When the garage's menu opens after the first mission, the weapon slots of the AC are emptied with +0x46e9f0, and half
+   a second later the weapons are removed with +0x475150. Then a random weapon is added. The reward for the mission
+   follows.
+
+**Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame is not
+where it must be. A weapon that is still on the AC stays. Hidden weapons are left alone.
+
+**When the swap is due.** Mission 2010 was won for the first time, or flag 3400 came on, both only in the first
+playthrough. After quitting in between, it is due if the player owns exactly the start kit.
+
+**To check in the game:** that the AC in the garage looks right after the swap, and that its paint and name are as usual.
 
 ## Confirmed on 1.09.1
 

@@ -19,6 +19,8 @@ pub struct Rewards {
     pub parts_per_chest: u32,
     /// For each Loghunt reward that is a part.
     pub parts_per_loghunt_reward: u32,
+    /// For each arena opponent that gives a part in the unmodded game.
+    pub parts_per_arena_reward: u32,
     pub odds: Odds,
 }
 
@@ -28,6 +30,7 @@ impl Default for Rewards {
             parts_per_mission: 1,
             parts_per_chest: 1,
             parts_per_loghunt_reward: 1,
+            parts_per_arena_reward: 1,
             odds: Odds::default(),
         }
     }
@@ -117,6 +120,7 @@ impl Config {
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
             ("rewards", "parts_per_chest") => r.parts_per_chest = number(value)?,
             ("rewards", "parts_per_loghunt_reward") => r.parts_per_loghunt_reward = number(value)?,
+            ("rewards", "parts_per_arena_reward") => r.parts_per_arena_reward = number(value)?,
             ("rewards", "weapon_odds") => r.odds.weapon = number(value)?,
             ("rewards", "frame_odds") => r.odds.frame = number(value)?,
             ("rewards", "internal_odds") => r.odds.internal = number(value)?,
@@ -173,12 +177,13 @@ mod tests {
     #[test]
     fn rewards_take_any_whole_number() {
         let (cfg, warnings) = Config::parse(
-            "[rewards]\nparts_per_mission = 5000\nparts_per_chest=0\nparts_per_loghunt_reward=20\nweapon_odds = 0\nframe_odds = 700\nbalance_slots = false",
+            "[rewards]\nparts_per_mission = 5000\nparts_per_chest=0\nparts_per_loghunt_reward=20\nparts_per_arena_reward=7\nweapon_odds = 0\nframe_odds = 700\nbalance_slots = false",
         );
         assert_eq!(warnings, Vec::<String>::new());
         assert_eq!(cfg.rewards.parts_per_mission, 5000);
         assert_eq!(cfg.rewards.parts_per_chest, 0);
         assert_eq!(cfg.rewards.parts_per_loghunt_reward, 20);
+        assert_eq!(cfg.rewards.parts_per_arena_reward, 7);
         let odds = Odds {
             weapon: 0,
             frame: 700,

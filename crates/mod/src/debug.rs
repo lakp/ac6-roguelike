@@ -48,7 +48,15 @@ impl Award {
         }
     }
 
-    /// The same without popups. Returns the parts.
+    /// Adds this part, with a popup in the garage.
+    pub fn give_part(self, why: &str, part: ItemId) {
+        log!("{why}: adding {part}");
+        // SAFETY: the caller found it by its code, and the player is where it works.
+        unsafe { grants::give(self.0, part) };
+        popup::announce(part);
+    }
+
+    /// The same as `give_random` without popups. Returns the parts.
     pub fn add_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) -> Vec<ItemId> {
         let mut added = Vec::new();
         for _ in 0..parts {

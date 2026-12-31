@@ -16,4 +16,5 @@ pub mod popup;
 pub mod process;
 pub mod protection;
 pub mod scripts;
+pub mod start;
 pub mod window;

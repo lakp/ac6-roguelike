@@ -146,7 +146,8 @@ mod host {
         ".byte 0x8B, 0xD3, 0x48, 0x8D, 0x4C, 0x24, 0x48",
         "call new_entry",
         ".byte 0x84, 0xC0, 0x74, 0x00, 0xC3",
-        // The start of the game's reset routine, calling one other function.
+        // extern "system" fn(mode, player, row): gives the player the start of a new game.
+        ".p2align 4",
         ".globl reset_player",
         ".seh_proc reset_player",
         "reset_player:",
@@ -156,7 +157,16 @@ mod host {
         ".byte 0x48, 0x33, 0xC4, 0x48, 0x89, 0x45, 0x2F, 0x45, 0x8B, 0xF0, 0x48, 0x8B, 0xFA, 0x8B, 0xF1, 0xF7, 0xC1",
         ".long 0",
         ".seh_endprologue",
-        "call add_item_announced",
+        "mov r8d, r14d",
+        "call {on_reset}",
+        "mov rbx, [rsp + 0x130]",
+        "mov rsi, [rsp + 0x148]",
+        "add rsp, 0x100",
+        "pop r15",
+        "pop r14",
+        "pop r12",
+        "pop rdi",
+        "pop rbp",
         "ret",
         ".seh_endproc",
         // int (const int* item, int quantity, ...), and the code that calls it to empty a chest.
@@ -303,6 +313,7 @@ mod host {
         announced = sym on_announced,
         command_item = sym command_item,
         on_lot = sym on_lot,
+        on_reset = sym on_reset,
         on_rewards = sym on_rewards,
         on_state = sym on_state,
         on_grow = sym on_grow,
@@ -315,7 +326,7 @@ mod host {
         fn handle_command(handler: *const Handler, command: *const Command, context: *const u8);
         fn check_site();
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
-        fn reset_player();
+        fn reset_player(mode: i32, player: *const u8, row: i32);
         fn chest_site();
         fn empty_chest(manager: *const u8, lot: *const Lot);
         fn loghunt_rewards(items: &[i32; 2], out: &mut List) -> *mut List;
@@ -404,6 +415,12 @@ mod host {
     #[inline(never)]
     extern "system" fn on_lot(lot: *const Lot) {
         unsafe { HANDED_OUT = lot.read() };
+    }
+
+    static mut RESET: (i32, i32) = (0, 0);
+
+    extern "system" fn on_reset(mode: i32, _: *const u8, row: i32) {
+        unsafe { RESET = (mode, row) };
     }
 
     fn open_chest(items: &[i32]) -> Lot {
@@ -588,7 +605,6 @@ mod host {
         std::hint::black_box((
             flag_man_site as *const (),
             game_data_site as *const (),
-            reset_player as *const (),
             chest_site as *const (),
             loghunt_site as *const (),
             results_site as *const (),
@@ -639,6 +655,11 @@ mod host {
             );
         }
         sleep(Duration::from_millis(2500));
+        unsafe {
+            reset_player(2, player.0, 800);
+            let reset = std::ptr::addr_of!(RESET).read_volatile();
+            assert_eq!(reset, (2, 800), "the hook must pass the reset through");
+        }
 
         blocks.put(400 / 8 + 1, 0x40u8); // 3409
         list.put(0x10, 2i32);
