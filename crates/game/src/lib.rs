@@ -5,4 +5,5 @@ pub mod grants;
 pub mod locate;
 pub mod module;
 pub mod process;
+pub mod trace;
 pub mod window;

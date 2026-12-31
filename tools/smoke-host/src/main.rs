@@ -63,6 +63,59 @@ mod host {
         fn LoadLibraryA(name: *const u8) -> *mut c_void;
     }
 
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn CreateWindowExA(
+            ex: u32,
+            class: *const u8,
+            name: *const u8,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: *mut c_void,
+            menu: *mut c_void,
+            instance: *mut c_void,
+            param: *mut c_void,
+        ) -> *mut c_void;
+        fn SetForegroundWindow(window: *mut c_void) -> i32;
+        fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+    }
+
+    /// A visible, focused window, so that the DLL accepts key presses.
+    fn open_window() {
+        const VISIBLE_POPUP: u32 = 0x9000_0000;
+        let null = std::ptr::null_mut();
+        unsafe {
+            let window = CreateWindowExA(
+                0,
+                c"STATIC".as_ptr().cast(),
+                c"game".as_ptr().cast(),
+                VISIBLE_POPUP,
+                0,
+                0,
+                200,
+                200,
+                null,
+                null,
+                null,
+                null,
+            );
+            assert!(!window.is_null(), "no window; is a display available?");
+            SetForegroundWindow(window);
+        }
+    }
+
+    fn press(key: u8) {
+        const UP: u32 = 2;
+        unsafe {
+            keybd_event(key, 0, 0, 0);
+            sleep(Duration::from_millis(150));
+            keybd_event(key, 0, UP, 0);
+        }
+    }
+
     static mut EVENT_FLAG_MAN: *mut u8 = std::ptr::null_mut();
     static mut GAME_DATA_MAN: *mut u8 = std::ptr::null_mut();
     static mut GRANTED: (i32, i32) = (0, 0);
@@ -86,19 +139,27 @@ mod host {
     pub fn main() {
         std::hint::black_box((flag_man_site as *const (), game_data_site as *const ()));
 
-        // One flag group, 3000-3999.
-        let (man, head, node, flags) = (Block::new(0x40), Block::new(0x40), Block::new(0x40), Block::new(125));
+        // Flag groups 2 (2000-2999), 3 and 5, in one tree with group 3 at the root.
+        let (man, head, blocks) = (Block::new(0x40), Block::new(0x40), Block::new(3 * 125));
+        let nodes = [2, 3, 5].map(|key: i32| (Block::new(0x40), key));
         man.put(0x1C, 1000i32);
         man.put(0x20, 125i32);
-        man.put(0x28, flags.0);
+        man.put(0x28, blocks.0);
         man.put(0x38, head.0);
-        head.put(0x08, node.0);
+        head.put(0x08, nodes[1].0.0);
         head.put(0x19, 1u8);
-        node.put(0x00, head.0);
-        node.put(0x10, head.0);
-        node.put(0x20, 3i32);
-        node.put(0x28, 1i32);
-        flags.put(400 / 8, 0x80u8); // 3400
+        for (i, (node, key)) in nodes.iter().enumerate() {
+            node.put(0x00, head.0);
+            node.put(0x10, head.0);
+            node.put(0x20, *key);
+            node.put(0x28, 1i32);
+            node.put(0x30, i as i32);
+        }
+        nodes[1].0.put(0x00, nodes[0].0.0);
+        nodes[1].0.put(0x10, nodes[2].0.0);
+        blocks.put(1 / 8, 0x40u8); // 2001: session started
+        blocks.put(125 + 400 / 8, 0x80u8); // 3400
+        let mission_won = unsafe { blocks.0.add(250 + 74 / 8) }; // 5074 is 0x20 here
 
         let (gdm, player, list) = (Block::new(0x200), Block::new(0x800), Block::new(0x40));
         gdm.put(0x08, player.0);
@@ -108,6 +169,7 @@ mod host {
         list.put(0x04, 0x53DF_D240u32); // AG-J-098 JOSO
         list.put(0x08, 1i32);
 
+        open_window();
         unsafe {
             EVENT_FLAG_MAN = man.0;
             GAME_DATA_MAN = gdm.0;
@@ -118,11 +180,12 @@ mod host {
         }
         sleep(Duration::from_millis(2500));
 
-        flags.put(409 / 8, 0x40u8); // 3409
+        blocks.put(125 + 409 / 8, 0x40u8); // 3409
         list.put(0x10, 2i32);
         list.put(0x14, 10_010_100i32); // RF-024 TURNER (R)
         list.put(0x18, 1i32);
         gdm.put(0x40, 1i32);
+        player.put(0x618, 5i32); // traced
         let item = 30_270_000i32; // VE-60SNA (R)
         unsafe {
             grant_site(&item, 1);
@@ -133,6 +196,16 @@ mod host {
             );
         }
         sleep(Duration::from_millis(800));
+
+        // F2 has to raise the flag; answer with a payout, as the game would.
+        press(0x71);
+        sleep(Duration::from_millis(500));
+        assert_eq!(unsafe { mission_won.read_volatile() }, 0x20, "F2 must set flag 5074");
+        player.put(0x74, 1000i32); // traced
+        player.put(0x78, 1000i32);
+        sleep(Duration::from_millis(500));
+        press(0x71); // the mission is over, so this one must be refused
+        sleep(Duration::from_millis(500));
 
         // The game tearing its data down must not take the DLL with it.
         man.put(0x38, 0xDEAD_0000u64);

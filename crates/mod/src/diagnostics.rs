@@ -1,7 +1,8 @@
-//! Records what the game does, without changing it.
+//! Records what the game does.
 
+use crate::debug::{WeakEnemies, WinAttempt};
 use crate::log;
-use ac6rl_core::config::Diagnostics;
+use ac6rl_core::config::Config;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
@@ -12,11 +13,12 @@ use ac6rl_game::grants::{self, Grant};
 use ac6rl_game::locate::{self, ADD_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::process::Process;
+use ac6rl_game::trace::{Target, Tracer};
 use ac6rl_game::window::{self, Hotkey};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_F9;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F2, VK_F3, VK_F9};
 
 const INPUT_INTERVAL: Duration = Duration::from_millis(30);
 const SINGLETON_INTERVAL: Duration = Duration::from_secs(5);
@@ -25,7 +27,31 @@ const BULK_FLAGS: usize = 150;
 const BULK_WORDS: usize = 48;
 const WATCHED_BYTES: usize = 0x200;
 
-pub fn run(cfg: &Diagnostics) {
+/// Objects the game keeps mission and arena state in. Their layouts are unknown.
+const STATE_SINGLETONS: [&str; 5] = [
+    "CSMissionMan",
+    "CSMissionFlagMan",
+    "CSArenaManager",
+    "CSEventState",
+    "CSDlc",
+];
+/// Clocks, AP and energy, which change constantly.
+const NOISE: [(&str, usize); 4] = [
+    ("GameDataMan", 0x114),
+    ("GameDataMan", 0x11C),
+    ("PlayerGameData", 0x10),
+    ("PlayerGameData", 0x3C),
+];
+
+const COAM: u64 = 0x74;
+/// Sum of all COAM ever earned.
+const COAM_EARNED: u64 = 0x78;
+const INVENTORY_COUNT: u64 = 0x618;
+const TRACED: [&str; ac6rl_game::trace::SLOTS] = ["inventory count", "COAM", "mission-won flag"];
+const TRACE_INTERVAL: Duration = Duration::from_secs(2);
+
+pub fn run(config: &Config) {
+    let cfg = &config.diagnostics;
     log!(
         "game executable version: {}",
         game_version().as_deref().unwrap_or("unknown")
@@ -52,18 +78,35 @@ pub fn run(cfg: &Diagnostics) {
         hook_grants(&module, &found);
     }
 
-    let mut watcher = Watcher::new(cfg, module, found);
+    let tracer = cfg.trace_writes.then(|| Tracer::new(&module)).flatten();
+    log!("write tracing: {}", if tracer.is_some() { "on" } else { "off" });
+
+    let mut watcher = Watcher::new(cfg, module, found, tracer);
+    let (mut win, mut weak) = (Hotkey::new(VK_F2), Hotkey::new(VK_F3));
     let mut marker = Hotkey::new(VK_F9);
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
+    if config.debug_keys {
+        log!("--- testing keys: F2 wins the mission, F3 toggles weak enemies");
+    }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
         let marked = marker.pressed();
         if marked || Instant::now() >= next_poll {
-            next_poll = Instant::now() + cfg.poll_interval;
+            let started = Instant::now();
             // A panic is already logged by the panic hook; keep watching.
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.poll()));
+            // Never spend more than a fifth of the time reading.
+            next_poll = Instant::now() + cfg.poll_interval.max(started.elapsed() * 4);
+        }
+        // Read both keys every time, so that neither press is remembered for later.
+        let (win, weak) = (win.pressed(), weak.pressed());
+        if config.debug_keys && win {
+            let _ = catch_unwind(AssertUnwindSafe(|| watcher.win_mission()));
+        }
+        if config.debug_keys && weak {
+            let _ = catch_unwind(AssertUnwindSafe(|| watcher.toggle_weak_enemies()));
         }
         if marked {
             marks += 1;
@@ -132,10 +175,19 @@ struct Watcher {
     words: BTreeMap<&'static str, Vec<u8>>,
     word_muter: Muter<(&'static str, usize)>,
     params_logged: bool,
+    tracer: Option<Tracer>,
+    next_arm: Instant,
+    win: Option<WinAttempt>,
+    weak: WeakEnemies,
 }
 
 impl Watcher {
-    fn new(cfg: &Diagnostics, module: GameModule, found: BTreeMap<&'static str, Found>) -> Self {
+    fn new(
+        cfg: &ac6rl_core::config::Diagnostics,
+        module: GameModule,
+        found: BTreeMap<&'static str, Found>,
+        tracer: Option<Tracer>,
+    ) -> Self {
         Self {
             module,
             found,
@@ -148,6 +200,10 @@ impl Watcher {
             words: BTreeMap::new(),
             word_muter: Muter::new(cfg.mute_after),
             params_logged: false,
+            tracer,
+            next_arm: Instant::now(),
+            win: None,
+            weak: WeakEnemies::default(),
         }
     }
 
@@ -156,6 +212,8 @@ impl Watcher {
         self.poll_flags();
         self.poll_inventory();
         self.poll_words();
+        self.poll_trace();
+        self.poll_win();
         if !self.params_logged {
             self.params_logged = self.log_params().is_some();
         }
@@ -174,6 +232,76 @@ impl Watcher {
 
     fn game_data_man(&self) -> Option<u64> {
         self.instance(&["GameDataMan"], Some(GAME_DATA_MAN))
+    }
+
+    fn player_game_data(&self) -> Option<u64> {
+        Process.ptr(self.game_data_man()? + 8)
+    }
+
+    fn coam_earned(&self) -> Option<i32> {
+        Process.i32(self.player_game_data()? + COAM_EARNED)
+    }
+
+    fn win_mission(&mut self) {
+        let attempt = self.event_flag_man().zip(self.flags.as_ref()).zip(self.coam_earned());
+        match attempt {
+            Some(((manager, flags), earned)) => self.win = WinAttempt::start(manager, flags, earned),
+            None => log!("F2: ignored, the game is not ready"),
+        }
+    }
+
+    fn poll_win(&mut self) {
+        let Some(earned) = self.coam_earned() else { return };
+        if self.win.as_ref().is_some_and(|w| w.finished(earned)) {
+            self.win = None;
+        }
+    }
+
+    fn toggle_weak_enemies(&mut self) {
+        let rows = self.tables().and_then(|t| t.rows(&Process, "NpcParam"));
+        match rows {
+            Some(rows) => self.weak.toggle(&rows),
+            None => log!("F3: ignored, the enemy table is not loaded"),
+        }
+    }
+
+    /// Logs what wrote to the traced addresses, and follows them when they move.
+    fn poll_trace(&mut self) {
+        let player = self.player_game_data();
+        let won = self
+            .event_flag_man()
+            .and_then(|m| flags::locate(&Process, m, flags::MISSION_WON));
+        let Some(tracer) = &mut self.tracer else { return };
+        let (writes, stopped) = tracer.drain();
+        for w in writes {
+            let code: Vec<_> = w.code.iter().map(|c| format!("+{:#x}", self.module.rva(*c))).collect();
+            log!("WRITE {} by {}", TRACED[w.slot], code.join(" < "));
+        }
+        if stopped {
+            log!("write tracing: stopped, too many writes");
+        }
+        if Instant::now() < self.next_arm {
+            return;
+        }
+        self.next_arm = Instant::now() + TRACE_INTERVAL;
+        let at = |offset| {
+            player.map_or_else(Target::default, |p| Target {
+                addr: p + offset,
+                len: 4,
+            })
+        };
+        let flag = won.map_or_else(Target::default, |(addr, _)| Target { addr, len: 1 });
+        let (ok, failed) = tracer.arm([at(INVENTORY_COUNT), at(COAM), flag]);
+        if ok + failed > 0 {
+            log!("write tracing: set up on {ok} thread(s), {failed} refused");
+        }
+    }
+
+    fn tables(&self) -> Option<Tables> {
+        Tables::read(
+            &Process,
+            self.instance(&["CSRegulationManager", "SoloParamRepository"], None)?,
+        )
     }
 
     fn poll_singletons(&mut self) {
@@ -246,11 +374,9 @@ impl Watcher {
 
     /// Watches the start of the player's data to find counters such as the playthrough number.
     fn poll_words(&mut self) {
-        let Some(game_data) = self.game_data_man() else { return };
-        let regions = [
-            ("GameDataMan", Some(game_data)),
-            ("PlayerGameData", Process.ptr(game_data + 8)),
-        ];
+        let game_data = self.game_data_man();
+        let mut regions = vec![("GameDataMan", game_data), ("PlayerGameData", self.player_game_data())];
+        regions.extend(STATE_SINGLETONS.map(|name| (name, self.instance(&[name], None))));
         for (region, base) in regions {
             let Some(now) = base.and_then(|b| Process.bytes(b, WATCHED_BYTES)) else {
                 continue;
@@ -259,7 +385,7 @@ impl Watcher {
             if let Some(old) = self.words.get(region) {
                 let changed: Vec<_> = (0..WATCHED_BYTES)
                     .step_by(4)
-                    .filter(|&i| word(old, i) != word(&now, i))
+                    .filter(|&i| word(old, i) != word(&now, i) && !NOISE.contains(&(region, i)))
                     .collect();
                 if changed.len() > BULK_WORDS {
                     log!("DATA {region}: {} values changed at once", changed.len());
@@ -303,8 +429,7 @@ impl Watcher {
 
     /// Logs the rows the mod will rely on, once the game has loaded its tables.
     fn log_params(&self) -> Option<()> {
-        let repository = self.instance(&["CSRegulationManager", "SoloParamRepository"], None)?;
-        let tables = Tables::read(&Process, repository)?;
+        let tables = self.tables()?;
         let rows = |name: &str| {
             let rows = tables.rows(&Process, name);
             if rows.is_none() {

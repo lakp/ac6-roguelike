@@ -3,8 +3,8 @@
 A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
 [me3](https://github.com/garyttierney/me3). Built on Linux, for use under Proton or Windows.
 
-**Current state: diagnostic build.** It only records what the game does, so we can confirm the
-functions and flags the real mod needs on game version 1.09.1. The rules in
+**Current state: diagnostic build.** It records what the game does, so we can confirm the
+functions and flags the real mod needs on game version 1.09.1, and has two keys that speed up testing. The rules in
 [docs/design.md](docs/design.md) are not implemented yet.
 
 ## Running the diagnostic build
@@ -20,11 +20,16 @@ functions and flags the real mod needs on game version 1.09.1. The rules in
 me3 copies your save to `AC6Roguelike.sl2` the first time and uses only the copy afterwards.
 The profile keeps the game offline.
 
-Press **F9** in game to add a numbered marker to the log, along with everything currently known.
+| Key | Does |
+|---|---|
+| **F2** | Tries to win the current mission. Experimental: the log says whether it worked |
+| **F3** | Toggles enemies that die in one hit. Press it in the garage, before you sortie |
+| **F9** | Adds a numbered marker to the log, along with everything currently known |
+
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
 
-If the game crashes at startup, set `hook_grants = false` in `ac6-roguelike.ini` and try again.
+If the game crashes or stutters, set `trace_writes = false` in `ac6-roguelike.ini`, then `hook_grants = false`.
 
 ## Building
 
@@ -39,7 +44,7 @@ tools/package.sh
 |---|---|
 | `cargo test` | Tests the platform-independent logic |
 | `cargo dll` | Builds just the DLL |
-| `tools/smoke-test.sh` | Loads the DLL into a stand-in for the game under Wine and checks its log |
+| `tools/smoke-test.sh` | Needs `wine` and `xvfb`. Loads the DLL into a stand-in for the game under Wine and checks its log |
 
 ## Layout
 

@@ -39,11 +39,30 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 | Chests, Loghunt, C3 | One filter on the game's part grants: allow, replace or block |
 | Resets | The game's own functions, not save snapshots. A small marker file finishes a reset interrupted by quitting |
 
-## Open questions for the diagnostic build
+## Confirmed on 1.09.1
 
-- Do the known function patterns match exactly once on 1.09.1?
-- Which callers grant chest parts, Loghunt rewards, C3 and VE-60SNA?
-- What unlocks training?
+From a new game played through the first six missions, one failure and one abandoned mission:
+
+- All five function patterns match and resolve to one address each.
+- Menu locks match the modded file they were first read from, except that shop row 10052 also uses flag 3127.
+- **None of the part gains went through `AddItem`**: not the shop, the Loghunt reward or the C3 set. A filter there
+  would miss them.
+- The C3 set arrives on the first garage visit, with flag 3400.
+- The Loghunt reward (04-101 MIND ALPHA) arrives during the results of the mission that earned it, before the garage
+  and before flag 6401.
+- Flag 5074 comes on when a mission is won, 7 to 10 seconds before the payout. It stayed off for the failure and
+  the abandoned mission.
+- Flag 5011 is on in the garage. 5084 is on while a sortie loads, 3200 while the garage loads.
+- `PlayerGameData` +0x74 is COAM and +0x78 is all COAM earned.
+- `GameDataMan` +0x108 is not a death counter, as the table has it: it is on during loading.
+- Returning to the title puts flags and inventory back to their new-game state. The game therefore has a routine that
+  does this, which a full wipe could use.
+- The inventory holds two hidden weapons, 299100 and 299300, from the start. Resets must leave them alone.
+
+## Open questions
+
+- Does setting flag 5074 end a mission, or does the game only report with it?
+- What does write the inventory, for each way of getting a part?
+- What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.
 - Which value counts playthroughs, and what does the game reset when NG+ starts?
-- Are the param rows the same in an unmodified game? They were first read from a modded file.
 - Does the game remove C3 parts from players without the DLC?

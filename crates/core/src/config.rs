@@ -4,6 +4,8 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    /// Enables the testing keys F2 and F3.
+    pub debug_keys: bool,
     pub diagnostics: Diagnostics,
 }
 
@@ -11,6 +13,8 @@ pub struct Config {
 pub struct Diagnostics {
     /// Hook the game's add-item function to log where each grant comes from.
     pub hook_grants: bool,
+    /// Watch the inventory, COAM and mission-end flag with CPU breakpoints to log what writes them.
+    pub trace_writes: bool,
     pub poll_interval: Duration,
     /// How long to wait after the game window appears before touching anything.
     pub startup_delay: Duration,
@@ -25,12 +29,14 @@ pub struct Diagnostics {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            debug_keys: true,
             diagnostics: Diagnostics {
                 hook_grants: true,
+                trace_writes: true,
                 poll_interval: Duration::from_millis(250),
                 startup_delay: Duration::from_millis(5000),
                 window_timeout: Duration::from_millis(120_000),
-                max_flag: 100_000,
+                max_flag: u32::MAX,
                 mute_after: 20,
             },
         }
@@ -67,6 +73,8 @@ impl Config {
         let d = &mut self.diagnostics;
         match (section, key) {
             ("diagnostics", "hook_grants") => d.hook_grants = boolean(value)?,
+            ("diagnostics", "trace_writes") => d.trace_writes = boolean(value)?,
+            ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("diagnostics", "poll_interval_ms") => d.poll_interval = millis(value, 50)?,
             ("diagnostics", "startup_delay_ms") => d.startup_delay = millis(value, 0)?,
             ("diagnostics", "window_timeout_ms") => d.window_timeout = millis(value, 0)?,

@@ -5,6 +5,7 @@
 //! block, flags are stored most significant bit first.
 
 use crate::memory::{Memory, u32_at, u64_at};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 const FLAGS_PER_GROUP: u64 = 0x1C;
@@ -74,6 +75,17 @@ impl Snapshot {
         self.groups.len()
     }
 
+    pub fn is_set(&self, flag: u32) -> bool {
+        let Some(group) = flag.checked_div(self.flags_per_group) else {
+            return false;
+        };
+        let index = flag % self.flags_per_group;
+        self.groups
+            .get(&group)
+            .and_then(|b| b.get(index as usize / 8))
+            .is_some_and(|b| b & (0x80 >> (index % 8)) != 0)
+    }
+
     pub fn set_flags(&self) -> Vec<u32> {
         self.changes_since(&Self {
             flags_per_group: self.flags_per_group,
@@ -109,6 +121,54 @@ impl Snapshot {
     }
 }
 
+/// Address and bit mask of one flag, if its group is loaded.
+pub fn locate(mem: &impl Memory, manager: u64, flag: u32) -> Option<(u64, u8)> {
+    let per_group = u32::try_from(mem.i32(manager + FLAGS_PER_GROUP)?)
+        .ok()
+        .filter(|n| *n > 0)?;
+    let (group, index) = (flag / per_group, flag % per_group);
+    let mut node = mem.ptr(mem.ptr(manager + TREE_HEAD)? + 8)?;
+    for _ in 0..64 {
+        let n = mem.bytes(node, 0x38)?;
+        if n[0x19] != 0 {
+            return None;
+        }
+        let block = match (group.cmp(&u32_at(&n, 0x20)?), u32_at(&n, 0x28)?) {
+            (Ordering::Less, _) => {
+                node = u64_at(&n, 0x00)?;
+                continue;
+            }
+            (Ordering::Greater, _) => {
+                node = u64_at(&n, 0x10)?;
+                continue;
+            }
+            (Ordering::Equal, 1) => {
+                let size = u64::try_from(mem.i32(manager + BLOCK_SIZE)?).ok()?;
+                mem.ptr(manager + BLOCKS)? + size * u64::from(u32_at(&n, 0x30)?)
+            }
+            (Ordering::Equal, 3) => u64_at(&n, 0x30).filter(|b| *b != 0)?,
+            _ => return None,
+        };
+        return Some((block + u64::from(index / 8), 0x80 >> (index % 8)));
+    }
+    None
+}
+
+/// On from the end of a won mission until the garage loads. Never seen on a failure.
+pub const MISSION_WON: u32 = 5074;
+const SESSION_STARTED: u32 = 2001;
+const IN_GARAGE: u32 = 5011;
+const GARAGE_LOADING: u32 = 3200;
+const SORTIE_LOADING: u32 = 5084;
+
+/// Whether the player is in a mission that has not ended, judging by flags observed in play.
+pub fn in_mission(s: &Snapshot) -> bool {
+    s.is_set(SESSION_STARTED)
+        && ![IN_GARAGE, GARAGE_LOADING, SORTIE_LOADING, MISSION_WON]
+            .iter()
+            .any(|f| s.is_set(*f))
+}
+
 /// What a flag is believed to mean, for readable logs.
 pub fn label(flag: u32) -> Option<&'static str> {
     LABELS.binary_search_by_key(&flag, |l| l.0).ok().map(|i| LABELS[i].1)
@@ -141,6 +201,8 @@ const LABELS: &[(u32, &str)] = &[
     (3451, "clear: Retrieve Combat Logs/Prisoner Rescue"), (3452, "clear: BAWS Arsenal No. 2/Mandatory Inspection"),
     (3461, "clear: Enforcement Squads/Special Forces Craft"), (3462, "clear: Eliminate Honest Brute"),
     (3463, "clear: Defend the Old Spaceport/Dam Complex"), (3464, "clear: Historic Data Recovery/Coral Export Denial"),
+    (5001, "garage: choosing a mission?"), (5003, "garage: sortie confirmed?"), (5011, "in garage"),
+    (5074, "mission won"), (5084, "sortie loading"),
     (6000, "ending A"), (6001, "ending B"), (6002, "ending C"),
     (6050, "arena F cleared"), (6051, "arena E cleared"), (6052, "arena D cleared"), (6053, "arena C cleared"),
     (6054, "arena B cleared"), (6055, "arena A cleared"), (6056, "arena S cleared"),
@@ -208,6 +270,37 @@ mod tests {
         let mut cyclic = manager();
         cyclic.put_ptr(0x300, 0x200);
         assert!(Snapshot::read(&cyclic, BASE, 100_000).is_none());
+    }
+
+    #[test]
+    fn locates_single_flags() {
+        let mut m = manager();
+        m.put(BLOCK_3000 + 400 / 8, &[0b0100_0000]); // 3401
+        let s = Snapshot::read(&m, BASE, 100_000).unwrap();
+        assert!(s.is_set(3401) && !s.is_set(3400) && !s.is_set(9999));
+        assert_eq!(locate(&m, BASE, 3401), Some((BASE + BLOCK_3000 as u64 + 50, 0x40)));
+        assert_eq!(locate(&m, BASE, 7), Some((BASE + 0x1800, 0x01)));
+        assert_eq!(locate(&m, BASE, 4000), None);
+        assert_eq!(locate(&FakeMemory::new(0x100), BASE, 7), None);
+    }
+
+    #[test]
+    fn knows_when_a_mission_is_running() {
+        let with = |flags: &[u32]| {
+            let mut groups = BTreeMap::new();
+            for f in flags {
+                groups.entry(f / 1000).or_insert_with(|| vec![0u8; 125])[(f % 1000 / 8) as usize] |= 0x80 >> (f % 8);
+            }
+            Snapshot {
+                flags_per_group: 1000,
+                groups,
+            }
+        };
+        assert!(in_mission(&with(&[2001, 3400])));
+        for not in [&[][..], &[2001, 5011], &[2001, 3200], &[2001, 5084], &[2001, 5074]] {
+            assert!(!in_mission(&with(not)), "{not:?}");
+        }
+        assert!(!in_mission(&Snapshot::default()));
     }
 
     #[test]

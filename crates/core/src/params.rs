@@ -80,6 +80,16 @@ impl Unlock {
     }
 }
 
+/// Address and value of an `NpcParam` row's hit points, if it is an ordinary enemy.
+/// Rows with none, or with the 99999 that scripted props use, are left out.
+pub fn enemy_hp(mem: &impl Memory, row: u64) -> Option<(u64, u32)> {
+    const ENEMY: u8 = 5;
+    const STRONG_ENEMY: u8 = 6;
+    let team = mem.u8(row + 0x133)?;
+    let hp = u32::try_from(mem.i32(row + 0x24)?).ok()?;
+    (matches!(team, ENEMY | STRONG_ENEMY) && (2..99_999).contains(&hp)).then_some((row + 0x24, hp))
+}
+
 /// Equipment columns of `CharaInitParam`.
 pub const LOADOUT: &[(&str, u64, u8)] = &[
     ("right arm", 0x14, 0),
@@ -111,6 +121,22 @@ pub fn lot_part(mem: &impl Memory, row: u64) -> Option<ItemId> {
 mod tests {
     use super::*;
     use crate::memory::fake::{BASE, FakeMemory};
+
+    #[test]
+    fn picks_out_enemies() {
+        for (team, hp, enemy) in [
+            (5, 470, true),
+            (6, 13370, true),
+            (3, 1700, false),
+            (5, 99_999, false),
+            (5, 0, false),
+        ] {
+            let mut m = FakeMemory::new(0x200);
+            m.put_i32(0x24, hp);
+            m.put(0x133, &[team]);
+            assert_eq!(enemy_hp(&m, BASE), enemy.then_some((BASE + 0x24, hp as u32)));
+        }
+    }
 
     #[test]
     fn walks_the_repository() {

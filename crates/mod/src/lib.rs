@@ -1,6 +1,7 @@
 //! The DLL me3 loads.
 #![cfg(windows)]
 
+mod debug;
 mod diagnostics;
 mod log;
 
@@ -26,10 +27,7 @@ fn start() {
     log::open(&dir);
     std::panic::set_hook(Box::new(|p| log!("PANIC: {p}")));
 
-    log!(
-        "ac6-roguelike {} diagnostic build (read-only)",
-        env!("CARGO_PKG_VERSION")
-    );
+    log!("ac6-roguelike {} diagnostic build", env!("CARGO_PKG_VERSION"));
     let config = match std::fs::read(dir.join(INI)) {
         Ok(bytes) => {
             let (config, warnings) = Config::parse(&String::from_utf8_lossy(&bytes));
@@ -44,5 +42,5 @@ fn start() {
         }
     };
     log!("{config:?}");
-    diagnostics::run(&config.diagnostics);
+    diagnostics::run(&config);
 }
