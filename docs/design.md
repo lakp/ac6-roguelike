@@ -10,7 +10,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Mission cleared** (built in 0.9.0)**:** random parts the player does not own, one by default, announced in the garage with the game's large popup.
 - **Arena wins** give no part.
 - **Never unlocked:** shop, training, mission replay.
-- **Loghunt rewards and chests that contain parts:** replaced with a random part, or disabled in the ini.
+- **Loghunt rewards and chests that contain parts:** replaced with random parts, as many as the ini says. 0 gives none.
   Chests holding anything else are untouched.
 - **No free parts at fixed points** (built in 0.9.0)**.** ALBA, MELANDER C3 and every other part the game gives in the
   story or for training only come from random drops, C3 whether or not the player owns the DLC. JAILBREAK is the start kit.
@@ -81,8 +81,8 @@ nothing extra to save.
 **Settings that make no sense.** A negative number or text is reported in the log, and the default is used. So are odds
 that are all 0, because `parts_per_mission = 0` already turns rewards off.
 
-**Where it applies.** F1, replaced chests and replaced Loghunt rewards give one part each, drawn the same way. The random
-starting weapon is always a weapon and ignores these settings.
+**Where it applies.** F1 gives one part, and chests and Loghunt rewards will give as many as set below, all drawn the same
+way. The random starting weapon is always a weapon and ignores these settings.
 
 Simulated for 36 rewards of one part each. The choices per slot at the end include the starter kit:
 
@@ -91,6 +91,32 @@ Simulated for 36 rewards of one part each. The choices per slot at the end inclu
 | Before | 24 | 3.4 | 2.3 | 99% |
 | 40/35/25, `balance_slots = false` | 15 | 4.1 | 4.0 | 75% |
 | 40/35/25, `balance_slots = true` | 15 | 4.2 | 4.0 | 11% |
+
+## Planned: chests and Loghunt rewards
+
+```ini
+; Random parts for each chest that holds a part. Any whole number; 0 leaves these chests empty.
+parts_per_chest = 1
+; Random parts for each Loghunt reward that is a part. Any whole number; 0 gives none.
+parts_per_loghunt_reward = 1
+```
+
+Both go under `[rewards]` and use the same odds and balancing as missions.
+
+- The original part never enters the inventory. Anything that is not a part stays as it is, as would VE-60SNA.
+- The random parts are added when the game would add the original: as the chest opens, or during the mission's results.
+  Their large popups show on the next visit to the garage, along with those for the mission. The game's own popup for the
+  original part does not show, so opening such a chest shows no message during the mission.
+- **Chests are filtered at +0xa4c290** `(MapItemMan*, const Lot*, ...)`, which hands out what a chest holds. `Lot` is a
+  count and up to six entries of 12 bytes, item first. The hook passes on a copy without the parts. Filtering later, at
+  +0xa4add0, is worse: the game notes the original for its popup if the call succeeds, and drops the part on the ground if
+  it fails.
+- **Loghunt rewards are filtered at +0xd2ecb0** `bool (const int* item, int count)`, called only by the reward routine at
+  +0x436480. Returning false keeps the original out of the popup. +0xd30730 is too late: the game skips it when the player
+  can hold no more of a part, and the mod uses it too.
+- **To check in the game:** how the reward routine knows that a reward was given (+0x438540 decides, not recorded yet). If
+  it looks for the part in the inventory, it would give the replacement again after every mission. The build has to log
+  this, and give one replacement per reward and session until it is known.
 
 ## Confirmed on 1.09.1
 
