@@ -1,0 +1,6 @@
+[package]
+name = "smoke-host"
+description = "Stands in for the game so the DLL can be exercised under Wine"
+version.workspace = true
+edition.workspace = true
+publish = false

@@ -1,0 +1,11 @@
+[package]
+name = "ac6rl-game"
+description = "Bindings to the running Armored Core 6 process"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ac6rl-core.workspace = true
+from-singleton.workspace = true
+retour.workspace = true
+windows-sys.workspace = true

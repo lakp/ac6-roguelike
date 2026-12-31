@@ -1,0 +1,14 @@
+//! Everything that can be built and tested without the game.
+//!
+//! Code that reads game structures goes through [`memory::Memory`], so tests can
+//! hand it a fake address space.
+
+pub mod catalogue;
+pub mod config;
+pub mod flags;
+pub mod inventory;
+pub mod item;
+pub mod memory;
+pub mod params;
+pub mod pattern;
+pub mod watch;

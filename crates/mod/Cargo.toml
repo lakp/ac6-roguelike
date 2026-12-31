@@ -1,0 +1,14 @@
+[package]
+name = "ac6-roguelike"
+description = "Roguelike mode for Armored Core 6, loaded by me3"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "ac6_roguelike"
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+ac6rl-core.workspace = true
+ac6rl-game.workspace = true
+windows-sys.workspace = true

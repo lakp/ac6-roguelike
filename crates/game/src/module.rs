@@ -1,0 +1,123 @@
+//! The game executable: address range, code sections and version.
+
+use crate::process::Process;
+use ac6rl_core::memory::Memory;
+use std::ops::Range;
+use std::path::PathBuf;
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+};
+use windows_sys::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
+    GetModuleHandleExW, GetModuleHandleW,
+};
+
+const EXECUTABLE: u32 = 0x2000_0000;
+
+#[derive(Clone, Debug)]
+pub struct GameModule {
+    pub base: u64,
+    pub size: u64,
+    pub code: Vec<Range<u64>>,
+}
+
+impl GameModule {
+    /// The process's main executable.
+    pub fn current() -> Option<Self> {
+        // SAFETY: a null name asks for the main executable.
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as u64;
+        let mem = Process;
+        let nt = base + u64::try_from(mem.i32(base + 0x3C)?).ok()?;
+        let header = mem.bytes(nt, 0x108)?;
+        let u16_at = |o: usize| u16::from_le_bytes([header[o], header[o + 1]]);
+        let u32_at = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        let sections = nt + 0x18 + u64::from(u16_at(0x14));
+        let table = mem.bytes(sections, usize::from(u16_at(0x06)) * 0x28)?;
+        let code = table
+            .as_chunks::<0x28>()
+            .0
+            .iter()
+            .filter(|s| u32_at(*s, 0x24) & EXECUTABLE != 0)
+            .map(|s| {
+                let start = base + u64::from(u32_at(s, 0x0C));
+                start..start + u64::from(u32_at(s, 0x08))
+            })
+            .collect();
+        Some(Self {
+            base,
+            size: u32_at(&header, 0x50).into(),
+            code,
+        })
+    }
+
+    pub fn is_code(&self, addr: u64) -> bool {
+        self.code.iter().any(|r| r.contains(&addr))
+    }
+
+    pub fn contains(&self, addr: u64) -> bool {
+        (self.base..self.base + self.size).contains(&addr)
+    }
+
+    /// Address relative to the module base, which is stable between runs.
+    pub fn rva(&self, addr: u64) -> u64 {
+        addr.wrapping_sub(self.base)
+    }
+}
+
+fn file_name_of(module: windows_sys::Win32::Foundation::HMODULE) -> Option<Vec<u16>> {
+    let mut buf = vec![0u16; 32768];
+    // SAFETY: `buf` is valid for its length.
+    let len = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    buf.truncate(len + 1); // keep the terminator
+    Some(buf)
+}
+
+/// File version of the game executable, e.g. "1.9.1.0".
+pub fn game_version() -> Option<String> {
+    let path = file_name_of(std::ptr::null_mut())?;
+    // SAFETY: `path` is null-terminated, `data` has the size the API asked for, and
+    // `info` points into `data`, which outlives its use.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        if GetFileVersionInfoW(path.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let (mut info, mut len) = (std::ptr::null_mut(), 0);
+        let root = [u16::from(b'\\'), 0];
+        if VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0
+            || (len as usize) < size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let v = info.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        let (ms, ls) = (v.dwFileVersionMS, v.dwFileVersionLS);
+        Some(format!("{}.{}.{}.{}", ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF))
+    }
+}
+
+/// Folder containing the DLL this code is part of.
+pub fn own_directory() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut module = std::ptr::null_mut();
+    // SAFETY: with FROM_ADDRESS the "name" is any address inside the module.
+    let ok = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (own_directory as fn() -> Option<PathBuf>) as *const u16,
+            &mut module,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let name = file_name_of(module)?;
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&name[..name.len() - 1]));
+    path.parent().map(Into::into)
+}

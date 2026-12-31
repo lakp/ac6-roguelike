@@ -1,0 +1,8 @@
+[package]
+name = "ac6rl-core"
+description = "Platform-independent logic: config, part catalogue, game data decoding"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+memchr.workspace = true

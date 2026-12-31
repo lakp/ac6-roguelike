@@ -1,0 +1,12 @@
+profileVersion = "v1"
+
+# me3 copies your existing save to this name the first time. Your normal save is not used after that.
+savefile = "AC6Roguelike.sl2"
+start_online = false
+disable_arxan = true
+
+[[supports]]
+game = "armoredcore6"
+
+[[natives]]
+path = 'ac6_roguelike.dll'
