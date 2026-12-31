@@ -122,11 +122,23 @@ the game adds them itself and both of its popups name them. Anything that is not
 Returning false keeps the original out of the inventory and the popup. +0xd30730 is too late: the game skips it when the
 player can hold no more of a part, and the mod uses it too.
 
-**To check in the game:**
+**Confirmed with 0.11.0:** chests give 0, 1 and 8 parts, and Loghunt gives 0, 1 and 3.
 
-- How the reward routine knows that a Loghunt reward was given (+0x438540 decides, not recorded yet). If it looks for the
-  part in the inventory, it would give the replacement again after every mission. The build has to log this, and give one
-  replacement per reward and session until it is known.
+### Planned: Loghunt popups on the results screen
+
+The game's reward routine, +0x436480 `Items* (Loghunt*, Items* out)`, goes through all rewards of the ranks reached. For
+each that +0x438540 reports as missing (1), it calls +0xd2ecb0 and adds the item to `out`. The results screen then makes a
+large popup for every item in that list, with +0x10158d0.
+
+- **Parts:** the random parts take the place of the original in `out`, as many as the ini says. The game's own function
+  gives them, and its own popup shows them on the results screen. None are left for the garage.
+- **Repeats:** +0x438540 looks for the item in the inventory. It never finds a replaced one, so the game tries again after
+  every mission. 0.11.0 stops that only until the game is restarted. Going by the inventory also means that a player who
+  drew a part at random gets nothing for the rank that would give it.
+- **Fix:** answer for +0x438540, while the routine runs, by the flag of the reward's rank instead (6401 for rank 1). In
+  the logs these came on in the garage, 4 to 5 s after the reward, and they are part of the save.
+- **To check in the game:** which rank each row of `UnlockParam_Equipment` belongs to. The value at +0x10 is probably the
+  rank. Seen so far: MIND ALPHA with 6401, JVLN ALPHA with 6402.
 
 ## Confirmed on 1.09.1
 
