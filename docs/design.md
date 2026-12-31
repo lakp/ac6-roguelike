@@ -52,29 +52,45 @@ With every part equally likely, one recorded playthrough gave 25 weapons, 8 fram
 
 ```ini
 [rewards]
-; Parts for each mission cleared, 0 to 10. Each has a popup of its own.
+; Parts for each mission cleared. Any whole number; 0 gives none. Each part has a popup of its own.
 parts_per_mission = 1
-; How likely each kind of part is. These are weights: they need not add up to 100, and 0 means never.
+; How likely each kind of part is, compared to the others. Any whole numbers; 0 means never.
 weapon_odds = 40
 frame_odds = 35
 internal_odds = 25
+; Favor the slots you own the fewest parts for, so that no slot falls behind.
+; Set to false to make every part of a kind equally likely.
+balance_slots = true
 ```
 
-- First the kind is drawn by these odds, then a slot of that kind, then a part for it that the player does not own.
-- The slot is the one the player owns the fewest parts for, at random between equals. Weapons have four slots (each arm,
-  each side of the back), frames four (head, core, arms, legs) and internals three (generator, booster, FCS).
-- The inventory says what the player owns, so there is nothing extra to save.
-- A kind of which the player owns everything is left out, and the others share its odds.
-- F1, replaced chests and replaced Loghunt rewards use the same odds. The random starting weapon is always a weapon.
+**Number of parts.** There is no upper limit. Rewards stop when the player owns every part they can get, which also
+bounds a huge number. All parts of a reward are added at once, on arrival in the garage. Their popups follow one after
+another, and those not seen before a sortie wait for the next visit.
 
-Simulated for 36 rewards at one part each, starting from the kit, the average choices per slot at the end:
+**Drawing a part.**
+
+1. Draw the kind by the odds. Kinds with odds of 0, or of which the player owns everything, are left out.
+2. With `balance_slots`, keep only the slots of that kind for which the player owns the fewest parts and has some left to
+   get, and pick one of them at random. Weapons have four slots (each arm, each side of the back), frames four (head,
+   core, arms, legs) and internals three (generator, booster, FCS).
+3. Draw one of the parts left that the player does not own. All are equally likely.
+
+Each part of a reward counts as owned when the next one is drawn. The inventory says what the player owns, so there is
+nothing extra to save.
+
+**Settings that make no sense.** A negative number or text is reported in the log, and the default is used. So are odds
+that are all 0, because `parts_per_mission = 0` already turns rewards off.
+
+**Where it applies.** F1, replaced chests and replaced Loghunt rewards give one part each, drawn the same way. The random
+starting weapon is always a weapon and ignores these settings.
+
+Simulated for 36 rewards of one part each. The choices per slot at the end include the starter kit:
 
 | | Weapons in total | Per frame slot | Per internal slot | Runs in which a frame or internal slot has 2 or fewer |
 |---|---|---|---|---|
-| Now | 24 | 3.4 | 2.3 | 99% |
-| 40/35/25, any slot | 15 | 4.2 | 4.0 | 78% |
-| 40/35/25, slot with the fewest | 15 | 4.2 | 4.0 | 11% |
-| 50/30/20, slot with the fewest | 19 | 3.7 | 3.4 | 34% |
+| Before | 24 | 3.4 | 2.3 | 99% |
+| 40/35/25, `balance_slots = false` | 15 | 4.1 | 4.0 | 75% |
+| 40/35/25, `balance_slots = true` | 15 | 4.2 | 4.0 | 11% |
 
 ## Confirmed on 1.09.1
 
