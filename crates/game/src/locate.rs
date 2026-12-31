@@ -24,6 +24,11 @@ pub const ADD_ITEM: &str = "AddItem";
 pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
 pub const ADD_FROM_CHEST: &str = "AddFromChest";
 pub const PUSH_POPUP: &str = "PushPopup";
+/// Tells the game which rewards were given, and makes the menu step that shows them.
+pub const NOTE_REWARDS: &str = "NoteRewards";
+pub const REWARD_POPUP: &str = "RewardPopup";
+pub const CREATE_STEP: &str = "CreateMenuStep";
+pub const SET_HEALTH: &str = "SetHealth";
 pub const NEW_GAME: &str = "NewGame";
 pub const RESET_PLAYER: &str = "ResetPlayer";
 pub const NEW_ENTRY: &str = "NewInventoryEntry";
@@ -74,6 +79,28 @@ const SITES: &[Site] = &[
         name: PUSH_POPUP,
         pattern: "49 83 BF D0 00 00 00 06 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 73 ?? 49 8D 8F 80 00 00 00 48 8D 55 AF E8",
         resolve: Resolve::Relative(32, 36),
+    },
+    // Two calls in the results screen's function for Loghunt rewards.
+    Site {
+        name: NOTE_REWARDS,
+        pattern: "48 8D 54 24 30 48 8B 48 40 E8 ?? ?? ?? ?? 90 48 8D 54 24 30 48 8B 4B 08 E8",
+        resolve: Resolve::Relative(25, 29),
+    },
+    Site {
+        name: REWARD_POPUP,
+        pattern: "48 8D 54 24 30 48 8B 4B 08 E8 ?? ?? ?? ?? 4C 8D 44 24 30 48 8B 13 48 8B CF E8",
+        resolve: Resolve::Relative(26, 30),
+    },
+    Site {
+        name: CREATE_STEP,
+        pattern: "48 83 C1 10 48 8D 54 24 60 E8 ?? ?? ?? ?? 4C 8B F0 48 8B 7B 50 48 3B 38",
+        resolve: Resolve::Relative(10, 14),
+    },
+    // Just before the call, the new AP is worked out. That part is from The Grand Archives' table.
+    Site {
+        name: SET_HEALTH,
+        pattern: "48 8B CB 8D 14 37 E8",
+        resolve: Resolve::Relative(7, 11),
     },
     Site {
         name: NEW_GAME,

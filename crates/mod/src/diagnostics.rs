@@ -1,10 +1,10 @@
 //! Records what the game does.
 
-use crate::debug::{Award, WeakEnemies, Winner};
+use crate::debug::{Award, WeakEnemies};
 use crate::log;
 use ac6rl_core::config::Config;
+use ac6rl_core::esd;
 use ac6rl_core::flags::{self, Snapshot};
-use ac6rl_core::graph;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
@@ -13,9 +13,10 @@ use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::locate::{
-    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY, NEW_GAME,
-    PUSH_POPUP, RESET_PLAYER,
+    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, NEW_ENTRY,
+    NEW_GAME, NOTE_REWARDS, PUSH_POPUP, RESET_PLAYER, REWARD_POPUP, SET_HEALTH,
 };
+use ac6rl_game::menu::{self, Step};
 use ac6rl_game::module::{GameModule, game_version};
 use ac6rl_game::process::Process;
 use ac6rl_game::scripts;
@@ -27,7 +28,7 @@ use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F9};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F3, VK_F9};
 
 const INPUT_INTERVAL: Duration = Duration::from_millis(30);
 const SINGLETON_INTERVAL: Duration = Duration::from_secs(5);
@@ -62,8 +63,15 @@ const POPUP_BYTES: usize = 0x58;
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
 /// what a reward's popup needs, and the game's own way back to a new game.
-const CODE_WANTED: [(&str, u32); 4] = [(PUSH_POPUP, 1), (ADD_FROM_CHEST, 1), (RESET_PLAYER, 1), (NEW_GAME, 2)];
-const GARAGE: i32 = 9001;
+const CODE_WANTED: [(&str, u32); 7] = [
+    (REWARD_POPUP, 4),
+    (NOTE_REWARDS, 2),
+    (SET_HEALTH, 1),
+    (PUSH_POPUP, 1),
+    (ADD_FROM_CHEST, 1),
+    (RESET_PLAYER, 1),
+    (NEW_GAME, 2),
+];
 /// Time for a mission's scripts to load after it becomes the current one.
 const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
@@ -95,23 +103,22 @@ pub fn run(config: &Config) {
     // Before the hooks, which overwrite the start of a function.
     for (name, depth) in CODE_WANTED {
         if let Some(address) = found.get(name).and_then(Found::unique) {
-            code.save_tree(&module, name, address, depth);
+            log!("code of {name}: {} functions saved", code.save(&module, address, depth));
         }
     }
     if cfg.hook_grants {
-        hook_grants(&module, &found, code);
+        install_hooks(&module, &found, code);
     }
 
     let mut watcher = Watcher::new(cfg, module, found);
     let mut award = Hotkey::new(VK_F1);
-    let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
     let mut marker = Hotkey::new(VK_F9);
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
     if config.debug_keys {
-        log!("--- testing keys: F1 awards a part, F2 wins the mission, F3 toggles weak enemies");
+        log!("--- testing keys: F1 awards a part, F3 toggles weak enemies");
     }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
@@ -126,7 +133,6 @@ pub fn run(config: &Config) {
         // Read the keys every time, so that a press is not remembered for later.
         for (key, action) in [
             (&mut award, Watcher::award_part as fn(&mut Watcher)),
-            (&mut win, Watcher::win_mission),
             (&mut weak, Watcher::toggle_weak_enemies),
         ] {
             if key.pressed() && config.debug_keys {
@@ -176,28 +182,27 @@ impl CodeSaver {
         }
     }
 
-    /// Saves these functions and everything they call directly.
-    fn save_callers(&mut self, game: &GameModule, callers: &[u64]) {
-        let Some(file) = &mut self.file else { return };
-        for caller in callers {
-            for (start, bytes) in self.capture.tree(game, *caller, 1) {
-                let _ = writeln!(file, "{:x} {}", game.rva(start), hex(&bytes));
-            }
-        }
-    }
-
-    fn save_tree(&mut self, game: &GameModule, name: &str, root: u64, depth: u32) {
-        let Some(file) = &mut self.file else { return };
+    /// Saves a function and those it calls, up to `depth` levels down, and returns how many.
+    fn save(&mut self, game: &GameModule, root: u64, depth: u32) -> usize {
+        let Some(file) = &mut self.file else { return 0 };
         let functions = self.capture.tree(game, root, depth);
         for (start, bytes) in &functions {
             let _ = writeln!(file, "{:x} {}", game.rva(*start), hex(bytes));
         }
-        log!("code of {name}: {} functions saved", functions.len());
+        functions.len()
     }
 }
 
-fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeSaver) {
+fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeSaver) {
     let code = Arc::new(Mutex::new(code));
+    let step = found.get(CREATE_STEP).and_then(Found::unique);
+    match step.filter(|t| module.is_code(*t)) {
+        Some(function) => match observe_steps(module, function, &code) {
+            Ok(()) => log!("{CREATE_STEP} hook: installed"),
+            Err(e) => log!("{CREATE_STEP} hook: failed, {e}"),
+        },
+        None => log!("{CREATE_STEP} hook: skipped, the function was not found with certainty"),
+    }
     for (name, layer) in [
         (ADD_ITEM, Layer::AddItem),
         (ANNOUNCE_ITEM, Layer::AddItemAnnounced),
@@ -219,7 +224,7 @@ fn hook_grants(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeSav
     }
 }
 
-/// Logs a call, and saves the code of the functions it came through.
+/// Logs a call, and saves the code of the functions it came through if possible.
 fn log_call(game: &GameModule, code: &Mutex<CodeSaver>, name: &str, call: &Call) {
     let callers: Vec<_> = call
         .callers
@@ -232,9 +237,12 @@ fn log_call(game: &GameModule, code: &Mutex<CodeSaver>, name: &str, call: &Call)
     let item = call.item.map(|i| format!(" {i}")).unwrap_or_default();
     log!("CALL {name}{item} x{} from {}", call.quantity, trace.join(" < "));
 
-    code.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .save_callers(game, &callers);
+    // This is the game's thread, so do not wait while other code is being saved.
+    if let Ok(mut code) = code.try_lock() {
+        for caller in callers {
+            code.save(game, caller, 0);
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -243,7 +251,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().flat_map(|b| [digit(b >> 4), digit(b & 15)]).collect()
 }
 
-/// Saves event scripts and state machines, each once per session.
+/// Saves event scripts, each once per session.
 #[derive(Debug, Default)]
 struct ScriptSaver {
     file: Option<File>,
@@ -279,53 +287,89 @@ impl ScriptSaver {
     }
 }
 
-/// Writes the memory around the names of maps in the repository of state machines, or around the
-/// repository itself if there are none. One line for each stretch: address and contents.
-fn save_machines(module: &GameModule, repository: u64, mission: i32) {
-    const SEARCHED: usize = 0x4000;
-    const SAVED: usize = 0x2000;
-    const SAVED_WITHOUT_NAMES: usize = 0x800;
-    let start = Instant::now();
-    let ignore = |p| module.contains(p);
-    let near = graph::reachable(&Process, &[repository], SEARCHED, ignore);
-    let (mut names, mut roots) = (BTreeSet::new(), BTreeSet::new());
-    for (at, block) in &near {
-        let found = graph::map_names(&block.bytes);
-        if !found.is_empty() {
-            roots.extend([*at, block.parent]);
-            names.extend(found);
+/// Saves state machines, each once per session: name, address and contents, one line for each.
+#[derive(Debug, Default)]
+struct MachineSaver {
+    file: Option<File>,
+    saved: BTreeSet<String>,
+}
+
+impl MachineSaver {
+    fn run(&mut self, repository: u64) {
+        if self.file.is_none() {
+            self.file = log::side_file("ac6-roguelike.machines.txt").ok();
         }
-    }
-    let saved = if roots.is_empty() {
-        graph::reachable(&Process, &[repository], SAVED_WITHOUT_NAMES, ignore)
-    } else {
-        graph::reachable(&Process, &roots.into_iter().collect::<Vec<_>>(), SAVED, ignore)
-    };
-    let names: Vec<_> = names.into_iter().take(20).collect();
-    let written = log::side_file(&format!("ac6-roguelike.machines-{mission}.txt")).and_then(|mut file| {
-        writeln!(file, "repository {repository:x}, maps {}", names.join(" "))?;
-        let mut next = 0;
-        for (at, block) in &saved {
-            if *at != next {
-                write!(file, "\n{at:x} ")?;
+        let Some(file) = &mut self.file else {
+            log!("state machines: could not create the file");
+            return;
+        };
+        let found = esd::machines(&Process, repository);
+        let mut new = Vec::new();
+        for m in &found {
+            if self.saved.contains(&m.name) {
+                continue;
             }
-            file.write_all(hex(&block.bytes).as_bytes())?;
-            next = at + graph::BLOCK;
+            let Some(bytes) = Process.bytes(m.address, m.size) else {
+                continue;
+            };
+            if writeln!(file, "{} {:x} {}", m.name, m.address, hex(&bytes)).is_ok() {
+                self.saved.insert(m.name.clone());
+                new.push(&m.name[..]);
+            }
         }
-        writeln!(file)
+        log!("state machines: {} found, new: [{}]", found.len(), new.join(" "));
+    }
+}
+
+/// Logs each kind of menu step a few times, and saves the code that creates and runs it.
+fn observe_steps(module: &GameModule, function: u64, code: &Arc<Mutex<CodeSaver>>) -> Result<(), String> {
+    const LOGGED: u32 = 6;
+    let (game, code) = (module.clone(), Arc::clone(code));
+    let (steps, new_steps) = std::sync::mpsc::channel::<Step>();
+    // On another thread, because following the code takes too long for the game's own.
+    std::thread::spawn(move || {
+        let mut muter = Muter::new(LOGGED);
+        for s in new_steps {
+            let verdict = muter.check(s.creator);
+            if verdict == Verdict::Skip {
+                continue;
+            }
+            let held: Vec<_> = s.held.iter().map(|v| describe(&game, *v)).collect();
+            log!(
+                "MENU step {} made by +{:#x} from [{}]{}",
+                describe(&game, s.step),
+                game.rva(s.creator),
+                held.join(", "),
+                if verdict == Verdict::LogLast {
+                    " (muted from now on)"
+                } else {
+                    ""
+                }
+            );
+            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            code.save(&game, s.creator, 2);
+            // The function that runs a step is the third in its table.
+            if let Some(run) = Process.ptr(s.step).and_then(|table| Process.ptr(table + 0x10)) {
+                code.save(&game, run, 1);
+            }
+        }
     });
-    log!(
-        "state machines at {mission}: {} blocks searched, maps [{}], {} blocks saved in {} ms{}",
-        near.len(),
-        names.join(" "),
-        saved.len(),
-        start.elapsed().as_millis(),
-        if written.is_ok() {
-            ""
-        } else {
-            ", but the file could not be written"
-        }
-    );
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    unsafe { menu::observe(function, move |s| drop(steps.send(s))) }
+}
+
+/// A value from the game's memory: its class if it points to an object, or the number itself.
+fn describe(game: &GameModule, value: u64) -> String {
+    if game.contains(value) {
+        return format!("+{:#x}", game.rva(value));
+    }
+    match Process.ptr(value).filter(|table| game.contains(*table)) {
+        Some(table) => match game.class_of(value) {
+            Some(class) => format!("{class} at {value:x}"),
+            None => format!("object of +{:#x} at {value:x}", game.rva(table)),
+        },
+        None => format!("{value:x}"),
+    }
 }
 
 struct Watcher {
@@ -345,7 +389,7 @@ struct Watcher {
     scripts_due: Option<Instant>,
     scripts: Option<Arc<Mutex<ScriptSaver>>>,
     weak: WeakEnemies,
-    winner: Winner,
+    machines: Option<MachineSaver>,
 }
 
 impl Watcher {
@@ -366,7 +410,7 @@ impl Watcher {
             scripts_due: None,
             scripts: cfg.save_scripts.then(Arc::default),
             weak: WeakEnemies::default(),
-            winner: Winner::default(),
+            machines: cfg.save_scripts.then(MachineSaver::default),
         }
     }
 
@@ -412,9 +456,7 @@ impl Watcher {
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() {
             self.save_scripts(&now.to_string());
-            if now != GARAGE {
-                self.save_machines(now);
-            }
+            self.save_machines();
         }
     }
 
@@ -429,17 +471,13 @@ impl Watcher {
         });
     }
 
-    /// Saves what the game keeps about the state machine of the current map, whatever its form.
-    fn save_machines(&self, mission: i32) {
-        let (Some(saver), Some(root)) = (self.scripts.clone(), self.instance(&["EsdRepository"], None)) else {
-            return;
-        };
-        let module = self.module.clone();
-        std::thread::spawn(move || {
-            // Wait for the script search, which shares the file system and memory bandwidth.
-            let _turn = saver.lock().unwrap_or_else(PoisonError::into_inner);
-            save_machines(&module, root, mission);
-        });
+    /// Saves the state machines that are loaded, if their repository is there.
+    fn save_machines(&mut self) {
+        if let Some(repository) = self.instance(&["EsdRepository"], None)
+            && let Some(machines) = &mut self.machines
+        {
+            machines.run(repository);
+        }
     }
 
     fn award_part(&mut self) {
@@ -461,20 +499,13 @@ impl Watcher {
         }
     }
 
-    fn win_mission(&mut self) {
-        let flags = self
-            .event_flag_man()
-            .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
-        match flags {
-            Some(flags) => self.winner.start(&flags),
-            None => log!("F2: ignored, the game is not ready"),
-        }
-    }
-
     fn toggle_weak_enemies(&mut self) {
         let rows = self.tables().and_then(|t| t.rows(&Process, "NpcParam"));
+        let set_health = self.found.get(SET_HEALTH).and_then(Found::unique);
+        let set_health = set_health.filter(|f| self.module.is_code(*f));
+        let characters = self.singletons.get("WorldChrMan").copied();
         match rows {
-            Some(rows) => self.weak.toggle(&rows),
+            Some(rows) => self.weak.toggle(&rows, set_health.zip(characters)),
             None => log!("F3: ignored, the enemy table is not loaded"),
         }
     }
@@ -536,7 +567,6 @@ impl Watcher {
                 }
             }
         }
-        self.winner.step(&now);
         self.flags = Some(now);
     }
 
@@ -683,24 +713,5 @@ fn log_inventory(inv: &Inventory) {
     );
     for (item, n) in &inv.items {
         log!("  {item} x{n}");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn saves_memory_around_map_names() {
-        let dir = std::env::temp_dir();
-        log::open(&dir);
-        let name: Vec<u16> = "m01_02_60_00".encode_utf16().chain([0; 0x200]).collect();
-        let machine = [0x5EED_5EEDu64, name.as_ptr() as u64];
-        let repository = [machine.as_ptr() as u64];
-        let module = GameModule::current().unwrap();
-        save_machines(&module, repository.as_ptr() as u64, 1);
-        let saved = std::fs::read_to_string(dir.join("ac6-roguelike.machines-1.txt")).unwrap();
-        assert!(saved.lines().next().unwrap().ends_with("maps m01_02_60_00"));
-        assert!(saved.contains("ed5eed5e00000000"));
     }
 }

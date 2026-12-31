@@ -2,4 +2,4 @@
 *.log
 *.code.txt
 *.scripts.txt
-*.machines-*.txt
+*.machines*.txt

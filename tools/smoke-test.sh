@@ -14,7 +14,7 @@ cp "target/$target/release/"{ac6_roguelike.dll,smoke-host.exe} "$dir"
 printf '[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
 (cd "$dir" && "${clean[@]}" timeout 90 xvfb-run -a wine smoke-host.exe)
 
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="${clean[*]} wine" cargo test -q -p ac6-roguelike --target "$target"
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="${clean[*]} wine" cargo test -q -p ac6-roguelike -p ac6rl-game --target "$target"
 
 log="$dir/ac6-roguelike.log"
 cat "$log"
@@ -35,22 +35,19 @@ FLAG 3409 ON  <first garage visit>
 "RF-024 TURNER (R)" (0x0098bdf4): 0 -> 1
 DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
-F2: removed 1 waits, from events 2660
 AddFromChest hook: installed
 CALL AddFromChest 
 PushPopup: ok
-F2: the game accepted the objective
-F2: the game counts the mission as won
 F1: ignored, only works in the garage and during missions
 F1: adding 
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
-, 3 new, searched
+, 1 new, searched
 , 0 new, searched
 WANT
 # The function's first bytes are the hook's.
 grep -qE '^[0-9a-f]+ .*4156415748' "$dir/ac6-roguelike.code.txt" || { echo "MISSING: caller's code" >&2; status=1; }
-[ "$(grep -cE '^marker [0-9a-f]+ (4556440000ff01ff|6673534c01000000).*ed5eed5e$' "$dir/ac6-roguelike.scripts.txt")" = 2 ] ||
+[ "$(grep -cE '^marker [0-9a-f]+ 4556440000ff01ff.*ed5eed5e$' "$dir/ac6-roguelike.scripts.txt")" = 1 ] ||
     { echo "WRONG: scripts file" >&2; status=1; }
 if grep -q PANIC "$log"; then echo "PANIC in log" >&2; status=1; fi
 [ "$status" = 0 ] && echo "smoke test passed"

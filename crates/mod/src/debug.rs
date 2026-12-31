@@ -3,15 +3,13 @@
 use crate::log;
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::inventory::Inventory;
-use ac6rl_core::mission::{self, Path, Progress};
+use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
 use ac6rl_core::pool;
-use ac6rl_core::watch::ranges;
 use ac6rl_game::grants;
+use ac6rl_game::health;
 use ac6rl_game::process::Process;
-use ac6rl_game::scripts;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::time::{Duration, Instant};
 
 const IN_GARAGE: u32 = 5011;
 const SORTIE_LOADING: u32 = 5084;
@@ -29,7 +27,7 @@ impl Award {
     /// that the game shows after a win.
     pub fn give(self, flags: &Snapshot, inventory: &Inventory) {
         let in_garage = flags.is_set(IN_GARAGE) && !flags.is_set(SORTIE_LOADING);
-        let in_mission = mission::running(flags).is_some();
+        let in_mission = mission::running(flags);
         if !in_garage && !in_mission {
             log!("F1: ignored, only works in the garage and during missions");
             return;
@@ -54,71 +52,8 @@ impl Award {
     }
 }
 
-/// Wins the running mission, by letting its events end at once.
-#[derive(Debug, Default)]
-pub struct Winner {
-    /// The mission's first flag, when it started, and how far it was.
-    running: Option<(u32, Instant, Progress)>,
-}
-
-impl Winner {
-    const PATIENCE: Duration = Duration::from_secs(120);
-
-    pub fn start(&mut self, flags: &Snapshot) {
-        let Some(base) = mission::running(flags) else {
-            log!("F2: ignored, no mission is running");
-            return;
-        };
-        let path = Path::of(base);
-        if path == Path::Unknown {
-            log!("F2: this mission was never won while recording, so all its events are used");
-        }
-        log!("F2: looking for the mission's script");
-        std::thread::spawn(move || {
-            // SAFETY: asked for by the player, on a testing build.
-            let events = unsafe { scripts::remove_waits(|event| path.contains(event)) };
-            log!(
-                "F2: removed {} waits, from events {}",
-                events.len(),
-                ranges(&unique(events))
-            );
-        });
-        self.running = Some((base, Instant::now(), Progress::Running));
-    }
-
-    pub fn step(&mut self, flags: &Snapshot) {
-        let Some((base, start, last)) = &mut self.running else {
-            return;
-        };
-        let now = mission::progress(flags, *base);
-        let done = if now != *last {
-            *last = now;
-            match now {
-                Progress::Left => log!("F2: the mission was left"),
-                Progress::Running => log!("F2: the mission started again"),
-                Progress::ObjectiveMet => log!("F2: the game accepted the objective"),
-                Progress::Won => log!("F2: the game counts the mission as won"),
-            }
-            matches!(now, Progress::Left | Progress::Won)
-        } else if start.elapsed() > Self::PATIENCE {
-            log!("F2: not won after {} s", Self::PATIENCE.as_secs());
-            true
-        } else {
-            false
-        };
-        if done {
-            self.running = None;
-        }
-    }
-}
-
-fn unique(mut ids: Vec<u32>) -> Vec<u32> {
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-/// Gives ordinary enemies 1 AP. Applies to enemies that spawn while it is on.
+/// Makes enemies die in one hit. Ordinary ones that spawn while it is on get 1 AP. For ACs, whose
+/// AP depends on their parts, any damage is made fatal.
 #[derive(Debug, Default)]
 pub struct WeakEnemies {
     /// Where each changed value is, and what it was.
@@ -126,7 +61,17 @@ pub struct WeakEnemies {
 }
 
 impl WeakEnemies {
-    pub fn toggle(&mut self, rows: &[(u32, u64)]) {
+    /// `health` has the addresses that [`health::one_hit_kills`] needs.
+    pub fn toggle(&mut self, rows: &[(u32, u64)], health: Option<(u64, u64)>) {
+        let on = self.original.is_empty();
+        match health {
+            // SAFETY: the caller found both, each without doubt.
+            Some((set, characters)) => match unsafe { health::one_hit_kills(on, set, characters) } {
+                Ok(()) => log!("F3: any damage is fatal, except to you: {on}"),
+                Err(e) => log!("F3: does not work on ACs, {e}"),
+            },
+            None => log!("F3: does not work on ACs, the function for AP was not found"),
+        }
         // SAFETY (both writes): replaces a row's hit points with another valid value.
         if self.original.is_empty() {
             self.original = rows.iter().filter_map(|(_, row)| enemy_hp(&Process, *row)).collect();
@@ -162,11 +107,11 @@ mod tests {
         let rows = [(1, enemy.as_ptr() as u64), (2, ally.as_ptr() as u64)];
         let hp = || rows.map(|(_, r)| Process.i32(r + 0x24).unwrap());
         let mut weak = WeakEnemies::default();
-        weak.toggle(&rows);
+        weak.toggle(&rows, None);
         assert_eq!(hp(), [1, 1700]);
-        weak.toggle(&rows);
+        weak.toggle(&rows, None);
         assert_eq!(hp(), [470, 1700]);
-        weak.toggle(&rows);
+        weak.toggle(&rows, None);
         assert_eq!(hp(), [1, 1700]);
     }
 

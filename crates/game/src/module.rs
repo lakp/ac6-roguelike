@@ -64,6 +64,23 @@ impl GameModule {
     }
 }
 
+impl GameModule {
+    /// The class of an object, from the type information next to its table of functions.
+    pub fn class_of(&self, object: u64) -> Option<String> {
+        const LONGEST: usize = 0x100;
+        let table = Process.ptr(object).filter(|t| self.contains(*t))?;
+        let locator = Process
+            .ptr(table - 8)
+            .filter(|l| self.contains(*l) && Process.i32(*l) == Some(1))?;
+        let descriptor = self.base + u64::from(Process.i32(locator + 0xC)? as u32);
+        let name = Process
+            .bytes(descriptor + 0x10, LONGEST)
+            .filter(|n| n.starts_with(b".?A"))?;
+        let end = name.iter().position(|b| *b == 0)?;
+        Some(String::from_utf8_lossy(&name[4..end]).into_owned())
+    }
+}
+
 fn file_name_of(module: windows_sys::Win32::Foundation::HMODULE) -> Option<Vec<u16>> {
     let mut buf = vec![0u16; 32768];
     // SAFETY: `buf` is valid for its length.

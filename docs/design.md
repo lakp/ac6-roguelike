@@ -7,7 +7,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Start:** the FINDER EYE / ORBITER / TOOL ARM / CRAWLER starter frame is replaced with JAILBREAK.
 - **First garage visit:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
   AG-J-098 JOSO) and one random weapon.
-- **Mission cleared:** one random part the player does not own, announced with a game popup.
+- **Mission cleared:** one random part the player does not own, announced in the garage with the game's large popup.
 - **Arena wins** give no part.
 - **Never unlocked:** shop, training, mission replay.
 - **Loghunt rewards and chests that contain parts:** replaced with a random part, or disabled in the ini.
@@ -26,7 +26,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | Playthrough count | Kept | Wiped |
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
 
-- **Debug keys:** F1 awards a random part; F2 completes the current mission.
+- **Debug keys:** F1 awards a random part; F2 completes the current mission (not working yet).
 
 Assumed, not confirmed: abandoning a mission is a failure; failing the opening mission restarts it.
 
@@ -56,7 +56,10 @@ From a new game played through the first six missions, one failure and one aband
   Not yet seen: the C3 set.
 - **The game shows a popup only for chests and Loghunt rewards, and only after the mission.** The add-item functions show
   none. A chest adds its part to a list in `MapItemMan` (+0x80, count at +0xd0, six at most) with +0xa4f140. The Loghunt
-  routine returns a list of what it gave, which the results screen then uses. A purchase shows nothing.
+  routine returns a list of what it gave, from which +0x10158d0 makes the popup. A purchase shows nothing.
+- That list shows in two ways: a small popup during the mission, and the large one on the results screen. Missions that
+  skip that screen, like Attack the Watchpoint, never show the large one.
+- Menus are chains of steps. +0xd428b0 calls the stored function that creates the next one.
 - All of them lead to +0x474d80, for items not held yet. It also fills the inventories of enemy ACs.
 - Hooking +0x46bfa0, one step before that, does not work: the hook installs, but the original bytes are back later.
 - **The game has a routine that resets the player to a new game** (+0x47e840). It gives the starting loadout, and runs at
@@ -79,11 +82,14 @@ From a new game played through the first six missions, one failure and one aband
 
   Being destroyed sets +5402 and +5414 at once, +5425 (failure screen) 5 s later, +5415 2 s after that, and then the
   garage loads. **+5414 is the sign of a death in a mission.** Abandoning a mission sets none of these flags.
-- **These flags only report.** Setting them by hand does nothing, neither the shared ones nor that of the mission's last
-  objective. Something outside the scripts, most likely a state machine file (ESD), starts the events and waits for them
-  to end. No such file has turned up in memory under its usual signature.
-- An event ends once its script gets past its waits, such as "until the boss has 0 AP". F2 replaces those waits, in the
-  loaded script, with an instruction that does nothing.
+- **These flags only report.** Setting them by hand does nothing. A state machine (ESD) starts the events of the script
+  and waits for them to end.
+- **Editing a mission's script does not win it.** Without its wait, an event does end at once, but only if the state
+  machine starts it after the edit. In Attack the Watchpoint the enemy AC then counted as destroyed when its fight had
+  only begun, and the step that opens the next door never came.
+- **State machines are in `EsdRepository`**, a hash table by name: bucket count at +0x94, buckets at +0x98. A mission's
+  name is `t01` and the digits of its map, so Attack the Watchpoint (`m01_02_60_00`) is `t010260000`. They have no file
+  header in memory, which is why a search for its signature finds nothing.
 - The Loghunt reward (44-141 JVLN ALPHA) again came with the payout, 9 s after the result.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
@@ -98,8 +104,8 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Does a mission end when its events no longer wait for anything (F2)?
-- Does a part that the mod adds to the list in `MapItemMan` get the game's popup (F1 during a mission)?
+- Which state of a mission's state machine is the win, and can the mod make it the next one?
+- How to open the large popup in the garage?
 - Does the C3 set go through +0xd30840 too?
 - How does the game tell an arena win from a loss?
 - What unlocks training? Flag 3135 comes on with the mission menu and has no known use yet.

@@ -7,7 +7,11 @@ use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_RUNTIME_FUNCTION_ENTRY, RtlLookupFunctionEntry};
 
-const MAX_BYTES: usize = 0x10_0000;
+const MAX_BYTES: usize = 0x60_0000;
+/// Functions of a class to save, at most.
+const MAX_METHODS: u64 = 24;
+/// How much to save of code that belongs to no function.
+const FRAGMENT: usize = 0x200;
 
 /// Hands out each function once.
 #[derive(Debug, Default)]
@@ -28,7 +32,8 @@ impl Capture {
         Some((range.start, code))
     }
 
-    /// The function at `root`, and those it calls, up to `depth` levels down.
+    /// The function at `root`, and those it calls, up to `depth` levels down. Counts the functions
+    /// of the classes it creates as called.
     pub fn tree(&mut self, module: &GameModule, root: u64, depth: u32) -> Vec<(u64, Vec<u8>)> {
         let mut out = Vec::new();
         // Breadth first, so that hitting the limit drops the deepest functions.
@@ -39,10 +44,23 @@ impl Capture {
             };
             if level < depth {
                 queue.extend(callees(module, start, &code).map(|c| (c, level + 1)));
+                queue.extend(methods(module, start, &code).map(|c| (c, level + 1)));
             }
+            out.extend(self.moved_start(module, start, &code));
             out.push((start, code));
         }
         out
+    }
+
+    /// Where a function continues if it starts with a jump, which the game's copy protection
+    /// does to some.
+    fn moved_start(&mut self, module: &GameModule, start: u64, code: &[u8]) -> Option<(u64, Vec<u8>)> {
+        let to = jump_target(start, code.first_chunk()?).filter(|_| code[0] == 0xE9)?;
+        if !module.is_code(to) || self.total >= MAX_BYTES || !self.seen.insert(to) {
+            return None;
+        }
+        self.total += FRAGMENT;
+        Some((to, Process.bytes(to, FRAGMENT)?))
     }
 }
 
@@ -95,7 +113,28 @@ fn callees<'a>(module: &'a GameModule, start: u64, code: &'a [u8]) -> impl Itera
         if !matches!(w[0], 0xE8 | 0xE9) {
             return None;
         }
-        let to = (start + i as u64 + 5).checked_add_signed(i32::from_le_bytes([w[1], w[2], w[3], w[4]]).into())?;
+        let to = jump_target(start + i as u64, w.first_chunk()?)?;
         (module.is_code(to) && bounds(module, to).is_some_and(|b| b.start == to)).then_some(to)
+    })
+}
+
+/// Destination of the jump or call of five bytes at `at`.
+fn jump_target(at: u64, w: &[u8; 5]) -> Option<u64> {
+    (at + 5).checked_add_signed(i32::from_le_bytes([w[1], w[2], w[3], w[4]]).into())
+}
+
+/// Functions in the tables that this code refers to with `lea reg, [rip + offset]`.
+fn methods<'a>(module: &'a GameModule, start: u64, code: &'a [u8]) -> impl Iterator<Item = u64> + 'a {
+    let tables = code.windows(7).enumerate().filter_map(move |(i, w)| {
+        if !matches!(w[0], 0x48 | 0x4C) || w[1] != 0x8D || w[2] & 0xC7 != 5 {
+            return None;
+        }
+        jump_target(start + i as u64 + 2, w[2..].first_chunk()?).filter(|t| module.contains(*t) && !module.is_code(*t))
+    });
+    tables.flat_map(move |table| {
+        (0..MAX_METHODS)
+            .map_while(move |i| Process.u64(table + 8 * i))
+            .take_while(|f| module.is_code(*f))
+            .filter(|f| bounds(module, *f).is_some_and(|b| b.start == *f))
     })
 }

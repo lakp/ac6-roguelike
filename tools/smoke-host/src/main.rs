@@ -248,42 +248,6 @@ mod host {
         fn put<T>(&self, at: usize, v: T) {
             unsafe { self.0.add(at).cast::<T>().write_volatile(v) }
         }
-        fn get(&self, at: usize) -> u8 {
-            unsafe { self.0.add(at).read_volatile() }
-        }
-    }
-
-    /// The script of a mission: event 0 hands event 2660 to the state machine, and event 2660
-    /// waits for character 200 to run out of AP.
-    fn mission_script() -> Block {
-        const SIZE: u32 = 0x200;
-        let script = Block::new(SIZE as usize);
-        for (i, word) in [0x0044_5645, 0xFF01_FF00u32, 0xCD, SIZE, 2].into_iter().enumerate() {
-            script.put(i * 4, word);
-        }
-        // Where events, instructions, parameters and arguments start.
-        for (at, start) in [(0x18, 0x90u64), (0x28, 0xF0), (0x58, 0x150), (0x78, 0x150)] {
-            script.put(at, start);
-        }
-        for (at, [id, count, first]) in [(0x90, [0u64, 1, 0]), (0xC0, [2660, 2, 0x20])] {
-            script.put(at, id);
-            script.put(at + 8, count);
-            script.put(at + 16, first);
-        }
-        let mut data = 0;
-        let instructions: [([u32; 2], &[u32]); 3] =
-            [([2000, 7], &[0, 2660, 0]), ([4, 2], &[0, 200, 0]), ([2004, 8], &[0, 0])];
-        for (i, (kind, args)) in instructions.into_iter().enumerate() {
-            let at = 0xF0 + i * 0x20;
-            script.put(at, kind);
-            script.put(at + 8, args.len() as u64 * 4);
-            script.put(at + 16, data);
-            for arg in args {
-                script.put(0x150 + data as usize, *arg);
-                data += 4;
-            }
-        }
-        script
     }
 
     pub fn main() {
@@ -360,13 +324,6 @@ mod host {
             "the hook must pass the chest's item through"
         );
 
-        // F2 replaces the wait at the start of event 2660 with the instruction that does nothing.
-        let mission = mission_script();
-        let instruction = |at: usize| (0..0x20).map(|i| mission.get(at + i)).collect::<Vec<_>>();
-        press(0x71);
-        sleep(Duration::from_millis(1500));
-        assert_eq!(instruction(0x110), instruction(0x130), "the wait must be gone");
-        assert_eq!(mission.get(0xF0 + 4), 7, "other instructions must stay");
         blocks.put(progress, 0x60u8);
         sleep(Duration::from_millis(300));
         blocks.put(progress, 0x70u8);
@@ -381,12 +338,7 @@ mod host {
         sleep(Duration::from_millis(200));
         assert!(granted().0 < 0 && granted().1 == 1, "F1 must use the reward function");
 
-        // F9 has to save these two files, and only once.
-        let machine = Block::new(0x200);
-        for (i, word) in [0x4C53_7366, 1, 3, 3, 0x54, 0x100u32].into_iter().enumerate() {
-            machine.put(i * 4, word);
-        }
-        machine.put(0x168, 0x5EED_5EEDu32);
+        // F9 has to save this script, and only once.
         let script = Block::new(0x200);
         for (i, word) in [0x0044_5645, 0xFF01_FF00u32, 0xCD, 0x100, 1].into_iter().enumerate() {
             script.put(i * 4, word);

@@ -1,9 +1,9 @@
 //! Observes calls to the game's functions that add items to the inventory.
 
+use crate::hook;
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
-use retour::RawDetour;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
@@ -65,19 +65,18 @@ pub unsafe fn observe(
         Layer::AddFromChest => detoured::<2>,
         Layer::NewEntry => detoured::<3>,
     };
-    // SAFETY: the caller vouches for `address`; `replacement` has a compatible signature.
-    let detour =
-        unsafe { RawDetour::new(address as *const (), replacement as *const ()) }.map_err(|e| e.to_string())?;
-    // SAFETY: the trampoline runs the original function.
-    let original = unsafe { std::mem::transmute::<*const (), Function>(std::ptr::from_ref(detour.trampoline())) };
-    let observer = Box::new(observer);
-    if HOOKS[layer as usize].set(Hook { original, observer }).is_err() {
+    let slot = &HOOKS[layer as usize];
+    if slot.get().is_some() {
         return Err("already hooked".into());
     }
-    // SAFETY: the hook is set, so `detoured` can run from here on.
-    unsafe { detour.enable() }.map_err(|e| e.to_string())?;
-    std::mem::forget(detour); // stays for the life of the process
-    Ok(())
+    let prepare = |original| {
+        // SAFETY: the original has this signature, or fewer parameters.
+        let original = unsafe { std::mem::transmute::<*const (), Function>(original) };
+        let observer = Box::new(observer);
+        let _ = slot.set(Hook { original, observer });
+    };
+    // SAFETY: the caller vouches for `address`.
+    unsafe { hook::install(address, replacement as *const (), prepare) }
 }
 
 #[allow(clippy::too_many_arguments)]

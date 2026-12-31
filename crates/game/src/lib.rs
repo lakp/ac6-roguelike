@@ -3,7 +3,10 @@
 
 pub mod capture;
 pub mod grants;
+pub mod health;
+pub mod hook;
 pub mod locate;
+pub mod menu;
 pub mod module;
 pub mod process;
 pub mod scripts;
