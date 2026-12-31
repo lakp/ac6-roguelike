@@ -1,12 +1,30 @@
 //! `ac6-roguelike.ini`.
 
+use crate::pool::Odds;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Enables the testing keys F1, F2 and F3.
     pub debug_keys: bool,
+    pub rewards: Rewards,
     pub diagnostics: Diagnostics,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rewards {
+    /// Parts for each story mission won.
+    pub parts_per_mission: u32,
+    pub odds: Odds,
+}
+
+impl Default for Rewards {
+    fn default() -> Self {
+        Self {
+            parts_per_mission: 1,
+            odds: Odds::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +50,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             debug_keys: true,
+            rewards: Rewards::default(),
             diagnostics: Diagnostics {
                 hook_grants: true,
                 save_code: true,
@@ -69,16 +88,30 @@ impl Config {
                 warnings.push(format!("ini line {}: {e}", i + 1));
             }
         }
+        let odds = &mut cfg.rewards.odds;
+        if (odds.weapon, odds.frame, odds.internal) == (0, 0, 0) {
+            *odds = Odds {
+                balance_slots: odds.balance_slots,
+                ..Odds::default()
+            };
+            warnings.push("all odds are 0, using the defaults; parts_per_mission = 0 turns rewards off".into());
+        }
         (cfg, warnings)
     }
 
     fn set(&mut self, section: &str, key: &str, value: &str) -> Result<(), String> {
         let d = &mut self.diagnostics;
+        let r = &mut self.rewards;
         match (section, key) {
             ("diagnostics", "hook_grants") => d.hook_grants = boolean(value)?,
             ("diagnostics", "save_code") => d.save_code = boolean(value)?,
             ("diagnostics", "save_scripts") => d.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
+            ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
+            ("rewards", "weapon_odds") => r.odds.weapon = number(value)?,
+            ("rewards", "frame_odds") => r.odds.frame = number(value)?,
+            ("rewards", "internal_odds") => r.odds.internal = number(value)?,
+            ("rewards", "balance_slots") => r.odds.balance_slots = boolean(value)?,
             ("diagnostics", "poll_interval_ms") => d.poll_interval = millis(value, 50)?,
             ("diagnostics", "startup_delay_ms") => d.startup_delay = millis(value, 0)?,
             ("diagnostics", "window_timeout_ms") => d.window_timeout = millis(value, 0)?,
@@ -126,5 +159,29 @@ mod tests {
         assert_eq!(cfg.diagnostics.poll_interval, Duration::from_millis(50));
         assert_eq!(cfg.diagnostics.max_flag, Config::default().diagnostics.max_flag);
         assert_eq!(warnings.len(), 3);
+    }
+
+    #[test]
+    fn rewards_take_any_whole_number() {
+        let (cfg, warnings) = Config::parse(
+            "[rewards]\nparts_per_mission = 5000\nweapon_odds = 0\nframe_odds = 700\nbalance_slots = false",
+        );
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(cfg.rewards.parts_per_mission, 5000);
+        let odds = Odds {
+            weapon: 0,
+            frame: 700,
+            internal: 25,
+            balance_slots: false,
+        };
+        assert_eq!(cfg.rewards.odds, odds);
+    }
+
+    #[test]
+    fn senseless_rewards_become_the_defaults() {
+        let (cfg, warnings) = Config::parse("[rewards]\nparts_per_mission = -1\nweapon_odds = many");
+        assert_eq!((cfg.rewards, warnings.len()), (Rewards::default(), 2));
+        let (cfg, warnings) = Config::parse("[rewards]\nweapon_odds=0\nframe_odds=0\ninternal_odds=0");
+        assert_eq!((cfg.rewards, warnings.len()), (Rewards::default(), 1));
     }
 }

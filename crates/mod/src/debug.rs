@@ -7,12 +7,13 @@ use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
-use ac6rl_core::pool;
+use ac6rl_core::pool::{self, Odds};
 use ac6rl_core::watch::{Muter, Verdict};
 use ac6rl_game::grants;
 use ac6rl_game::health::{self, Hit};
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{Duration, Instant};
 
@@ -25,26 +26,32 @@ pub struct Award(pub u64);
 
 impl Award {
     /// Adds a random part the player does not own. The popup for it shows in the garage.
-    pub fn give(self, flags: &Snapshot, inventory: &Inventory) {
+    pub fn give(self, flags: &Snapshot, inventory: &Inventory, odds: &Odds) {
         if !in_garage(flags) && !mission::running(flags) {
             log!("F1: ignored, only works in the garage and during missions");
             return;
         }
-        self.give_random("F1", inventory);
+        self.give_random("F1", inventory, odds, 1);
     }
 
-    /// The same, for a caller that knows the player is in the garage. `why` is for the log.
-    pub fn give_random(self, why: &str, inventory: &Inventory) {
+    /// The same with several parts, for a caller that knows the player is in the garage. Stops when
+    /// there are none left. `why` is for the log.
+    pub fn give_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) {
         // Each `RandomState` has different keys, which makes this a random number.
-        let random = RandomState::new().build_hasher().finish();
-        let Some(part) = pool::draw(|p| inventory.items.contains_key(&p), random) else {
-            log!("{why}: every part is owned already");
-            return;
-        };
-        log!("{why}: adding {part}");
-        // SAFETY: the caller found it by its code, and the player is where it works.
-        unsafe { grants::give(self.0, part) };
-        popup::announce(part);
+        let random = || RandomState::new().build_hasher().finish();
+        let mut added = BTreeSet::new();
+        for _ in 0..parts {
+            let owned = |p| inventory.items.contains_key(&p) || added.contains(&p);
+            let Some(part) = pool::draw(owned, odds, random) else {
+                log!("{why}: no part left that the player does not own");
+                return;
+            };
+            log!("{why}: adding {part}");
+            // SAFETY: the caller found it by its code, and the player is where it works.
+            unsafe { grants::give(self.0, part) };
+            popup::announce(part);
+            added.insert(part);
+        }
     }
 }
 

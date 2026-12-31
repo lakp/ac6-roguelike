@@ -52,11 +52,11 @@ pub fn before_results(flags: &Snapshot) -> bool {
     any(flags, WON, &[SUCCESS_SCREEN, SUCCESS_OVER])
 }
 
-/// Counts the story missions won, each of which earns a random part.
+/// Counts the story missions won, each of which earns a reward.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Earned {
-    /// Parts to hand out on the next visit to the garage. Some missions follow another directly.
-    pub parts: u32,
+    /// Rewards to hand out on the next visit to the garage. Some missions follow another directly.
+    pub rewards: u32,
     /// The flag of the last win counted, for as long as it stays on.
     counted: Option<u32>,
 }
@@ -68,14 +68,14 @@ impl Earned {
         const STORY: std::ops::Range<i32> = 1..9000;
         if row < 0 {
             // Back at the title screen: the next save may be another one.
-            self.parts = 0;
+            self.rewards = 0;
         }
         let won = |f: &u32| *f >= FIRST && *f % PER_MISSION == WON;
         let won = flags.set_flags().into_iter().find(won);
         // A save can be loaded with the flag of its last win still on.
         let new = won.is_some() && won != self.counted && STORY.contains(&row);
         self.counted = won;
-        self.parts += u32::from(new);
+        self.rewards += u32::from(new);
         new
     }
 }
@@ -118,9 +118,9 @@ mod tests {
     }
 
     #[test]
-    fn each_story_win_earns_one_part() {
+    fn each_story_win_earns_one_reward() {
         let mut earned = Earned::default();
-        let mut update = |row, events: &[u32]| (earned.update(row, &Snapshot::of(events)), earned.parts);
+        let mut update = |row, events: &[u32]| (earned.update(row, &Snapshot::of(events)), earned.rewards);
         assert_eq!(update(4030, &[2_106_405_401]), (false, 0));
         assert_eq!(update(4030, &[2_106_405_403]), (true, 1));
         assert_eq!(update(4030, &[2_106_405_403, 2_106_405_404]), (false, 1), "same win");
@@ -138,7 +138,7 @@ mod tests {
         for (row, flag) in [(2050, 2_102_605_413), (9200, 2_109_005_403), (9001, 2_102_605_403)] {
             assert!(!earned.update(row, &Snapshot::of(&[flag])));
         }
-        assert_eq!(earned.parts, 0);
+        assert_eq!(earned.rewards, 0);
     }
 
     #[test]

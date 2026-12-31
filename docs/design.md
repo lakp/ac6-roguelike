@@ -7,7 +7,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Start:** the FINDER EYE / ORBITER / TOOL ARM / CRAWLER starter frame is replaced with JAILBREAK.
 - **First garage visit:** the player has the starter kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01,
   AG-J-098 JOSO) and one random weapon.
-- **Mission cleared** (built in 0.9.0)**:** one random part the player does not own, announced in the garage with the game's large popup.
+- **Mission cleared** (built in 0.9.0)**:** random parts the player does not own, one by default, announced in the garage with the game's large popup.
 - **Arena wins** give no part.
 - **Never unlocked:** shop, training, mission replay.
 - **Loghunt rewards and chests that contain parts:** replaced with a random part, or disabled in the ini.
@@ -45,7 +45,7 @@ Assumed, not confirmed: abandoning a mission is a failure; failing the opening m
 | Chests, Loghunt | A filter on the game's part grants: allow, replace or block |
 | Resets | The game's own functions, not save snapshots. A small marker file finishes a reset interrupted by quitting |
 
-## Planned: number and kind of parts
+## Number and kind of parts (built in 0.10.0)
 
 A playthrough has about 37 missions, and 192 of the 312 parts in the pool are weapons, 84 frame parts and 36 internals.
 With every part equally likely, one recorded playthrough gave 25 weapons, 8 frame parts and 3 internals.

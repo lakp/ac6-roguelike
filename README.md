@@ -5,7 +5,8 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
 
 **Current state: testing build.** The first two rules of [docs/design.md](docs/design.md) work:
 
-- Winning a story mission gives a random part you do not own, with a popup in the garage.
+- Winning a story mission gives a random part you do not own, with a popup in the garage. The number of parts and the
+  odds for weapons, frame parts and internals are set under `[rewards]` in `ac6-roguelike.ini`.
 - The game no longer gives parts for free at fixed points (ALBA, MELANDER C3 and so on), except VE-60SNA.
 
 The build also records what the game does, for the rules still to come, and has keys that speed up testing.

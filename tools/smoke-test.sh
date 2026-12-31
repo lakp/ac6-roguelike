@@ -11,7 +11,7 @@ dir=$(mktemp -d)
 clean=(env -i HOME="$HOME" PATH="$PATH" WINEPREFIX="$dir/prefix" WINEDEBUG=-all)
 trap '"${clean[@]}" wineserver -k 2>/dev/null || true; rm -rf "$dir"' EXIT
 cp "target/$target/release/"{ac6_roguelike.dll,smoke-host.exe} "$dir"
-printf '[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
+printf '[rewards]\nweapon_odds=0\ninternal_odds=0\n[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
 (cd "$dir" && "${clean[@]}" timeout 90 xvfb-run -a wine smoke-host.exe)
 
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="${clean[*]} wine" cargo test -q -p ac6-roguelike -p ac6rl-game --target "$target"
@@ -47,7 +47,7 @@ F2: told the game to win the mission: true
 F2: the mission is over, flag reset: true
 popup: not available, its functions were not found with certainty
 F1: ignored, only works in the garage and during missions
-F1: adding 
+F1: adding Protector
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
 , 1 new, searched

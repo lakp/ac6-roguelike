@@ -3,7 +3,7 @@
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
-use ac6rl_core::config::Config;
+use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::esd;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
@@ -129,7 +129,7 @@ pub fn run(config: &Config) {
         install_hooks(&module, &found, code);
     }
 
-    let mut watcher = Watcher::new(cfg, module, found);
+    let mut watcher = Watcher::new(config, module, found);
     let mut award = Hotkey::new(VK_F1);
     let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
@@ -604,11 +604,13 @@ struct Watcher {
     garage_menu: bool,
     popup_overdue: bool,
     earned: Earned,
+    rewards: Rewards,
     machines: Option<MachineSaver>,
 }
 
 impl Watcher {
-    fn new(cfg: &ac6rl_core::config::Diagnostics, module: GameModule, found: BTreeMap<&'static str, Found>) -> Self {
+    fn new(config: &Config, module: GameModule, found: BTreeMap<&'static str, Found>) -> Self {
+        let cfg = &config.diagnostics;
         Self {
             module,
             found,
@@ -630,6 +632,7 @@ impl Watcher {
             garage_menu: false,
             popup_overdue: false,
             earned: Earned::default(),
+            rewards: config.rewards,
             machines: cfg.save_scripts.then(MachineSaver::default),
         }
     }
@@ -675,21 +678,29 @@ impl Watcher {
         if let Some((row, flags)) = self.current_mission().zip(self.flags.as_ref())
             && self.earned.update(row, flags)
         {
-            log!("REWARD: mission {row} won, parts to give: {}", self.earned.parts);
+            log!(
+                "REWARD: mission {row} won, rewards to give: {} of {} part(s)",
+                self.earned.rewards,
+                self.rewards.parts_per_mission
+            );
         }
     }
 
-    /// Hands out a part for a mission won, if there is one to give.
+    /// Hands out the parts for a mission won, if there is one to reward.
     fn give_reward(&mut self) {
         let Some((award, data)) = self.award().zip(self.game_data_man()) else {
             return;
         };
-        if self.earned.parts == 0 || Inventory::read(&Process, data).is_none() {
+        if self.earned.rewards == 0 || Inventory::read(&Process, data).is_none() {
             return;
         }
-        self.earned.parts -= 1;
+        self.earned.rewards -= 1;
+        let Rewards {
+            parts_per_mission,
+            odds,
+        } = self.rewards;
         let give = move || match Inventory::read(&Process, data) {
-            Some(inventory) => award.give_random("REWARD", &inventory),
+            Some(inventory) => award.give_random("REWARD", &inventory, &odds, parts_per_mission),
             None => log!("ERROR: a reward was lost, the inventory cannot be read"),
         };
         if let Err(give) = popup::on_game_thread(Box::new(give)) {
@@ -747,7 +758,7 @@ impl Watcher {
             .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
         let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
         match (self.award(), flags, inventory) {
-            (Some(award), Some(flags), Some(inventory)) => award.give(&flags, &inventory),
+            (Some(award), Some(flags), Some(inventory)) => award.give(&flags, &inventory, &self.rewards.odds),
             _ => log!("F1: ignored, the game is not ready or its add-item function was not found"),
         }
     }
