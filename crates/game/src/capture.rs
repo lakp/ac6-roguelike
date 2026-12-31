@@ -8,8 +8,9 @@ use std::ops::Range;
 use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_RUNTIME_FUNCTION_ENTRY, RtlLookupFunctionEntry};
 
 const MAX_BYTES: usize = 0x60_0000;
-/// Functions of a class to save, at most.
+/// Functions of a class to save, at most: of one that code refers to, and of one asked for.
 const MAX_METHODS: u64 = 24;
+const ALL_METHODS: u64 = 80;
 /// How much to save of code that belongs to no function.
 const FRAGMENT: usize = 0x200;
 
@@ -50,6 +51,12 @@ impl Capture {
             out.push((start, code));
         }
         out
+    }
+
+    /// The functions in this class table, and those they call, up to `depth` levels down.
+    pub fn class(&mut self, module: &GameModule, table: u64, depth: u32) -> Vec<(u64, Vec<u8>)> {
+        let methods: Vec<_> = table_entries(module, table, ALL_METHODS).collect();
+        methods.into_iter().flat_map(|m| self.tree(module, m, depth)).collect()
     }
 
     /// Where a function continues if it starts with a jump, which the game's copy protection
@@ -131,10 +138,12 @@ fn methods<'a>(module: &'a GameModule, start: u64, code: &'a [u8]) -> impl Itera
         }
         jump_target(start + i as u64 + 2, w[2..].first_chunk()?).filter(|t| module.contains(*t) && !module.is_code(*t))
     });
-    tables.flat_map(move |table| {
-        (0..MAX_METHODS)
-            .map_while(move |i| Process.u64(table + 8 * i))
-            .take_while(|f| module.is_code(*f))
-            .filter(|f| bounds(module, *f).is_some_and(|b| b.start == *f))
-    })
+    tables.flat_map(move |table| table_entries(module, table, MAX_METHODS))
+}
+
+fn table_entries(module: &GameModule, table: u64, most: u64) -> impl Iterator<Item = u64> + '_ {
+    (0..most)
+        .map_while(move |i| Process.u64(table + 8 * i))
+        .take_while(|f| module.is_code(*f))
+        .filter(|f| bounds(module, *f).is_some_and(|b| b.start == *f))
 }

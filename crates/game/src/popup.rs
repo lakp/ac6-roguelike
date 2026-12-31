@@ -1,13 +1,15 @@
 //! Shows the game's large popup for a new part, as the results screen does.
 //!
 //! Every open menu window is a step that the game runs once per frame. The popup is such a step
-//! too, and needs a parent to be drawn in. So once any window is open, the popup is created with
-//! the same parent as that window, its host, and runs right after it until the player closes it.
+//! too, and needs a parent to be drawn in. So it is created with the same parent as the window
+//! that opened last, which is the one the player is using, and runs right after that window, its
+//! host, until the player closes it.
 
 use crate::hook;
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::windows::Windows;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
@@ -33,6 +35,10 @@ const PARENT: u64 = 0x50;
 const WINDOW: u64 = 0x130;
 /// In a step's table of functions.
 const RUN: u64 = 0x10;
+/// In a window's table of functions: closes it, with the status that its step will then have.
+const CLOSE: u64 = 0xB8;
+/// The status with which the game closes windows by itself.
+const CLOSED: u64 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -47,8 +53,14 @@ pub enum Event {
     Refused {
         item: ItemId,
     },
-    /// The host window closed first.
+    /// The popup's parent has no other windows left.
     Lost,
+    /// A window opened, which can be the popup's.
+    Window {
+        step: u64,
+        window: u64,
+        parent: u64,
+    },
 }
 
 struct Hook {
@@ -62,24 +74,35 @@ struct Open {
     popup: u64,
     /// The step of the host window.
     host: u64,
+    parent: u64,
+    /// The last frame in which the popup ran.
+    frame: u64,
+    number: u64,
+    /// Whether its window was reported.
+    seen: bool,
 }
 
 #[derive(Debug)]
 struct State {
     waiting: VecDeque<ItemId>,
+    windows: Windows,
     open: Option<Open>,
+    opened: u64,
 }
 
 static HOOK: OnceLock<Hook> = OnceLock::new();
 static STATE: Mutex<State> = Mutex::new(State {
     waiting: VecDeque::new(),
+    windows: Windows::new(),
     open: None,
+    opened: 0,
 });
 static ALLOWED: AtomicBool = AtomicBool::new(false);
-static OPEN: AtomicBool = AtomicBool::new(false);
+/// Number of the popup that is open, and of the one to close, or 0.
+static CURRENT: AtomicU64 = AtomicU64::new(0);
+static UNWANTED: AtomicU64 = AtomicU64::new(0);
 /// Set while the hook does its own work, which can lead back to the hook.
 static BUSY: AtomicBool = AtomicBool::new(false);
-static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -95,14 +118,20 @@ pub fn allow(allowed: bool) {
     ALLOWED.store(allowed, Relaxed);
 }
 
-/// Whether a popup is being created or is open.
-pub fn is_open() -> bool {
-    OPEN.load(Relaxed)
+/// Number of the popup that is being created or is open.
+pub fn current() -> Option<u64> {
+    Some(CURRENT.load(Relaxed)).filter(|n| *n != 0)
+}
+
+/// Closes the popup with this number, unless it is closed already.
+pub fn close(number: u64) {
+    UNWANTED.store(number, Relaxed);
 }
 
 /// Number of popups that have yet to open, and of frames in which a window was seen.
 pub fn waiting() -> (usize, u64) {
-    (state().waiting.len(), FRAMES.load(Relaxed))
+    let state = state();
+    (state.waiting.len(), state.windows.frame())
 }
 
 /// Has to be called once before popups can open.
@@ -134,11 +163,10 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
     // SAFETY: the game's own arguments.
     let result = unsafe { (hook.original)(step, status, clock, a4) };
     if !BUSY.swap(true, Relaxed) {
-        FRAMES.fetch_add(1, Relaxed);
         // SAFETY: the original has just written the status.
         let running = is_running(unsafe { status.read() });
         let _ = catch_unwind(AssertUnwindSafe(|| hook.frame(step, running, now)));
-        OPEN.store(state().open.is_some(), Relaxed);
+        CURRENT.store(state().open.as_ref().map_or(0, |o| o.number), Relaxed);
         BUSY.store(false, Relaxed);
     }
     result
@@ -153,34 +181,67 @@ impl Hook {
     /// Runs after the window step `host`, on the game's thread.
     fn frame(&self, host: u64, running: bool, now: Clock) {
         let mut state = state();
-        if state.open.is_none() && running && ALLOWED.load(Relaxed) && !state.waiting.is_empty() {
-            let window = Process.ptr(host + WINDOW);
-            let Some(parent) = window.and_then(|_| Process.ptr(host + PARENT)) else {
-                return;
-            };
+        let state = &mut *state;
+        let window = Process.ptr(host + WINDOW).filter(|_| running);
+        let parent = window.and_then(|_| Process.ptr(host + PARENT)).unwrap_or_default();
+        if state.windows.ran(host, window.is_some()) {
+            self.report(host, window, parent);
+        }
+        let ready = state.open.is_none() && ALLOWED.load(Relaxed) && state.windows.newest() == Some(host);
+        if ready && parent != 0 {
             let Some(item) = state.waiting.pop_front() else { return };
-            OPEN.store(true, Relaxed);
+            state.opened += 1;
+            CURRENT.store(state.opened, Relaxed);
             let popup = self.create(parent, item);
             if popup == 0 {
                 return (self.observer)(Event::Refused { item });
             }
-            state.open = Some(Open { popup, host });
+            state.open = Some(Open {
+                popup,
+                host,
+                parent,
+                frame: 0,
+                number: state.opened,
+                seen: false,
+            });
             (self.observer)(Event::Opened { item, parent });
         }
-        let Some(open) = state.open.take_if(|open| open.host == host) else {
+
+        let Some(open) = &mut state.open else { return };
+        let frame = state.windows.frame();
+        if !state.windows.contains(open.host) {
+            const PATIENCE: u64 = 3;
+            if parent == open.parent {
+                open.host = host;
+            } else if frame > open.frame + PATIENCE {
+                // The parent may be gone, and the popup's window with it, so leave the popup alone.
+                state.open = None;
+                return (self.observer)(Event::Lost);
+            }
+        }
+        if open.host != host {
             return;
-        };
-        if !running {
-            // The parent may be gone, and the popup's window with it, so leave the popup alone.
-            return (self.observer)(Event::Lost);
+        }
+        open.frame = frame;
+        if UNWANTED.swap(0, Relaxed) == open.number {
+            close_window(open.popup);
         }
         let status = tick(open.popup, now);
         if is_running(status) {
-            state.open = Some(open);
+            let window = Process.ptr(open.popup + WINDOW);
+            if window.is_some() && !std::mem::replace(&mut open.seen, true) {
+                self.report(open.popup, window, open.parent);
+            }
         } else {
             release(open.popup);
+            state.open = None;
             (self.observer)(Event::Closed { status });
         }
+    }
+
+    fn report(&self, step: u64, window: Option<u64>, parent: u64) {
+        let window = window.unwrap_or_default();
+        (self.observer)(Event::Window { step, window, parent });
     }
 
     fn create(&self, parent: u64, item: ItemId) -> u64 {
@@ -205,6 +266,16 @@ fn tick(step: u64, mut now: Clock) -> u64 {
     status
 }
 
+/// Asks a step's window to close, which the step notices when it runs.
+fn close_window(step: u64) {
+    let window = Process.ptr(step + WINDOW);
+    let close = window.and_then(|w| Process.ptr(Process.ptr(w)? + CLOSE));
+    if let Some((window, close)) = window.zip(close) {
+        // SAFETY: the game's own way to close a window, which the step keeps alive.
+        unsafe { std::mem::transmute::<*const (), unsafe extern "system" fn(u64, u64)>(close as _)(window, CLOSED) };
+    }
+}
+
 /// Gives up the reference that creating the step gave us.
 fn release(step: u64) {
     // SAFETY: we hold a reference, so the step still exists. The game counts atomically too.
@@ -222,24 +293,24 @@ mod tests {
 
     const RUNNING: u64 = 1;
     const DONE: u64 = 2;
+    /// Marks the steps of hosts, at a place that popups do not use here.
+    const HOST: usize = 0x20;
     static TICKS: AtomicU64 = AtomicU64::new(0);
     static DESTROYED: AtomicU64 = AtomicU64::new(0);
-    static GIVEN_PARENT: AtomicU64 = AtomicU64::new(0);
-    static HOST_STATUS: AtomicU64 = AtomicU64::new(RUNNING);
+    static CLOSED_WITH: AtomicU64 = AtomicU64::new(0);
     static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 
-    /// Runs both the host, for which `step` has a window, and the popup, for which it has none.
+    /// Runs hosts, which stay open, and popups, which close in their third frame or when told to.
     #[inline(never)]
     unsafe extern "system" fn run(step: *const u64, status: *mut u64, clock: *mut Clock) -> *mut u64 {
         // SAFETY: only called with the arrays below.
         unsafe {
             assert_eq!((*clock).seconds, 16);
             (*clock).seconds = 0;
-            let host = step.byte_add(WINDOW as usize).read() != 0;
-            status.write(match host {
-                true => HOST_STATUS.load(Relaxed),
-                false if TICKS.fetch_add(1, Relaxed) % 3 == 2 => DONE,
-                false => RUNNING,
+            status.write(match step.add(HOST).read() {
+                0 if CLOSED_WITH.load(Relaxed) != 0 => CLOSED_WITH.swap(0, Relaxed),
+                0 if TICKS.fetch_add(1, Relaxed) % 3 == 2 => DONE,
+                _ => RUNNING,
             });
         }
         status
@@ -249,16 +320,21 @@ mod tests {
         DESTROYED.store(step, Relaxed);
     }
 
-    unsafe extern "system" fn create(out: *mut u64, parent: u64, items: *const [u64; 4]) -> *mut u64 {
-        GIVEN_PARENT.store(parent, Relaxed);
+    unsafe extern "system" fn close_with(_window: u64, status: u64) {
+        CLOSED_WITH.store(status, Relaxed);
+    }
+
+    unsafe extern "system" fn create(out: *mut u64, _parent: u64, items: *const [u64; 4]) -> *mut u64 {
         // SAFETY: as above.
         unsafe {
             let [_, first, last, _] = items.read();
             assert_eq!(last - first, 4);
-            let table = Box::leak(Box::new([destroy as *const () as u64, 0, run as *const () as u64]));
+            let step_table = [destroy as *const () as u64, 0, run as *const () as u64];
+            let window = [Box::leak(Box::new([close_with as *const () as u64; 24])).as_ptr() as u64];
             let step = Box::leak(Box::new([0u64; 0x40]));
-            step[0] = table.as_ptr() as u64;
+            step[0] = Box::leak(Box::new(step_table)).as_ptr() as u64;
             step[1] = 1;
+            step[WINDOW as usize / 8] = Box::leak(Box::new(window)).as_ptr() as u64;
             out.write(if (first as *const u32).read() == 404 {
                 0
             } else {
@@ -268,22 +344,35 @@ mod tests {
         out
     }
 
+    fn host(parent: &u64) -> Box<[u64; 0x40]> {
+        let mut step = Box::new([0u64; 0x40]);
+        step[HOST] = 1;
+        step[WINDOW as usize / 8] = parent as *const u64 as u64;
+        step[PARENT as usize / 8] = parent as *const u64 as u64;
+        step
+    }
+
     #[test]
-    fn a_popup_runs_along_with_its_host() {
+    fn a_popup_belongs_to_the_newest_window() {
         let run_window = std::hint::black_box(run as unsafe extern "system" fn(*const u64, *mut u64, *mut Clock) -> _);
-        let mut host = [0u64; 0x40];
-        let (window, parent) = ([7u64], [8u64]);
-        host[WINDOW as usize / 8] = window.as_ptr() as u64;
-        host[PARENT as usize / 8] = parent.as_ptr() as u64;
-        let frame = || {
-            let (mut status, mut clock) = (0, Clock { table: 0, seconds: 16 });
-            // SAFETY: stand-ins with the layout that the hook expects.
-            unsafe { run_window(host.as_ptr(), &mut status, &mut clock) };
+        let (background, parent) = (7u64, 8u64);
+        let (first, second, third) = (host(&background), host(&parent), host(&parent));
+        let frame = |hosts: &[&[u64; 0x40]]| {
+            for host in hosts {
+                let (mut status, mut clock) = (0, Clock { table: 0, seconds: 16 });
+                // SAFETY: stand-ins with the layout that the hook expects.
+                unsafe { run_window(host.as_ptr(), &mut status, &mut clock) };
+            }
         };
-        let events = || std::mem::take(&mut *EVENTS.lock().unwrap());
+        let all_events = || std::mem::take(&mut *EVENTS.lock().unwrap());
+        let events = || {
+            let mut events = all_events();
+            events.retain(|e| !matches!(e, Event::Window { .. }));
+            events
+        };
         let opened = |id| Event::Opened {
             item: ItemId(id),
-            parent: parent.as_ptr() as u64,
+            parent: &raw const parent as u64,
         };
         // SAFETY: as above.
         unsafe {
@@ -292,32 +381,58 @@ mod tests {
             })
             .unwrap();
         }
+        let both = [&*first, &*second];
 
         announce(ItemId(5));
-        frame();
-        assert_eq!((events(), waiting().0), (vec![], 1), "not allowed yet");
+        frame(&both);
+        frame(&both);
+        let windows: Vec<_> = all_events()
+            .into_iter()
+            .map(|e| match e {
+                Event::Window { step, .. } => step,
+                other => panic!("not allowed yet: {other:?}"),
+            })
+            .collect();
+        assert_eq!(windows, [first.as_ptr() as u64, second.as_ptr() as u64]);
+        assert_eq!((waiting().0, current()), (1, None));
 
         allow(true);
         announce(ItemId(404));
         announce(ItemId(6));
-        frame();
-        assert_eq!(events(), [opened(5)]);
-        assert!(is_open());
-        assert_eq!(GIVEN_PARENT.load(Relaxed), parent.as_ptr() as u64);
-        frame();
+        frame(&both);
+        assert_eq!((events(), current()), (vec![opened(5)], Some(1)));
+        frame(&both);
         assert_eq!((events(), DESTROYED.load(Relaxed)), (vec![], 0));
-        frame();
+        frame(&both);
         assert_eq!(events(), [Event::Closed { status: DONE }]);
         assert_ne!(DESTROYED.swap(0, Relaxed), 0);
-        assert!(!is_open());
+        assert_eq!(current(), None);
 
-        frame();
+        frame(&both);
         assert_eq!(events(), [Event::Refused { item: ItemId(404) }]);
-        frame();
-        assert_eq!(events(), [opened(6)]);
-        HOST_STATUS.store(DONE, Relaxed);
-        frame();
-        frame();
+        frame(&both);
+        assert_eq!((events(), current()), (vec![opened(6)], Some(3)));
+        close(1);
+        frame(&both);
+        assert_eq!(events(), [], "that was another popup");
+        close(3);
+        frame(&both);
+        assert_eq!(events(), [Event::Closed { status: CLOSED }]);
+
+        // The host gives way to another window with the same parent, and then there is none.
+        TICKS.store(0, Relaxed);
+        DESTROYED.store(0, Relaxed);
+        announce(ItemId(7));
+        frame(&both);
+        assert_eq!(events(), [opened(7)]);
+        let next = [&*first, &*third];
+        frame(&next);
+        assert_eq!(TICKS.load(Relaxed), 1, "the old host may still run");
+        frame(&next);
+        assert_eq!((events(), TICKS.load(Relaxed)), (vec![], 2));
+        for _ in 0..8 {
+            frame(&[&first]);
+        }
         assert_eq!((events(), DESTROYED.load(Relaxed)), (vec![Event::Lost], 0));
     }
 }

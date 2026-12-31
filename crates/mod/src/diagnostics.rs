@@ -1,6 +1,7 @@
 //! Records what the game does.
 
 use crate::debug::{self, Award, WeakEnemies, Winner};
+use crate::dismiss::Dismisser;
 use crate::log;
 use ac6rl_core::config::Config;
 use ac6rl_core::esd;
@@ -116,6 +117,7 @@ pub fn run(config: &Config) {
     let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
     let mut marker = Hotkey::new(VK_F9);
+    let mut dismisser = Dismisser::default();
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
@@ -124,6 +126,7 @@ pub fn run(config: &Config) {
     }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
+        dismisser.step();
         let marked = marker.pressed();
         if marked || Instant::now() >= next_poll {
             let started = Instant::now();
@@ -189,7 +192,18 @@ impl CodeSaver {
     fn save(&mut self, game: &GameModule, root: u64, depth: u32) -> usize {
         let Some(file) = &mut self.file else { return 0 };
         let functions = self.capture.tree(game, root, depth);
-        for (start, bytes) in &functions {
+        Self::write(file, game, &functions)
+    }
+
+    /// Saves the functions of a class in the same way.
+    fn save_class(&mut self, game: &GameModule, table: u64, depth: u32) -> usize {
+        let Some(file) = &mut self.file else { return 0 };
+        let functions = self.capture.class(game, table, depth);
+        Self::write(file, game, &functions)
+    }
+
+    fn write(file: &mut File, game: &GameModule, functions: &[(u64, Vec<u8>)]) -> usize {
+        for (start, bytes) in functions {
             let _ = writeln!(file, "{:x} {}", game.rva(*start), hex(bytes));
         }
         functions.len()
@@ -206,7 +220,7 @@ fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeS
         },
         None => log!("{CREATE_STEP} hook: skipped, the function was not found with certainty"),
     }
-    install_popup(module, found);
+    install_popup(module, found, &code);
     let (game, saver) = (module.clone(), Arc::clone(&code));
     crash::observe(move |fault| log_fault(&game, &saver, &fault));
     for (name, layer) in [
@@ -273,7 +287,7 @@ fn log_fault(game: &GameModule, code: &Mutex<CodeSaver>, fault: &Fault) {
 /// Where `RUN_WINDOW` is on 1.09.1, in case other functions look the same.
 const RUN_WINDOW_AT: u64 = 0xD6_1AF0;
 
-fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>) {
+fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
     let expected = module.base + RUN_WINDOW_AT;
     let run = found.get(RUN_WINDOW).and_then(|f| {
         let known = f.targets.contains(&expected).then_some(expected);
@@ -288,17 +302,65 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>) {
         return;
     };
     let game = module.clone();
+    let classes = class_saver(module, code);
+    let muter = Mutex::new(Muter::new(4));
     let observer = move |event| match event {
+        popup::Event::Window { step, window, parent } => {
+            let kind = Process.ptr(window).unwrap_or_default();
+            let verdict = muter.lock().map(|mut m| m.check(kind));
+            if !matches!(verdict, Ok(Verdict::Skip)) {
+                log!(
+                    "WINDOW {} opened by step {step:x}: {}, parent {}",
+                    movie(step),
+                    describe(&game, window),
+                    describe(&game, parent)
+                );
+                let _ = [window, parent].map(|o| Process.ptr(o).map(|table| classes.send(table)));
+            }
+        }
         popup::Event::Opened { item, parent } => log!("POPUP opened for {item} in {}", describe(&game, parent)),
         popup::Event::Closed { status } => log!("POPUP closed, status {status:#x}"),
         popup::Event::Refused { item } => log!("POPUP refused by the game for {item}"),
-        popup::Event::Lost => log!("POPUP lost, its host window closed"),
+        popup::Event::Lost => log!("POPUP lost, its parent has no windows left"),
     };
     // SAFETY: each pattern identified one place, inside the game's code.
     match unsafe { popup::install(run, create, observer) } {
         Ok(()) => log!("popup: ready"),
         Err(e) => log!("popup: not available, {e}"),
     }
+}
+
+/// Saves the code of the classes it is sent, on another thread, because that takes a while.
+fn class_saver(module: &GameModule, code: &Arc<Mutex<CodeSaver>>) -> std::sync::mpsc::Sender<u64> {
+    let (game, code) = (module.clone(), Arc::clone(code));
+    let (classes, new_classes) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut seen = BTreeSet::new();
+        for table in new_classes {
+            if game.contains(table) && seen.insert(table) {
+                let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+                let saved = code.save_class(&game, table, 1);
+                log!("code of class +{:#x}: {saved} functions saved", game.rva(table));
+            }
+        }
+    });
+    classes
+}
+
+/// Name of the file with the graphics of a step's window.
+fn movie(step: u64) -> String {
+    const NAME: u64 = 0x60;
+    const LONGEST: usize = 64;
+    let Some(name) = Process.ptr(step + NAME) else {
+        return "?".into();
+    };
+    let characters = (0..LONGEST as u64).map_while(|i| Process.bytes(name + 2 * i, 2));
+    let characters = characters
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|c| *c != 0);
+    char::decode_utf16(characters)
+        .map(|c| c.ok().filter(char::is_ascii_graphic).unwrap_or('?'))
+        .collect()
 }
 
 /// Logs a call, and saves the code of the functions it came through if possible.

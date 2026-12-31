@@ -1,7 +1,7 @@
 //! Testing shortcuts. Unlike the rest of this build, these change the game.
 
 use crate::log;
-use ac6rl_core::esd;
+use ac6rl_core::esd::{self, Wait};
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
@@ -52,18 +52,22 @@ pub fn in_garage(flags: &Snapshot) -> bool {
 /// The state machine that decides how a mission ends is the same for all of them. It ends in a win
 /// when the mission's own part says so, or when this flag is on. The garage turns it off.
 ///
-/// After that the mission's own ending runs. It can wait for something that did not happen yet, so
-/// it gets skipped if it takes too long.
+/// After that some parts of the mission's own run. They can wait for something that did not happen
+/// yet, so each gets skipped if it takes too long.
 #[derive(Debug, Default)]
 pub enum Winner {
     #[default]
     Idle,
     Asked,
-    Ending(Instant),
+    /// Since when, unless that part was skipped already.
+    Ending(Option<Instant>),
+    Results(Instant),
 }
 
 const WIN: u32 = 5051;
+/// The success screen normally follows a win after two seconds.
 const PATIENCE: Duration = Duration::from_secs(3);
+const RESULTS_PATIENCE: Duration = Duration::from_secs(5);
 
 impl Winner {
     pub fn win(&mut self, manager: u64, flags: &Snapshot) {
@@ -85,28 +89,42 @@ impl Winner {
                 // Turn it off once it has done its work, so that it cannot win the next one too.
                 let reset = set_flag(manager, WIN, false);
                 log!("F2: the mission is over, flag reset: {reset}");
-                *self = Self::Ending(Instant::now());
+                *self = Self::Ending(Some(Instant::now()));
             }
-            Self::Ending(_) if !mission::undecided(flags) => *self = Self::Idle,
-            Self::Ending(since) if since.elapsed() > PATIENCE => {
-                let skipped = machines.map_or(0, skip_own_ending);
-                log!("F2: the mission's own ending did not finish, skipped {skipped}");
-                *self = Self::Idle;
+            Self::Ending(_) if mission::before_results(flags) => *self = Self::Results(Instant::now()),
+            Self::Ending(since) if mission::undecided(flags) => {
+                if since.take_if(|s| s.elapsed() > PATIENCE).is_some() {
+                    skip(machines, &[Wait::Ending]);
+                }
             }
+            Self::Results(since) if mission::before_results(flags) => {
+                if since.elapsed() > RESULTS_PATIENCE {
+                    skip(machines, &[Wait::Debriefing, Wait::BeforeResults]);
+                    *self = Self::Idle;
+                }
+            }
+            Self::Ending(_) | Self::Results(_) => *self = Self::Idle,
             _ => {}
         }
     }
 }
 
 /// Changes the missions that are loaded, normally one. They are loaded anew for each sortie.
-fn skip_own_ending(repository: u64) -> usize {
-    esd::machines(&Process, repository)
-        .iter()
-        .filter(|m| m.name.starts_with("t01"))
-        .filter_map(|m| esd::skip_own_ending(&Process, m))
-        // SAFETY: gives one condition the formula of another one, which stays loaded as long.
-        .filter(|(at, change)| unsafe { Process.write(*at, change) })
-        .count()
+fn skip(repository: Option<u64>, waits: &[Wait]) {
+    let machines = repository.map(|r| esd::machines(&Process, r)).unwrap_or_default();
+    for machine in machines.iter().filter(|m| m.name.starts_with("t01")) {
+        for wait in waits {
+            let changes = esd::skip(&Process, machine, *wait);
+            // SAFETY: gives conditions the formula of another one, which stays loaded as long.
+            let done = changes.iter().filter(|(at, new)| unsafe { Process.write(*at, new) });
+            log!(
+                "F2: {} takes too long at {wait:?}, skipped {} of {}",
+                machine.name,
+                done.count(),
+                changes.len()
+            );
+        }
+    }
 }
 
 fn set_flag(manager: u64, flag: u32, on: bool) -> bool {

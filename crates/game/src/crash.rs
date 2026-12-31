@@ -41,7 +41,7 @@ unsafe extern "system" fn handler(exception: *mut EXCEPTION_POINTERS) -> i32 {
     const KEEP_LOOKING: i32 = 0;
     // SAFETY: the system passes valid records.
     let (record, c) = unsafe { (&*(*exception).ExceptionRecord, &*(*exception).ContextRecord) };
-    let during_popup = popup::is_open();
+    let during_popup = popup::current().is_some();
     if record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
         && SEEN[usize::from(during_popup)].fetch_add(1, Relaxed) < REPORTS
         && let Some(observer) = OBSERVER.get()

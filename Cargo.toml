@@ -4,7 +4,7 @@ members = ["crates/core", "crates/game", "crates/mod", "tools/smoke-host"]
 default-members = ["crates/core"]
 
 [workspace.package]
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 
 [workspace.dependencies]
@@ -23,6 +23,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

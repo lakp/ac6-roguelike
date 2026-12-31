@@ -34,16 +34,34 @@ pub struct Machine {
     pub size: usize,
 }
 
-/// A group and a state that all missions have. Here the machine that runs the mission waits until
-/// the mission's own ending, which follows a win, is over.
-const TOP: u64 = 0x7FFF_FFFE;
-const OWN_ENDING: u64 = 10;
-/// Sizes, and where they have the table of states, and the first condition's pointer.
+/// Where a mission waits for a part of its own that follows a win: a group and a state, the same
+/// in all missions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// Before the win counts: closing scenes and messages.
+    Ending,
+    /// After that, before the success screen.
+    Debriefing,
+    BeforeResults,
+}
+
+impl Wait {
+    const fn place(self) -> (u64, u64) {
+        match self {
+            Self::Ending => (0x7FFF_FFFE, 10),
+            Self::Debriefing => (0x7FFF_FFF4, 3),
+            Self::BeforeResults => (0x7FFF_FFF9, 38),
+        }
+    }
+}
+
+/// Sizes, and where they have the table of states, and that of pointers to conditions.
 const GROUP: u64 = 0x20;
 const STATE: u64 = 0x48;
 const STATES: u64 = 0x08;
 const STATE_COUNT: u64 = 0x10;
 const CONDITIONS: u64 = 0x08;
+const CONDITION_COUNT: u64 = 0x10;
 /// In a condition: those to check once it is true, and the pointer and length of its formula.
 const THEN: u64 = 0x18;
 const FORMULA: u64 = 0x28;
@@ -51,29 +69,37 @@ const FORMULA: u64 = 0x28;
 const HAS_ENDED: [u8; 4] = [0xB9, 0xBA, 0x96, 0xA1];
 const ALWAYS: [u8; 2] = [0x41, 0xA1];
 
-/// The change that makes a mission go on without waiting for its own ending: where, and what to
-/// write there. `None` if the machine is not built as expected.
-pub fn skip_own_ending(mem: &impl Memory, machine: &Machine) -> Option<(u64, [u8; 16])> {
+/// The changes that make a mission go on without waiting: where, and what to write there. Empty if
+/// the machine is not built as expected.
+pub fn skip(mem: &impl Memory, machine: &Machine, wait: Wait) -> Vec<(u64, [u8; 16])> {
+    changes(mem, machine, wait).unwrap_or_default()
+}
+
+fn changes(mem: &impl Memory, machine: &Machine, wait: Wait) -> Option<Vec<(u64, [u8; 16])>> {
     const MOST: i32 = 0x400;
-    let find = |table: u64, count: u64, size: u64, id: u64| {
-        let count = mem.i32(count).filter(|n| (1..=MOST).contains(n))?;
-        let table = mem.ptr(table)?;
-        (0..count as u64)
-            .map(|i| table + size * i)
-            .find(|at| mem.u64(*at) == Some(id))
+    let count = |at: u64| mem.i32(at).filter(|n| (1..=MOST).contains(n)).map(|n| n as u64);
+    let find = |table: u64, rows: u64, size: u64, id: u64| {
+        let (rows, table) = (count(rows)?, mem.ptr(table)?);
+        (0..rows).map(|i| table + size * i).find(|at| mem.u64(*at) == Some(id))
     };
     let head = machine.address;
-    let group = find(head + GROUPS as u64, head + GROUP_COUNT as u64, GROUP, TOP)?;
-    let state = find(group + STATES, group + STATE_COUNT, STATE, OWN_ENDING)?;
-    let wait = mem.ptr(mem.ptr(state + CONDITIONS)?)?;
-    let then = mem.ptr(mem.ptr(wait + THEN)?)?;
+    let (group, state) = wait.place();
+    let group = find(head + GROUPS as u64, head + GROUP_COUNT as u64, GROUP, group)?;
+    let state = find(group + STATES, group + STATE_COUNT, STATE, state)?;
+    let table = mem.ptr(state + CONDITIONS)?;
+    let conditions: Option<Vec<_>> = (0..count(state + CONDITION_COUNT)?)
+        .map(|i| mem.ptr(table + 8 * i))
+        .collect();
+    let conditions = conditions?;
     let is = |condition: u64, formula: &[u8]| {
         let text = mem.ptr(condition + FORMULA).and_then(|f| mem.bytes(f, formula.len()));
         text.as_deref() == Some(formula) && mem.u64(condition + FORMULA + 8) == Some(formula.len() as u64)
     };
-    (is(wait, &HAS_ENDED) && is(then, &ALWAYS)).then_some(())?;
-    let always = mem.bytes(then + FORMULA, 16)?;
-    Some((wait + FORMULA, always.try_into().ok()?))
+    // The last one leads on in any case.
+    let last = mem.ptr(mem.ptr(conditions.last()? + THEN)?)?;
+    let expected = conditions.iter().all(|c| is(*c, &HAS_ENDED)) && is(last, &ALWAYS);
+    let always = expected.then(|| mem.bytes(last + FORMULA, 16))??.try_into().ok()?;
+    Some(conditions.iter().map(|c| (c + FORMULA, always)).collect())
 }
 
 /// Every state machine that is loaded.
@@ -159,33 +185,38 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_wait_for_a_missions_own_ending() {
+    fn finds_what_a_mission_waits_for() {
         let mut m = FakeMemory::new(0x1000);
         let machine = Machine {
-            name: "t010890000".into(),
+            name: "t010460000".into(),
             address: BASE,
             size: 0x1000,
         };
+        let (group, state) = Wait::BeforeResults.place();
         m.put_ptr(GROUPS, 0x100);
         m.put_i32(GROUP_COUNT, 2);
-        m.put(0x120, &TOP.to_le_bytes());
+        m.put(0x120, &group.to_le_bytes());
         m.put_ptr(0x128, 0x200);
         m.put_i32(0x130, 3);
-        m.put_i32(0x290, OWN_ENDING as i32); // third state
+        m.put_i32(0x290, state as i32); // third state
         m.put_ptr(0x298, 0x300);
+        m.put_i32(0x2A0, 2);
         m.put_ptr(0x300, 0x400);
-        m.put_ptr(0x418, 0x500);
+        m.put_ptr(0x308, 0x480);
+        m.put_ptr(0x498, 0x500); // the second condition's own
         m.put_ptr(0x500, 0x600);
-        for (condition, formula) in [(0x400, &HAS_ENDED[..]), (0x600, &ALWAYS[..])] {
+        for (condition, formula) in [(0x400, &HAS_ENDED[..]), (0x480, &HAS_ENDED), (0x600, &ALWAYS)] {
             m.put_ptr(condition + 0x28, condition + 0x40);
             m.put_i32(condition + 0x30, formula.len() as i32);
             m.put(condition + 0x40, formula);
         }
-        let (at, change) = skip_own_ending(&m, &machine).unwrap();
-        assert_eq!(at, BASE + 0x428);
-        assert_eq!(change, m.0[0x628..0x638]);
-        m.put(0x428, &change);
-        assert_eq!(skip_own_ending(&m, &machine), None, "done already");
+        let found = skip(&m, &machine, Wait::BeforeResults);
+        let places: Vec<_> = found.iter().map(|c| c.0 - BASE).collect();
+        assert_eq!(places, [0x428, 0x4A8]);
+        assert!(found.iter().all(|c| c.1 == m.0[0x628..0x638]));
+        assert!(skip(&m, &machine, Wait::Ending).is_empty(), "not in this machine");
+        m.put(0x428, &found[0].1);
+        assert!(skip(&m, &machine, Wait::BeforeResults).is_empty(), "done already");
     }
 
     #[test]

@@ -14,6 +14,8 @@ const STARTED: u32 = 5401;
 const OBJECTIVE_MET: u32 = 5402;
 const WON: u32 = 5403;
 const LOST: u32 = 5413;
+const SUCCESS_OVER: u32 = 5405;
+const SUCCESS_SCREEN: u32 = 5424;
 
 /// Name of a flag from the shared range.
 pub fn label(flag: u32) -> Option<&'static str> {
@@ -25,11 +27,11 @@ pub fn label(flag: u32) -> Option<&'static str> {
         OBJECTIVE_MET => "mission: in-mission part over",
         WON => "mission: result success",
         5404 => "mission: success debriefing over",
-        5405 => "mission: success ending over",
+        SUCCESS_OVER => "mission: success ending over",
         LOST => "mission: result failure",
         5414 => "mission: FAILED",
         5415 => "mission: failure ending over",
-        5424 => "mission: success screen",
+        SUCCESS_SCREEN => "mission: success screen",
         5425 => "mission: failure screen",
         _ => return None,
     })
@@ -43,6 +45,11 @@ pub fn running(flags: &Snapshot) -> bool {
 /// Whether a mission is over, but not yet won or lost.
 pub fn undecided(flags: &Snapshot) -> bool {
     any(flags, OBJECTIVE_MET, &[WON, LOST])
+}
+
+/// Whether a mission is won, but neither shows its success screen nor is it over.
+pub fn before_results(flags: &Snapshot) -> bool {
+    any(flags, WON, &[SUCCESS_SCREEN, SUCCESS_OVER])
 }
 
 /// Whether any mission has the flag of one event on, and those of the others off.
@@ -80,5 +87,14 @@ mod tests {
         assert!(undecided(&[2_108_905_401, 2_108_905_402]));
         assert!(!undecided(&[2_108_905_402, 2_108_905_403]));
         assert!(!undecided(&[2_108_905_402, 2_108_905_413]));
+    }
+
+    #[test]
+    fn results_follow_a_win() {
+        let before = |events: &[u32]| before_results(&Snapshot::of(events));
+        assert!(!before(&[2_104_605_402]));
+        assert!(before(&[2_104_605_402, 2_104_605_403, 2_104_605_404]));
+        assert!(!before(&[2_104_605_403, 2_104_605_424]));
+        assert!(!before(&[2_108_905_403, 2_108_905_405]), "has no such screen");
     }
 }

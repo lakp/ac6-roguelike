@@ -3,6 +3,7 @@
 
 mod debug;
 mod diagnostics;
+mod dismiss;
 mod log;
 
 use ac6rl_core::config::Config;

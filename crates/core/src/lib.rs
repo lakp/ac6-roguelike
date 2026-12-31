@@ -16,3 +16,4 @@ pub mod pattern;
 pub mod pool;
 pub mod script;
 pub mod watch;
+pub mod windows;

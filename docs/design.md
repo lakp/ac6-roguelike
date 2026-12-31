@@ -98,6 +98,8 @@ From a new game played through the first six missions, one failure and one aband
   garage turns 5051 off.
 - **After a win, the mission's own ending runs** (machine 7021). It can wait for events that only a normal win leads to:
   in mission 3011 for event 2891. The wait is in state 10 of machine 0x7ffffffe, the same in every mission so far.
+  Two more parts of the mission's own follow the win: 7004 (state 3 of 0x7ffffff4) and 7005 (state 38 of 0x7ffffff9).
+  In mission 2170, 7005 waits for one of three events, for refusing or taking a deal, to set flag 8103 or 8104.
 - The Loghunt reward (44-141 JVLN ALPHA) again came with the payout, 9 s after the result.
 - `CSEventState` +0x24 is the current `MissionParam` row.
 - Arena fights use none of these flags. Flag 2050 is on during a fight.
@@ -112,7 +114,8 @@ From a new game played through the first six missions, one failure and one aband
 
 ## Open questions
 
-- Does the large popup open next to a garage window, with the same parent (F1)?
+- Does the large popup react to the player if it shares the parent of the newest window (F1)? With that of another one
+  it shows, but the menu keeps getting the input.
 - Why do enemy ACs survive F3?
 - Does the C3 set go through +0xd30840 too?
 - How does the game tell an arena win from a loss?
