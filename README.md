@@ -10,6 +10,7 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
   odds for weapons, frame parts and internals are set under `[rewards]` in `ac6-roguelike.ini`.
 - Chests, Loghunt rewards and arena rewards that hold a part give random parts instead. How many is set in the same
   place.
+- The shop, training missions and mission replay stay locked, unless `lock_menus` is off under `[debug]`.
 - The game no longer gives parts for free at fixed points (ALBA, MELANDER C3 and so on), except VE-60SNA.
 
 The build also records what the game does, for the rules still to come, and has keys that speed up testing.

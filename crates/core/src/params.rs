@@ -63,6 +63,16 @@ fn wide_string(mem: &impl Memory, at: u64) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+/// A number in a table that has to change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub address: u64,
+    pub old: i32,
+    pub new: i32,
+    /// For the log.
+    pub place: String,
+}
+
 /// A `GAMEDATA_UNLOCK_PARAM` row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unlock {
@@ -115,6 +125,42 @@ pub fn lot_part(mem: &impl Memory, row: u64) -> Option<ItemId> {
         _ => false,
     };
     part.then_some(id)
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use crate::memory::fake::FakeMemory;
+
+    /// A row's ID, and some of its numbers with their offsets.
+    pub type Row = (i32, &'static [(usize, i32)]);
+
+    /// Puts tables into memory, each with a name.
+    pub fn with_tables(tables: &[(&str, &[Row])]) -> FakeMemory {
+        const ROW: usize = 0x200;
+        let mut m = FakeMemory::new(0x4000);
+        m.put_ptr(0x18, 0x100);
+        m.put_ptr(0x20, 0x100 + 8 * tables.len());
+        for (i, (name, rows)) in tables.iter().enumerate() {
+            let (res, text, table) = (0x200 + i * 0x100, 0x600 + i * 0x100, 0x1000 + i * 0x1000);
+            m.put_ptr(0x100 + i * 8, res);
+            m.put_ptr(res + 0x18, text);
+            m.put_i32(res + 0x28, name.len() as i32);
+            let utf16: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            m.put(text, &utf16);
+            m.put_ptr(res + 0x80, res + 0x10);
+            m.put_ptr(res + 0x90, table);
+            m.put(table + 0x0A, &[rows.len() as u8]);
+            for (n, (id, numbers)) in rows.iter().enumerate() {
+                let data = ROW + n * ROW;
+                m.put_i32(table + 0x40 + n * 0x18, *id);
+                m.put_i32(table + 0x48 + n * 0x18, data as i32);
+                for (at, number) in *numbers {
+                    m.put_i32(table + data + at, *number);
+                }
+            }
+        }
+        m
+    }
 }
 
 #[cfg(test)]

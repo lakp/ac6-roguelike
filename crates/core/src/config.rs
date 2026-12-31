@@ -7,6 +7,8 @@ use std::time::Duration;
 pub struct Config {
     /// Enables the testing keys F1, F2 and F3.
     pub debug_keys: bool,
+    /// Keeps the shop, training and mission replay locked.
+    pub lock_menus: bool,
     pub rewards: Rewards,
     pub diagnostics: Diagnostics,
 }
@@ -59,6 +61,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             debug_keys: true,
+            lock_menus: true,
             rewards: Rewards::default(),
             diagnostics: Diagnostics {
                 hook_grants: true,
@@ -117,6 +120,7 @@ impl Config {
             ("diagnostics", "save_code") => d.save_code = boolean(value)?,
             ("diagnostics", "save_scripts") => d.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
+            ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
             ("rewards", "parts_per_chest") => r.parts_per_chest = number(value)?,
             ("rewards", "parts_per_loghunt_reward") => r.parts_per_loghunt_reward = number(value)?,
@@ -166,9 +170,9 @@ mod tests {
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Diagnostics]\r\nHook_Grants = off ; comment\r\npoll_interval_ms=1\nmax_flag=x\nnope\n[other]\na=1",
+            "\u{feff}[Diagnostics]\r\nHook_Grants = off ; comment\r\npoll_interval_ms=1\nmax_flag=x\nnope\n[debug]\nlock_menus=false\n[other]\na=1",
         );
-        assert!(!cfg.diagnostics.hook_grants);
+        assert!(!cfg.diagnostics.hook_grants && !cfg.lock_menus);
         assert_eq!(cfg.diagnostics.poll_interval, Duration::from_millis(50));
         assert_eq!(cfg.diagnostics.max_flag, Config::default().diagnostics.max_flag);
         assert_eq!(warnings.len(), 3);

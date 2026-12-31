@@ -12,6 +12,7 @@ pub mod inventory;
 pub mod item;
 pub mod loghunt;
 pub mod memory;
+pub mod menus;
 pub mod mission;
 pub mod params;
 pub mod pattern;

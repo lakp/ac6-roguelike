@@ -13,6 +13,7 @@ use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::loghunt::{Reward, Sources};
 use ac6rl_core::memory::Memory;
+use ac6rl_core::menus;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
@@ -690,6 +691,7 @@ struct Watcher {
     /// Loghunt and arena rewards that no results screen showed.
     owed: Vec<Reward>,
     rewards: Rewards,
+    lock_menus: bool,
     machines: Option<MachineSaver>,
 }
 
@@ -719,6 +721,7 @@ impl Watcher {
             earned: Earned::default(),
             owed: Vec::new(),
             rewards: config.rewards,
+            lock_menus: config.lock_menus,
             machines: cfg.save_scripts.then(MachineSaver::default),
         }
     }
@@ -733,6 +736,9 @@ impl Watcher {
         self.poll_mission();
         if !self.params_logged {
             self.params_logged = self.log_params().is_some();
+            if self.params_logged {
+                self.lock_menus();
+            }
         }
     }
 
@@ -866,6 +872,7 @@ impl Watcher {
         if self.mission != Some(now) {
             self.mission = Some(now);
             check_hooks(&self.module, &format!("when row {now} began"));
+            self.lock_menus();
             self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
             if now == FIRST_MISSION {
                 self.check_start();
@@ -874,6 +881,23 @@ impl Watcher {
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() {
             self.save_scripts(&now.to_string());
             self.save_machines();
+        }
+    }
+
+    /// Keeps the menus locked that the player must not have, unless the settings say otherwise.
+    fn lock_menus(&self) {
+        let Some(tables) = self.tables().filter(|_| self.lock_menus) else {
+            return;
+        };
+        let locked = menus::locks(&Process, &tables).and_then(|changes| start::apply("MENUS", &changes));
+        match locked {
+            Ok(0) => {}
+            Ok(changed) => log!("MENUS: the shop, training and mission replay are locked, {changed} rows changed"),
+            Err(e) => log!("ERROR: the menus are not locked, {e}"),
+        }
+        let flags = self.flags.as_ref();
+        if flags.is_some_and(|f| f.is_set(menus::NEVER)) {
+            log!("ERROR: the locked menus are open, flag {} is on", menus::NEVER);
         }
     }
 

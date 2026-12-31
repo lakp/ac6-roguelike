@@ -6,7 +6,7 @@ use crate::flags::Snapshot;
 use crate::inventory::{Inventory, PLAYER_GAME_DATA};
 use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at};
-use crate::params::Tables;
+use crate::params::{Change, Tables};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -47,16 +47,6 @@ pub fn has_frame(inventory: &Inventory) -> bool {
     let kit = kit();
     let mut frame = kit.iter().filter(|p| p.category() == Category::Protector);
     frame.all(|p| inventory.items.contains_key(p))
-}
-
-/// A number in a table that has to change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub address: u64,
-    pub old: i32,
-    pub new: i32,
-    /// For the log.
-    pub place: String,
 }
 
 /// What to change so that a new game starts with the kit. `row` is the row of `CharaInitParam` that
@@ -225,38 +215,8 @@ impl Weapons {
 mod tests {
     use super::*;
     use crate::memory::fake::{BASE, FakeMemory};
+    use crate::params::fake::with_tables;
     use std::collections::BTreeMap;
-
-    /// A row's ID, and some of its numbers with their offsets.
-    type Row = (i32, &'static [(usize, i32)]);
-
-    /// Puts tables into memory, each with a name.
-    fn with_tables(tables: &[(&str, &[Row])]) -> FakeMemory {
-        const ROW: usize = 0x200;
-        let mut m = FakeMemory::new(0x4000);
-        m.put_ptr(0x18, 0x100);
-        m.put_ptr(0x20, 0x100 + 8 * tables.len());
-        for (i, (name, rows)) in tables.iter().enumerate() {
-            let (res, text, table) = (0x200 + i * 0x100, 0x600 + i * 0x100, 0x1000 + i * 0x1000);
-            m.put_ptr(0x100 + i * 8, res);
-            m.put_ptr(res + 0x18, text);
-            m.put_i32(res + 0x28, name.len() as i32);
-            let utf16: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            m.put(text, &utf16);
-            m.put_ptr(res + 0x80, res + 0x10);
-            m.put_ptr(res + 0x90, table);
-            m.put(table + 0x0A, &[rows.len() as u8]);
-            for (n, (id, numbers)) in rows.iter().enumerate() {
-                let data = ROW + n * ROW;
-                m.put_i32(table + 0x40 + n * 0x18, *id);
-                m.put_i32(table + 0x48 + n * 0x18, data as i32);
-                for (at, number) in *numbers {
-                    m.put_i32(table + data + at, *number);
-                }
-            }
-        }
-        m
-    }
 
     #[test]
     fn changes_the_start_and_the_first_mission_only() {

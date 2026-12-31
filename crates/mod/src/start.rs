@@ -5,7 +5,7 @@ use crate::debug::{Award, random};
 use crate::log;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::params::Tables;
+use ac6rl_core::params::{Change, Tables};
 use ac6rl_core::pool;
 use ac6rl_core::start::{self, Weapon, Weapons};
 use ac6rl_game::locate;
@@ -44,12 +44,17 @@ fn change_start(row: u32) -> Result<usize, String> {
     let manager = names.iter().find_map(|n| Process.ptr(*singletons.get(*n)?));
     let tables = manager.and_then(|m| Tables::read(&Process, m));
     let changes = start::changes(&Process, &tables.ok_or("the tables are not loaded")?, row)?;
-    for c in &changes {
-        // SAFETY: a number in a table, which the game reads right after this. The new one is valid.
+    apply("START", &changes)
+}
+
+/// Changes numbers in the game's tables, and returns how many. `why` is for the log.
+pub fn apply(why: &str, changes: &[Change]) -> Result<usize, String> {
+    for c in changes {
+        // SAFETY: a number in a table, where the new one is as valid as the old.
         if !unsafe { Process.write(c.address, &c.new.to_le_bytes()) } {
             return Err(format!("{} cannot be changed", c.place));
         }
-        log!("START: {}: {} -> {}", c.place, c.old, c.new);
+        log!("{why}: {}: {} -> {}", c.place, c.old, c.new);
     }
     Ok(changes.len())
 }

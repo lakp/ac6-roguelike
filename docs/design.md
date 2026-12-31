@@ -10,7 +10,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Mission cleared** (built in 0.9.0)**:** for every mission but Illegal Entry, random parts the player does not own, one by default, announced in the garage with the game's large popup.
 - **Arena wins** give no part, except for the five opponents that give one in the unmodded game. Those give random parts,
   as many as the ini says, once each.
-- **Never unlocked:** shop, training, mission replay.
+- **Never unlocked** (built in 0.13.0)**:** shop, training, mission replay.
 - **Loghunt rewards and chests that contain parts:** replaced with random parts, as many as the ini says. 0 gives none.
   Chests holding anything else are untouched.
 - **No free parts at fixed points** (built in 0.9.0)**.** ALBA, MELANDER C3 and every other part the game gives in the
@@ -192,12 +192,13 @@ where it must be. A weapon that is still on the AC stays. Hidden weapons are lef
 playthrough. After quitting in between, it is due if the player owns exactly the start kit.
 
 **Confirmed with 0.12.0** in a new game, from the start to the garage after the second mission: the frame was JAILBREAK,
-the three weapons were removed and the game went on as usual.
+the three weapons were removed and the game went on as usual. With 0.12.1 the random weapon is the only one after
+Illegal Entry, and the next mission gives its reward.
 
-## Menu locks (planned)
+## Menu locks (built in 0.13.0)
 
 Each entry of the garage's menus has a row in `UnlockParam_MenuCommand` with the flag that unlocks it. The mod points these
-rows, in memory, at a flag that no script sets:
+rows, in memory, at flag 3198. No recorded script mentions that flag, and it was off in every recorded session:
 
 | Menu | Rows | Flag now |
 |---|---|---|
