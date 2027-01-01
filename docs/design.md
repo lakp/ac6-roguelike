@@ -237,7 +237,7 @@ From a new game played through the first six missions, one failure and one aband
   `bool (const int* item, bool)`. No other recorded machine has it. It names 25 parts: the C3, 5008xxxx, ALBA (flag
   6523, after row 5040) and JAILBREAK (flag 6522, after row 4200) frames, VE-60SNA (R), and eight for the training
   missions 9200-9205. The machine only shows a popup if the function returns true.
-- **The block changes no code.** All commands of bank 1 go to +0x179f7d0, the only function that calls +0xaf40d0. State
+- **The block changes no code.** All commands of bank 1 go to +0x179f7d0, one of two functions that call +0xaf40d0. State
   machines reach it through the second entry of its class's table, and the mod replaces that entry. A command's own
   table has its number at +0x10, its count of values at +0x18 and a value by index at +0x20.
 - **Without `disable_arxan = true` the game puts hooked functions back.** Its copy protection, Arxan, checks the code from
@@ -263,6 +263,10 @@ From a new game played through the first six missions, one failure and one aband
 - Inventory slots can be empty in the middle, so the item count is not the length of the list. The last used index is
   at `PlayerGameData` +0x670.
 - The C3 set arrives on the first garage visit, with flag 3400.
+- **The DLC's parts have a second way in, which the block does not cover.** The other caller of +0xaf40d0 is +0xd4c710. It
+  goes through the DLCs the player owns and gives each one's parts, if the player does not have them. It probably runs
+  for command 1:228, each time the garage is entered. After a reset had removed the C3 set, it gave all four parts
+  again on the next visit, with popups (0.14.1). For parts it did not give, it shows no popup.
 - The Loghunt reward (04-101 MIND ALPHA) arrives during the results of the mission that earned it, before the garage
   and before flag 6401.
 - A mission's own flags start at 2,100,000,000 + 10,000 x its `mstID`. The last four digits are the script event that
@@ -331,10 +335,25 @@ What 0.14.1 tries:
   opens, the mod calls the same function there. Whether it works outside of a mission is not known.
 - **The count of playthroughs** is put back once the player has been in the garage with the new one for 0.3 s. The garage's
   state machine, which reads it, starts 0.8 s after the row changes. The parts are reset when the garage's menu opens.
-- **Arena loss:** nothing yet.
+- **Arena loss:** nothing.
 - It records the code of both functions, of what opens the failure menu and the pause menu, and of everything that uses
   `CSEventMan`, `CSEventState` or `CSMissionMan`, and the objects behind the pause menu. The log compares flags, items and
   `PlayerGameData` from before the restart with those in the garage (KEPT), before the parts are reset.
+
+What came of it:
+
+- Both work. Mission 5020, failed, led to the garage in 1.7 s and to its menu in 5.6 s. Mission 7920, abandoned, started the story
+  anew from the garage's menu, which opened again 5.9 s later. The playthrough count was put back both times.
+- The results (`02_MissionResult`) open on the way.
+- The restart turns off the story, menu and mission flags. Those of the arena and Loghunt stay, and no item changes.
+- In the arena, the failure menu opened 9.5 s after AP reached 0, without command 1:225. Besides the command handler only
+  +0xa61850 calls the function that makes that menu (+0xdc1e40), so it is probably what opens it there.
+
+## Texts
+
+- +0x157d750 looks up a text, by group (200, 202 and 204 are some of them) and number, in `MsgRepository` (+0x4e256d8). The numbers
+  are the same in all languages. It returns a pointer to the text, or its fourth argument if there is none.
+- The numbers of QUIT MISSION and QUIT PROGRAM in the pause menu are not known yet.
 
 ## Resetting the parts (built in 0.14.0)
 
@@ -362,9 +381,10 @@ mod gives it, with the large popup.
 
 ## Open questions
 
-- Can the pause menu's options to restart a mission or go back to a checkpoint be disabled? They are not in `UnlockParam_MenuCommand`, which
-  only has the garage's. The window is `01_MainMenu`, the same as the failure menu. 0.14.0 recorded some of its classes, but
-  not the code that fills in the options.
-- What do +0xb159b0 and +0xb15a80 (see "Deaths") need, and what does the first keep? Their code is not recorded yet.
+- Can the pause menu's options to restart a mission or go back to a checkpoint be hidden? They are not in `UnlockParam_MenuCommand`, which
+  only has the garage's. The window is `01_MainMenu`, the same as the failure menu. The code that fills in the options is
+  still not recorded. Whoever looks up their texts should lead to it.
+- How can a won arena fight be told from a lost or abandoned one?
+- Can the results be skipped on the way to a new start?
 - What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?
