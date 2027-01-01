@@ -10,6 +10,7 @@ pub mod commands;
 #[cfg(feature = "diagnostics")]
 pub mod crash;
 pub mod extent;
+pub mod game_thread;
 pub mod grants;
 pub mod health;
 pub mod hook;

@@ -1,47 +1,26 @@
 //! Shows the game's large popup for a new part, as the results screen does.
 //!
-//! Every open menu window is a step that the game runs once per frame. The popup is such a step
-//! too, and needs a parent to be drawn in. So it is created with the same parent as the window
-//! that opened last, which is the one the player is using, and runs right after that window, its
-//! host, until the player closes it.
+//! The popup is a step like those of the game's windows, and needs a parent to be drawn in. So it is
+//! created with the same parent as the window that opened last, which is the one the player is
+//! using, and runs right after that window, its host, until the player closes it.
 
-use crate::hook;
+use crate::game_thread::{self, CLOSED, Clock, Ran, Run, WINDOW, is_running};
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::pause::Opening;
-use ac6rl_core::windows::Windows;
 use std::collections::VecDeque;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// `u64* (Step*, u64* status, Clock*)`: does one frame's work.
-type Run = unsafe extern "system" fn(u64, *mut u64, *mut Clock, u64) -> u64;
 /// `Step** (Step** out, Parent*, const Vector* items)`: one popup for each item.
 type Create = unsafe extern "system" fn(*mut u64, u64, *const [u64; 4]) -> u64;
 
-/// Time since the last frame. The function that gets it also destroys it.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Clock {
-    table: u64,
-    seconds: u64,
-}
-
-/// In a step: its reference count, the parent of its window, and the window while that is open.
-/// A parent is not itself a window: it has its list of children where a window has a counter.
+/// In a step: its reference count.
 const REFERENCES: u64 = 0x8;
-const PARENT: u64 = 0x50;
-const WINDOW: u64 = 0x130;
 /// In a step's table of functions.
 const RUN: u64 = 0x10;
 /// In a window's table of functions: closes it, with the status that its step will then have.
 const CLOSE: u64 = 0xB8;
-/// The status with which the game closes windows by itself, also when one cannot be opened.
-const CLOSED: u64 = 3;
-/// The status while a step is not done.
-const RUNNING: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -58,16 +37,9 @@ pub enum Event {
     },
     /// The popup's parent has no other windows left.
     Lost,
-    /// A window opened, which can be the popup's.
-    Window {
-        step: u64,
-        window: u64,
-        parent: u64,
-    },
 }
 
-struct Hook {
-    original: Run,
+struct Popups {
     create: Create,
     observer: Box<dyn Fn(Event) + Send + Sync>,
 }
@@ -81,36 +53,24 @@ struct Open {
     /// The last frame in which the popup ran.
     frame: u64,
     number: u64,
-    /// Whether its window was reported.
-    seen: bool,
 }
 
 #[derive(Debug)]
 struct State {
     waiting: VecDeque<ItemId>,
-    windows: Windows,
     open: Option<Open>,
     opened: u64,
 }
 
-static HOOK: OnceLock<Hook> = OnceLock::new();
-type Guard = Box<dyn Fn(u64) -> Opening + Send + Sync>;
-static GUARD: OnceLock<Guard> = OnceLock::new();
 static STATE: Mutex<State> = Mutex::new(State {
     waiting: VecDeque::new(),
-    windows: Windows::new(),
     open: None,
     opened: 0,
 });
-/// Something to do on the game's thread.
-pub type Job = Box<dyn FnOnce() + Send>;
-static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 /// Number of the popup that is open, and of the one to close, or 0.
 static CURRENT: AtomicU64 = AtomicU64::new(0);
 static UNWANTED: AtomicU64 = AtomicU64::new(0);
-/// Set while the hook does its own work, which can lead back to the hook.
-static BUSY: AtomicBool = AtomicBool::new(false);
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -126,16 +86,6 @@ pub fn allow(allowed: bool) {
     ALLOWED.store(allowed, Relaxed);
 }
 
-/// Runs `job` on the game's own thread, right after a window has run. There it cannot get in the way
-/// of the game's own work. A job can add another, which then runs after the next window. Returns the job if windows are not being followed.
-pub fn on_game_thread(job: Job) -> Result<(), Job> {
-    if HOOK.get().is_none() {
-        return Err(job);
-    }
-    JOBS.lock().unwrap_or_else(PoisonError::into_inner).push(job);
-    Ok(())
-}
-
 /// Number of the popup that is being created or is open.
 pub fn current() -> Option<u64> {
     Some(CURRENT.load(Relaxed)).filter(|n| *n != 0)
@@ -146,98 +96,38 @@ pub fn close(number: u64) {
     UNWANTED.store(number, Relaxed);
 }
 
-/// Number of popups that have yet to open, and of frames in which a window was seen.
-pub fn waiting() -> (usize, u64) {
-    let state = state();
-    (state.waiting.len(), state.windows.frame())
+/// Number of popups that have yet to open.
+pub fn waiting() -> usize {
+    state().waiting.len()
 }
 
-/// Has `guard` decide, on the game's thread, whether the window of a step may open. It gets the step's address.
-/// Only the first guard counts.
-pub fn guard(guard: impl Fn(u64) -> Opening + Send + Sync + 'static) {
-    let _ = GUARD.set(Box::new(guard));
-}
-
-/// What the guard says about a step. Steps with an open window go on.
-fn opening(step: u64) -> Opening {
-    let guard = GUARD.get().filter(|_| Process.ptr(step + WINDOW).is_none());
-    guard.map_or(Opening::Allow, |guard| {
-        catch_unwind(AssertUnwindSafe(|| guard(step))).unwrap_or(Opening::Allow)
-    })
-}
-
-/// Has to be called once before popups can open.
+/// Has to be called once before popups can open. They follow the windows of `game_thread`.
 ///
 /// # Safety
-/// `run` must be the address of the function that runs window steps, and `create` that of the one
-/// that makes popups for a list of items.
-pub unsafe fn install(run: u64, create: u64, observer: impl Fn(Event) + Send + Sync + 'static) -> Result<(), String> {
+/// `create` must be the address of the function that makes popups for a list of items.
+pub unsafe fn install(create: u64, observer: impl Fn(Event) + Send + Sync + 'static) {
     // SAFETY: the caller vouches for the function.
     let create = unsafe { std::mem::transmute::<*const (), Create>(create as _) };
-    let prepare = |original| {
-        // SAFETY: the original has this signature, with one parameter less.
-        let original = unsafe { std::mem::transmute::<*const (), Run>(original) };
-        let observer = Box::new(observer);
-        let _ = HOOK.set(Hook {
-            original,
-            create,
-            observer,
-        });
-    };
-    // SAFETY: as above.
-    unsafe { hook::install(run, replacement as *const (), prepare) }
-}
-
-unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut Clock, a4: u64) -> u64 {
-    let Some(hook) = HOOK.get() else { return 0 };
-    // SAFETY: the game passes a valid clock.
-    let now = unsafe { clock.read() };
-    let instead = match opening(step) {
-        Opening::Allow => None,
-        Opening::Refuse | Opening::Photo => Some(CLOSED),
-        Opening::Wait => Some(RUNNING),
-    };
-    let result = match instead {
-        // SAFETY: the game's own arguments.
-        None => unsafe { (hook.original)(step, status, clock, a4) },
-        Some(instead) => {
-            // SAFETY: the original would write it there, and return where that is.
-            unsafe { status.write(instead) };
-            status as u64
-        }
-    };
-    if !BUSY.swap(true, Relaxed) {
-        // SAFETY: the status has just been written.
-        let running = is_running(unsafe { status.read() });
-        // First, so that a popup asked for by a job can open right away.
-        // Not in the loop's head, where the lock would be held while a job adds another.
-        let jobs = std::mem::take(&mut *JOBS.lock().unwrap_or_else(PoisonError::into_inner));
-        for job in jobs {
-            let _ = catch_unwind(AssertUnwindSafe(job));
-        }
-        let _ = catch_unwind(AssertUnwindSafe(|| hook.frame(step, running, now)));
+    let observer = Box::new(observer);
+    let popups = Popups { create, observer };
+    game_thread::follow(move |ran| {
+        popups.frame(ran);
         CURRENT.store(state().open.as_ref().map_or(0, |o| o.number), Relaxed);
-        BUSY.store(false, Relaxed);
-    }
-    result
+    });
 }
 
-/// A status is a state and a value. While a step is running these are 1 and 0.
-fn is_running(status: u64) -> bool {
-    matches!((status as u32, (status >> 32) as u32), (1, 0) | (0, 1))
-}
-
-impl Hook {
-    /// Runs after the window step `host`, on the game's thread.
-    fn frame(&self, host: u64, running: bool, now: Clock) {
+impl Popups {
+    /// Runs after each window's step, the host, on the game's thread.
+    fn frame(&self, ran: &Ran) {
+        let &Ran {
+            step: host,
+            parent,
+            now,
+            windows,
+        } = ran;
         let mut state = state();
         let state = &mut *state;
-        let window = Process.ptr(host + WINDOW).filter(|_| running);
-        let parent = window.and_then(|_| Process.ptr(host + PARENT)).unwrap_or_default();
-        if state.windows.ran(host, window.is_some()) {
-            self.report(host, window, parent);
-        }
-        let ready = state.open.is_none() && ALLOWED.load(Relaxed) && state.windows.newest() == Some(host);
+        let ready = state.open.is_none() && ALLOWED.load(Relaxed) && windows.newest() == Some(host);
         if ready && parent != 0 {
             let Some(item) = state.waiting.pop_front() else { return };
             state.opened += 1;
@@ -252,14 +142,13 @@ impl Hook {
                 parent,
                 frame: 0,
                 number: state.opened,
-                seen: false,
             });
             (self.observer)(Event::Opened { item, parent });
         }
 
         let Some(open) = &mut state.open else { return };
-        let frame = state.windows.frame();
-        if !state.windows.contains(open.host) {
+        let frame = windows.frame();
+        if !windows.contains(open.host) {
             const PATIENCE: u64 = 3;
             if parent == open.parent {
                 open.host = host;
@@ -277,21 +166,11 @@ impl Hook {
             close_window(open.popup);
         }
         let status = tick(open.popup, now);
-        if is_running(status) {
-            let window = Process.ptr(open.popup + WINDOW);
-            if window.is_some() && !std::mem::replace(&mut open.seen, true) {
-                self.report(open.popup, window, open.parent);
-            }
-        } else {
+        if !is_running(status) {
             release(open.popup);
             state.open = None;
             (self.observer)(Event::Closed { status });
         }
-    }
-
-    fn report(&self, step: u64, window: Option<u64>, parent: u64) {
-        let window = window.unwrap_or_default();
-        (self.observer)(Event::Window { step, window, parent });
     }
 
     fn create(&self, parent: u64, item: ItemId) -> u64 {
@@ -340,6 +219,8 @@ fn release(step: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game_thread::{PARENT, RUNNING, Window, guard};
+    use ac6rl_core::pause::Opening;
 
     const DONE: u64 = 2;
     /// Marks the steps of hosts, at a place that popups do not use here.
@@ -348,6 +229,7 @@ mod tests {
     static DESTROYED: AtomicU64 = AtomicU64::new(0);
     static CLOSED_WITH: AtomicU64 = AtomicU64::new(0);
     static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+    static WINDOWS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
     /// Runs hosts, which stay open, and popups, which close in their third frame or when told to.
     #[inline(never)]
@@ -413,45 +295,35 @@ mod tests {
                 unsafe { run_window(host.as_ptr(), &mut status, &mut clock) };
             }
         };
-        let all_events = || std::mem::take(&mut *EVENTS.lock().unwrap());
-        let events = || {
-            let mut events = all_events();
-            events.retain(|e| !matches!(e, Event::Window { .. }));
-            events
-        };
+        let events = || std::mem::take(&mut *EVENTS.lock().unwrap());
         let opened = |id| Event::Opened {
             item: ItemId(id),
             parent: &raw const parent as u64,
         };
-        assert!(on_game_thread(Box::new(|| ())).is_err(), "it would never run");
+        assert!(!game_thread::run(Box::new(|| ())), "it would never run");
         // SAFETY: as above.
         unsafe {
-            install(run as *const () as u64, create as *const () as u64, |e| {
-                EVENTS.lock().unwrap().push(e)
-            })
-            .unwrap();
+            let opened = |w: Window| WINDOWS.lock().unwrap().push(w.step);
+            game_thread::install(run as *const () as u64, opened).unwrap();
+            assert!(game_thread::install(run as *const () as u64, opened).is_err());
+            install(create as *const () as u64, |e| EVENTS.lock().unwrap().push(e));
         }
         let both = [&*first, &*second];
 
-        assert!(on_game_thread(Box::new(|| announce(ItemId(5)))).is_ok());
-        assert_eq!(waiting().0, 0, "jobs wait for a window");
+        assert!(game_thread::run(Box::new(|| announce(ItemId(5)))));
+        assert_eq!(waiting(), 0, "jobs wait for a window");
         frame(&both);
         frame(&both);
-        let windows: Vec<_> = all_events()
-            .into_iter()
-            .map(|e| match e {
-                Event::Window { step, .. } => step,
-                other => panic!("not allowed yet: {other:?}"),
-            })
-            .collect();
+        let windows = std::mem::take(&mut *WINDOWS.lock().unwrap());
         assert_eq!(windows, [first.as_ptr() as u64, second.as_ptr() as u64]);
-        assert_eq!((waiting().0, current()), (1, None));
+        assert_eq!(events(), [], "not allowed yet");
+        assert_eq!((waiting(), current()), (1, None));
 
         static AGAIN: AtomicU64 = AtomicU64::new(0);
         let again = || {
-            let _ = on_game_thread(Box::new(|| _ = AGAIN.fetch_add(1, Relaxed)));
+            game_thread::run(Box::new(|| _ = AGAIN.fetch_add(1, Relaxed)));
         };
-        assert!(on_game_thread(Box::new(again)).is_ok());
+        assert!(game_thread::run(Box::new(again)));
         frame(&both);
         assert_eq!(AGAIN.load(Relaxed), 1, "a job can add another");
 

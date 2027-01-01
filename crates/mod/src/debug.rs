@@ -4,9 +4,11 @@ use crate::game::{Game, in_garage, set_flag};
 use crate::{diagnostics, log};
 use ac6rl_core::esd::{self, Wait};
 use ac6rl_core::flags::Snapshot;
+use ac6rl_core::inventory::Inventory;
 use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
 use ac6rl_core::pool::Odds;
+use ac6rl_game::game_thread;
 use ac6rl_game::health;
 use ac6rl_game::locate::SET_HEALTH;
 use ac6rl_game::process::Process;
@@ -14,15 +16,21 @@ use std::time::{Duration, Instant};
 
 /// F1: adds a random part the player does not own. The popup for it shows in the garage.
 pub fn award_part(game: &Game, odds: &Odds) {
-    match (game.award(), game.flags(), game.inventory()) {
-        (Some(award), Some(flags), Some(inventory)) => {
-            if in_garage(&flags) || mission::running(&flags) {
-                award.give_random("F1", &inventory, odds, 1);
-            } else {
-                log!("F1: ignored, only works in the garage and during missions");
-            }
-        }
-        _ => log!("F1: ignored, the game is not ready or its add-item function was not found"),
+    let Some(((award, game_data), flags)) = game.award().zip(game.game_data_man()).zip(game.flags()) else {
+        log!("F1: ignored, the game is not ready or its add-item function was not found");
+        return;
+    };
+    if !in_garage(&flags) && !mission::running(&flags) {
+        log!("F1: ignored, only works in the garage and during missions");
+        return;
+    }
+    let odds = *odds;
+    let give = move || match Inventory::read(&Process, game_data) {
+        Some(inventory) => award.give_random("F1", &inventory, &odds, 1),
+        None => log!("F1: ignored, the inventory cannot be read"),
+    };
+    if !game_thread::run(Box::new(give)) {
+        log!("F1: ignored, the game's thread cannot be used");
     }
 }
 

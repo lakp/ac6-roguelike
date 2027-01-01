@@ -171,7 +171,8 @@ the story again, 0 is idle. COAM is added about 0.9 s after that window opens, b
 
 ### The full wipe
 
-Runs on arrival in the garage, when the playthrough count is set.
+Runs on arrival in the garage, when the playthrough count is set. Everything it takes is looked up first. If anything is
+missing, nothing of this is changed, and only the parts are reset.
 
 | What | How |
 |---|---|

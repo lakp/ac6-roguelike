@@ -4,18 +4,15 @@ use crate::log;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::reset::{Progress, Restart};
 use ac6rl_core::start::{FIRST_MISSION, playthrough};
-use ac6rl_game::popup;
+use ac6rl_game::game_thread;
 use ac6rl_game::process::Process;
 use ac6rl_game::story::Story;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 /// What it takes: the game's function, and the address of the pointer to `GameDataMan`.
 static STORY: OnceLock<(Story, u64)> = OnceLock::new();
 static RUNNING: Mutex<Option<Restart>> = Mutex::new(None);
-/// Whether the one under way was asked for a second time.
-static RETRIED: AtomicBool = AtomicBool::new(false);
 
 /// The command that shows the results of a mission, or with 1 as its first value the failure menu.
 const RESULTS: i32 = 225;
@@ -55,18 +52,26 @@ pub fn check_command(number: i32, values: &dyn Fn() -> Vec<Option<i32>>, row: im
     }
 }
 
-/// Asks for a restart again, once, if it should have come by now and did not, as the count of playthroughs shows.
-/// This time the results may open, in case the game cannot go on without them. Returns whether it did. Only on the game's thread.
-pub fn retry() -> bool {
-    let count = STORY.get().and_then(|(_, game_data)| Process.ptr(*game_data));
-    let count = count.and_then(|g| playthrough(&Process, g));
-    let mut running = current();
-    if running.is_none_or(|r| count != Some(r.playthrough)) || RETRIED.swap(true, Relaxed) {
-        return false;
+/// The count of playthroughs.
+fn count() -> Option<i32> {
+    let (_, game_data) = STORY.get()?;
+    playthrough(&Process, Process.ptr(*game_data)?)
+}
+
+/// Asks for a restart again on the game's thread, if one should have come by now and did not.
+pub fn retry_soon() {
+    game_thread::run(Box::new(|| _ = retry()));
+}
+
+/// Returns whether the game was asked again. Only on the game's thread.
+fn retry() -> bool {
+    let count = count();
+    // The lock must not be held while the game's function runs.
+    let due = current().as_mut().is_some_and(|r| r.retry(count, Instant::now()));
+    if due {
+        log!("DEATH: the story did not begin again when it should have, trying again with the results");
     }
-    *running = None;
-    drop(running);
-    start("the story did not begin again when it should have")
+    due && ask_game()
 }
 
 /// Starts the story anew, unless that is under way. Returns whether it is now. Only on the game's
@@ -75,23 +80,22 @@ pub fn begin(why: &str) -> bool {
     if running() {
         return true;
     }
-    RETRIED.store(false, Relaxed);
-    start(why)
-}
-
-fn start(why: &str) -> bool {
-    let Some((story, game_data)) = STORY.get() else {
+    if STORY.get().is_none() {
         log!("ERROR: {why}, but the story stays, the function for that was not found");
         return false;
-    };
-    let Some(count) = Process.ptr(*game_data).and_then(|g| playthrough(&Process, g)) else {
+    }
+    let Some(count) = count() else {
         log!("ERROR: {why}, but the story stays, the count of playthroughs cannot be read");
         return false;
     };
     log!("DEATH: {why} in playthrough {}, the story begins again", count + 1);
     *current() = Some(Restart::new(count, Instant::now()));
-    // SAFETY: the caller vouches for the thread, and the count is that of a save.
-    let begun = unsafe { story.begin() };
+    ask_game()
+}
+
+fn ask_game() -> bool {
+    // SAFETY: the callers vouch for the thread, and have read the count, which is that of a save.
+    let begun = STORY.get().is_some_and(|(story, _)| unsafe { story.begin() });
     if !begun {
         log!("ERROR: the story stays, the game is not ready");
         *current() = None;
@@ -103,9 +107,9 @@ pub fn running() -> bool {
     current().is_some()
 }
 
-/// Whether the results are to stay closed: a death has none, and gives no COAM.
+/// Whether the results are to stay closed.
 pub fn hides_results() -> bool {
-    running() && !RETRIED.load(Relaxed)
+    current().as_ref().is_some_and(Restart::hides_results)
 }
 
 /// Follows a restart. Returns the count to put back once the player has arrived in the garage.
@@ -114,16 +118,9 @@ pub fn update(row: i32, playthrough: i32) -> Option<i32> {
     let restart = running.as_mut()?;
     match restart.update(row, playthrough, Instant::now()) {
         Progress::Waiting => None,
-        // The player may still be looking at the results.
-        Progress::Stuck if RETRIED.load(Relaxed) => None,
         Progress::Stuck => {
-            log!("ERROR: the mission goes on, trying again with its results");
-            let retry = || {
-                retry();
-            };
-            if popup::on_game_thread(Box::new(retry)).is_err() {
-                log!("ERROR: the game's thread cannot be used");
-            }
+            log!("ERROR: the mission goes on");
+            retry_soon();
             None
         }
         Progress::Arrived => running.take().map(|r| r.playthrough),

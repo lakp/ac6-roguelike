@@ -12,8 +12,13 @@ fn main() {
 }
 
 #[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
 mod host {
+    use crate::windows;
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     use std::thread::sleep;
     use std::time::Duration;
 
@@ -472,6 +477,8 @@ mod host {
     static mut EVENT_MAN: *mut u8 = std::ptr::null_mut();
     static mut GRANTED: (i32, i32) = (0, 0);
     static mut RESTARTED: usize = 0;
+    /// Whether the last reward was given there.
+    static ON_GAME_THREAD: AtomicBool = AtomicBool::new(false);
 
     extern "system" fn restart_story(flow: usize) {
         unsafe { RESTARTED = flow };
@@ -485,6 +492,7 @@ mod host {
     #[inline(never)]
     extern "system" fn on_announced(item: *const i32, quantity: i32) {
         unsafe { GRANTED = (-item.read(), quantity) };
+        ON_GAME_THREAD.store(windows::is_game_thread(), SeqCst);
     }
 
     /// How many items a chest holds, and for each its ID, quantity and something else.
@@ -843,6 +851,7 @@ mod host {
         sleep(NOTICED);
 
         // F1 does nothing between missions.
+        windows::open("01_000_FE");
         press(0x70);
         sleep(Duration::from_millis(200));
         press(0x73);
@@ -854,6 +863,17 @@ mod host {
         press(0x70);
         sleep(Duration::from_millis(200));
         assert!(granted().0 < 0 && granted().1 == 1, "F1 must use the reward function");
+        assert!(ON_GAME_THREAD.load(SeqCst), "and do so on the game's thread");
+
+        // F4 has the parts reset as soon as the garage's menu is open. What removes parts is missing here.
+        press(0x73);
+        sleep(Duration::from_millis(200));
+        unsafe { GRANTED = (0, 0) };
+        windows::open("01_GarageTopMenu");
+        sleep(NOTICED);
+        let weapon = -granted().0;
+        assert!((10_000_000..40_000_000).contains(&weapon), "a random weapon: {weapon}");
+        assert!(ON_GAME_THREAD.load(SeqCst));
 
         // F9 has to save this script, and only once.
         let script = Block::new(0x200);
@@ -870,6 +890,7 @@ mod host {
         man.put(0x38, 0xDEAD_0000u64);
         gdm.put(0x08, 0xDEAD_0000u64);
         sleep(NOTICED);
+        windows::close();
         println!("host finished");
         std::process::exit(0);
     }

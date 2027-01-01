@@ -61,6 +61,10 @@ impl std::fmt::Display for Reward {
 pub struct Sources(BTreeMap<u32, Reward>);
 
 impl Sources {
+    pub const fn none() -> Self {
+        Self(BTreeMap::new())
+    }
+
     /// Each part on sale with the condition for getting it as a reward, if it has one.
     pub fn conditions(mem: &impl Memory, tables: &Tables) -> Option<Vec<(u32, Unlock)>> {
         const PART: u64 = 0x0;

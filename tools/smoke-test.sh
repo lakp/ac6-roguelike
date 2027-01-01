@@ -83,15 +83,17 @@ LOGHUNT: adding Protector
 (0x009ae138) BLOCKED, due for Weapon 10150200
 F2: told the game to win the mission: true
 F2: the mission is over, flag reset: true
-ERROR: popup: not available, its functions were not found with certainty
 F1: ignored, only works in the garage and during missions
 F1: adding Protector
 F4: ignored, only works in the garage
+F4: the parts go back to the starter kit
+ERROR: the parts stay, what removing them takes was not found with certainty
+START: adding Weapon
 ===== MARKER 2 =====
 ERROR: a mission was lost, but the story stays, its row is not known
 ERROR: the pause menu opens as usual, the failure menu's function was not found
 ERROR: photo mode does not open instead of the pause menu, its flag was not found
-ERROR: a full wipe keeps arena, Loghunt, OS Tuning and OST chips, ClearProgress
+ERROR: a death is no full wipe, only the parts are reset, ClearProgress
 WANT
 done
 
@@ -132,6 +134,8 @@ AddFromChest hook: installed
 Checks { intact: 1, disabled: 0 }
 fixed parts are blocked, in the table at +
 DlcParts hook: installed
+RunWindow hook: installed
+WINDOW 01_GarageTopMenu opened
 CALL AddFromChest 
 EmptyChest hook: installed
 GiveLoghuntRewards hook: installed

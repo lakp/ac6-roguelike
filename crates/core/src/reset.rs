@@ -58,12 +58,15 @@ pub struct Restart {
     nowhere: Option<Instant>,
     /// Whether it was reported as stuck.
     stuck: bool,
+    /// Whether it was asked for a second time.
+    retried: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     Waiting,
-    /// The player is still in the mission, long after they should have left it. Reported once.
+    /// The player is still in the mission, long after they should have left it. Reported once, and not after a
+    /// retry: then they may still be looking at the results.
     Stuck,
     /// The story has begun anew. The count of playthroughs can be put back.
     Arrived,
@@ -79,7 +82,27 @@ impl Restart {
             arrived: None,
             nowhere: None,
             stuck: false,
+            retried: false,
         }
+    }
+
+    /// Asks for it again, once, if it should have come by now. It has not if the count of playthroughs, which is
+    /// `playthrough` now, is still the old one. Returns whether the game is to be asked.
+    pub fn retry(&mut self, playthrough: Option<i32>, now: Instant) -> bool {
+        if self.retried || playthrough != Some(self.playthrough) {
+            return false;
+        }
+        *self = Self {
+            retried: true,
+            ..Self::new(self.playthrough, now)
+        };
+        true
+    }
+
+    /// Whether the results are to stay closed: a death has none, and gives no COAM. After a retry they may open, in
+    /// case the game cannot go on without them.
+    pub fn hides_results(&self) -> bool {
+        !self.retried
     }
 
     pub fn update(&mut self, row: i32, playthrough: i32, now: Instant) -> Progress {
@@ -103,7 +126,8 @@ impl Restart {
             return Progress::Failed;
         }
         let in_mission = (1..9000).contains(&row);
-        if in_mission && now.duration_since(self.begun) >= LEAVING && !std::mem::replace(&mut self.stuck, true) {
+        let late = in_mission && now.duration_since(self.begun) >= LEAVING && !self.retried;
+        if late && !std::mem::replace(&mut self.stuck, true) {
             return Progress::Stuck;
         }
         Progress::Waiting
@@ -186,5 +210,23 @@ mod tests {
             [Waiting, Waiting, Failed],
             "quit"
         );
+    }
+
+    #[test]
+    fn asks_again_only_once() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut restart = Restart::new(1, start);
+        assert!(restart.hides_results());
+        assert!(!restart.retry(Some(2), at(5000)), "it is on its way");
+        assert!(!restart.retry(None, at(5000)));
+        assert_eq!(restart.update(5020, 1, at(8000)), Progress::Stuck);
+        assert!(restart.retry(Some(1), at(8100)));
+        assert!(!restart.hides_results());
+        assert!(!restart.retry(Some(1), at(9000)));
+        assert_eq!(restart.update(5020, 1, at(60_000)), Progress::Waiting, "at the results");
+        assert_eq!(restart.update(GARAGE, 2, at(61_000)), Progress::Waiting);
+        assert_eq!(restart.update(GARAGE, 2, at(61_300)), Progress::Arrived);
+        assert_eq!(restart.playthrough, 1);
     }
 }

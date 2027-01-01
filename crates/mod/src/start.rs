@@ -8,11 +8,11 @@ use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{Change, Tables};
 use ac6rl_core::pool;
 use ac6rl_core::start::{self, Part, Parts};
+use ac6rl_game::game_thread::Job;
 use ac6rl_game::locate;
-use ac6rl_game::popup::Job;
 use ac6rl_game::process::Process;
 use ac6rl_game::start::{Functions, before_reset};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Makes every new game start with the kit.
@@ -82,108 +82,115 @@ enum Stage {
     Done,
 }
 
-static STAGE: Mutex<Stage> = Mutex::new(Stage::Idle);
-
-fn stage() -> MutexGuard<'static, Stage> {
-    STAGE.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The first mission of a new game was won.
-pub fn first_visit() {
-    let mut stage = stage();
-    if *stage == Stage::Idle {
-        *stage = Stage::Next(Step::Complete, None);
-        log!("START: the weapons are to be swapped for a random one in the garage");
-    }
-}
-
-/// Resets the parts on this visit to the garage. Returns whether that is new.
-pub fn reset_parts() -> bool {
-    let mut stage = stage();
-    let new = matches!(*stage, Stage::Idle | Stage::Done);
-    if new {
-        *stage = Stage::Next(Step::Complete, None);
-    }
-    new
-}
-
-/// The player is at the title screen, and may load another save.
-pub fn forget_save() {
-    *stage() = Stage::Idle;
-}
-
-/// What a reset takes.
-#[derive(Clone, Copy, Debug)]
+/// Resets the parts, when asked to, as soon as the player is in the garage.
+#[derive(Clone, Debug)]
 pub struct Reset {
-    pub award: Award,
+    /// What removing parts takes, if it was found.
+    functions: Option<Functions>,
+    /// The game's thread goes on with it too.
+    stage: Arc<Mutex<Stage>>,
+}
+
+/// What the steps of a reset work on.
+#[derive(Clone, Copy, Debug)]
+struct Player {
+    award: Award,
     /// Address of `GameDataMan`.
-    pub game_data: u64,
-    pub functions: Option<Functions>,
+    game_data: u64,
 }
 
 impl Reset {
+    pub fn new(functions: Option<Functions>) -> Self {
+        let stage = Arc::new(Mutex::new(Stage::Idle));
+        Self { functions, stage }
+    }
+
+    fn stage(&self) -> MutexGuard<'_, Stage> {
+        self.stage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The first mission of a new game was won. Only counts once for each save.
+    pub fn first_visit(&self) {
+        let mut stage = self.stage();
+        if *stage == Stage::Idle {
+            *stage = Stage::Next(Step::Complete, None);
+            log!("START: the weapons are to be swapped for a random one in the garage");
+        }
+    }
+
+    /// Asks for a reset. If one is under way, it starts over.
+    pub fn request(&self) {
+        *self.stage() = Stage::Next(Step::Complete, None);
+    }
+
+    /// The player is at the title screen, and may load another save.
+    pub fn forget_save(&self) {
+        *self.stage() = Stage::Idle;
+    }
+
     /// Does the next step if there is one, with `run`, which has to run it on the game's thread. Only
     /// while the player is in the garage. Returns whether other parts have to wait.
-    pub fn step(self, run: impl FnOnce(Job) -> Result<(), Job>) -> bool {
+    pub fn step(&self, award: Award, game_data: u64, run: impl FnOnce(Job) -> bool) -> bool {
         /// Lets the game finish with the AC before the parts disappear.
         const PAUSE: Duration = Duration::from_millis(500);
-        let mut stage = stage();
+        let mut stage = self.stage();
         let step = match *stage {
             Stage::Idle | Stage::Done => return false,
             Stage::Next(step, since) if since.is_none_or(|s| s.elapsed() >= PAUSE) => step,
             Stage::Next(..) | Stage::Running(_) => return true,
         };
         *stage = Stage::Running(step);
-        // A job may have to run right here, and changes the stage.
+        // The tests run the job right here, and it changes the stage.
         drop(stage);
-        let job = move || {
-            // Not if the player has left since.
-            if *self::stage() == Stage::Running(step) {
-                let next = self.run(step);
-                *self::stage() = next.map_or(Stage::Done, |s| Stage::Next(s, Some(Instant::now())));
+        let reset = self.clone();
+        run(Box::new(move || {
+            // Not if the player has left since, or if it is to start over.
+            let wanted = || *reset.stage() == Stage::Running(step);
+            if wanted() {
+                let next = reset.run(step, Player { award, game_data });
+                let next = next.map_or(Stage::Done, |s| Stage::Next(s, Some(Instant::now())));
+                let mut stage = reset.stage();
+                if *stage == Stage::Running(step) {
+                    *stage = next;
+                }
             }
-        };
-        if run(Box::new(job)).is_err() {
-            log!("ERROR: the parts stay, the game's thread cannot be used");
-            self.finish();
-            *self::stage() = Stage::Done;
-        }
+        }));
         true
     }
 
     /// Returns the step that follows.
-    fn run(&self, step: Step) -> Option<Step> {
+    fn run(&self, step: Step, player: Player) -> Option<Step> {
         // The random weapon comes in any case.
-        let Some((functions, all)) = self.read() else {
-            self.finish();
+        let Some((functions, all)) = self.read(player) else {
+            player.finish();
             return None;
         };
         match step {
             Step::Complete => {
                 for part in all.missing() {
-                    self.award.add("START", part);
+                    player.award.add("START", part);
                 }
                 Some(Step::Equip)
             }
             Step::Equip => {
-                self.equip(functions, &all);
+                player.equip(functions, &all);
                 Some(Step::Remove)
             }
             Step::Remove => {
-                self.remove(functions, &all);
-                self.finish();
+                player.remove(functions, &all);
+                player.finish();
                 None
             }
         }
     }
 
     /// The parts, and the functions to work on them.
-    fn read(&self) -> Option<(Functions, Parts)> {
+    fn read(&self, player: Player) -> Option<(Functions, Parts)> {
         let Some(functions) = self.functions else {
             log!("ERROR: the parts stay, what removing them takes was not found with certainty");
             return None;
         };
-        match Parts::read(&Process, self.game_data) {
+        match Parts::read(&Process, player.game_data) {
             Ok(parts) => Some((functions, parts)),
             Err(e) => {
                 log!("ERROR: the parts stay, {e}");
@@ -191,7 +198,9 @@ impl Reset {
             }
         }
     }
+}
 
+impl Player {
     fn equip(&self, functions: Functions, all: &Parts) {
         for part in all.missing() {
             log!("ERROR: {part} could not be added, the AC keeps what it has in its place");
@@ -272,12 +281,12 @@ mod tests {
 
     /// A player with an AC and an inventory, where the game's functions have them.
     #[repr(C)]
-    struct Player {
+    struct Fake {
         data: [u32; 0x800 / 4],
         entries: [[u32; 4]; ENTRIES],
     }
 
-    impl Player {
+    impl Fake {
         fn slot(&mut self, slot: usize) -> &mut u32 {
             &mut self.data[(0x24C + 4 * slot) / 4]
         }
@@ -296,9 +305,9 @@ mod tests {
     static PLAYER: Mutex<u64> = Mutex::new(0);
 
     /// The game's stand-ins get addresses within this.
-    fn player() -> &'static mut Player {
+    fn player() -> &'static mut Fake {
         // SAFETY: only the test below uses it, on one thread.
-        unsafe { &mut *(*PLAYER.lock().unwrap() as *mut Player) }
+        unsafe { &mut *(*PLAYER.lock().unwrap() as *mut Fake) }
     }
 
     unsafe extern "system" fn equip(at: u64, slot: u32, entry: *const (u64, i32, i32), index: i32, last: i32) -> u64 {
@@ -331,29 +340,34 @@ mod tests {
         true
     }
 
+    fn now(job: Job) -> bool {
+        job();
+        true
+    }
+
+    fn never(_: Job) -> bool {
+        panic!("nothing is to run");
+    }
+
     /// Runs all steps, with the breaks between them.
-    fn run(reset: Reset) {
-        let now = |job: Job| {
-            job();
-            Ok(())
-        };
+    fn run(reset: &Reset, award: Award, game_data: u64) {
         for step in 0..3 {
             let (before, slots) = (player().items(), player().slots());
-            assert!(reset.step(now), "step {step}");
+            assert!(reset.step(award, game_data, now), "step {step}");
             if step < 2 {
                 let (after, same) = (player().items(), slots == player().slots());
-                assert!(reset.step(now), "waits");
+                assert!(reset.step(award, game_data, never), "waits");
                 assert_eq!((player().items(), same), (after.clone(), same));
                 assert!(before.iter().all(|i| after.contains(i)), "nothing is removed yet");
                 std::thread::sleep(Duration::from_millis(600));
             }
         }
-        assert!(!reset.step(now), "done");
+        assert!(!reset.step(award, game_data, never), "done");
     }
 
     #[test]
     fn leaves_the_kit_and_a_random_weapon() {
-        let mut new = Box::new(Player {
+        let mut new = Box::new(Fake {
             data: [0; 0x800 / 4],
             entries: [[0; 4]; ENTRIES],
         });
@@ -379,14 +393,12 @@ mod tests {
         let manager = [0, Box::into_raw(new) as u64];
         *PLAYER.lock().unwrap() = manager[1];
         type Equip = unsafe extern "system" fn(u64, u32, *const (u64, i32, i32), i32, i32) -> u64;
-        let reset = Reset {
-            award: Award(add as unsafe extern "system" fn(*const u32, i32) -> bool as *const () as u64),
-            game_data: manager.as_ptr() as u64,
-            functions: Some(Functions {
-                equip: equip as Equip as *const () as u64,
-                remove: remove as unsafe extern "system" fn(u64, u32, i32) -> u64 as *const () as u64,
-            }),
-        };
+        let award = Award(add as unsafe extern "system" fn(*const u32, i32) -> bool as *const () as u64);
+        let game_data = manager.as_ptr() as u64;
+        let reset = Reset::new(Some(Functions {
+            equip: equip as Equip as *const () as u64,
+            remove: remove as unsafe extern "system" fn(u64, u32, i32) -> u64 as *const () as u64,
+        }));
         let weapon = || {
             let mut items = player().items();
             items.retain(|i| *i != hidden && !gear.contains(i));
@@ -401,14 +413,14 @@ mod tests {
         };
 
         // The first visit: only the weapons change.
-        assert!(!reset.step(Err), "nothing to do yet");
-        first_visit();
-        run(reset);
+        assert!(!reset.step(award, game_data, never), "nothing to do yet");
+        reset.first_visit();
+        run(&reset, award, game_data);
         let used: Vec<_> = (0..0x34).filter(|s| *player().slot(*s) != u32::MAX).collect();
         assert_eq!(used, [6, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19]);
         let first = weapon();
-        first_visit();
-        assert!(!reset.step(Err), "only once");
+        reset.first_visit();
+        assert!(!reset.step(award, game_data, never), "only once");
 
         // Later: other parts on the AC, without a booster, and some of the kit is missing.
         let p = player();
@@ -425,23 +437,46 @@ mod tests {
         }
         *p.slot(0x17) = u32::MAX;
         p.entries.iter_mut().find(|e| e[1] == gear[0]).unwrap().fill(0);
-        assert!(reset_parts());
-        assert!(!reset_parts(), "only one at a time");
-        run(reset);
+        reset.request();
+        run(&reset, award, game_data);
         assert!(GEAR_SLOTS.into_iter().map(on_ac).eq(gear.iter().copied()));
         assert_eq!(*player().slot(2), u32::MAX);
         assert_ne!(weapon(), 30_270_000);
         assert!(player().items().iter().filter(|i| **i == first).count() <= 1);
 
         // Without the functions, no part is touched. The new weapon still comes.
-        forget_save();
-        first_visit();
-        let broken = Reset {
-            functions: None,
-            ..reset
-        };
-        assert!(broken.step(Err));
-        assert!(!broken.step(Err));
+        let broken = Reset::new(None);
+        broken.first_visit();
+        assert!(broken.step(award, game_data, now));
+        assert!(!broken.step(award, game_data, never));
         assert_eq!(player().items().len(), 10);
+    }
+
+    #[test]
+    fn a_new_request_is_never_lost() {
+        let jobs = Mutex::new(Vec::new());
+        let later = |job| {
+            jobs.lock().unwrap().push(job);
+            true
+        };
+        // Nothing is at these addresses, so that a job that runs only changes the stage.
+        let step = |reset: &Reset| reset.step(Award(0), 0, later);
+        let run_jobs = || jobs.lock().unwrap().drain(..).for_each(|job| job());
+        let reset = Reset::new(None);
+        reset.request();
+        assert!(step(&reset) && step(&reset));
+        assert_eq!(jobs.lock().unwrap().len(), 1, "it waits for the first job");
+        *reset.stage() = Stage::Running(Step::Remove);
+        reset.request();
+        run_jobs();
+        assert_eq!(
+            *reset.stage(),
+            Stage::Next(Step::Complete, None),
+            "the old job does nothing"
+        );
+        assert!(step(&reset));
+        reset.forget_save();
+        run_jobs();
+        assert_eq!(*reset.stage(), Stage::Idle, "another save may be loaded");
     }
 }

@@ -3,8 +3,8 @@
 use crate::{detail, log};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::photo::{Flags, PhotoMode, Step};
+use ac6rl_game::game_thread;
 use ac6rl_game::locate;
-use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
@@ -34,7 +34,7 @@ pub fn open() {
 
 /// Goes on after the next window has run.
 fn follow(flags: Flags, slot: u64) {
-    let _ = popup::on_game_thread(Box::new(move || step(flags, slot)));
+    game_thread::run(Box::new(move || step(flags, slot)));
 }
 
 fn step(flags: Flags, slot: u64) {

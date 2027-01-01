@@ -12,6 +12,7 @@ use ac6rl_core::pause::{ARENA, Gate, Opening, PauseButton};
 use ac6rl_core::photo::{Flags as PhotoFlags, START_BYTES};
 use ac6rl_core::pool;
 use ac6rl_game::commands;
+use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
     self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
@@ -90,7 +91,8 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Rec
     let story = handler.and_then(|h| prepare_deaths(&game, h));
     recorder.deaths(handler, story);
     replace_rewards(&game, config.rewards);
-    install_popup(&game, recorder);
+    follow_windows(&game, recorder);
+    prepare_popups(&game);
     recorder.install(&game);
     match handler {
         Some(handler) => {
@@ -200,7 +202,7 @@ fn find_records(game: &Game) -> Option<Records> {
             Some(records)
         }
         Err(e) => {
-            log!("ERROR: a full wipe keeps arena, Loghunt, OS Tuning and OST chips, {e}");
+            log!("ERROR: a death is no full wipe, only the parts are reset, {e}");
             None
         }
     }
@@ -265,7 +267,7 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
         Err(e) => return log!("ERROR: the pause menu opens as usual, the failure menu hook failed, {e}"),
     }
     let record = recorder.menus(module);
-    popup::guard(move |step| {
+    game_thread::guard(move |step| {
         let name = window_name(step);
         if name == RESULTS && death::hides_results() {
             detail!("MENU {RESULTS} stays closed, mission row {:?}", current_row());
@@ -327,25 +329,38 @@ fn replace_rewards(game: &Game, rewards: Rewards) {
     }
 }
 
-/// Follows the windows that open, which the popups and much else depend on.
-fn install_popup(game: &Game, recorder: &Recorder) {
+/// Follows the windows that open. Nearly everything that the rules do on the game's thread depends on that.
+fn follow_windows(game: &Game, recorder: &Recorder) {
     /// Where the function is on 1.09.1, in case others look the same.
     const RUN_WINDOW_AT: u64 = 0xD6_1AF0;
-    let run = game.known(RUN_WINDOW, RUN_WINDOW_AT);
-    let Some((run, create)) = run.zip(game.function(REWARD_POPUP)) else {
-        log!("ERROR: popup: not available, its functions were not found with certainty");
+    const WITHOUT: &str = "missions earn no parts, parts are not reset, and the pause menu opens as usual";
+    let Some(run) = game.known(RUN_WINDOW, RUN_WINDOW_AT) else {
+        log!("ERROR: {WITHOUT}: {RUN_WINDOW} was not found with certainty");
         return;
     };
     let record = recorder.windows(&game.module);
+    let opened = move |Window { step, window, parent }| {
+        let name = window_name(step);
+        if name == GARAGE_MENU {
+            GARAGE_MENU_OPENED.store(true, Relaxed);
+        }
+        record(&name, step, window, parent);
+    };
+    // SAFETY: the pattern identified one place, inside the game's code.
+    match unsafe { game_thread::install(run, opened) } {
+        Ok(()) => detail!("{RUN_WINDOW} hook: installed"),
+        Err(e) => log!("ERROR: {WITHOUT}: {RUN_WINDOW} hook: failed, {e}"),
+    }
+}
+
+/// Finds what shows new parts to the player.
+fn prepare_popups(game: &Game) {
+    let Some(create) = game.function(REWARD_POPUP) else {
+        log!("ERROR: popup: not available, {REWARD_POPUP} was not found with certainty");
+        return;
+    };
     let module = game.module.clone();
     let observer = move |event| match event {
-        popup::Event::Window { step, window, parent } => {
-            let name = window_name(step);
-            if name == GARAGE_MENU {
-                GARAGE_MENU_OPENED.store(true, Relaxed);
-            }
-            record(&name, step, window, parent);
-        }
         popup::Event::Opened { item, parent } => {
             detail!("POPUP opened for {item} in {parent:x}, a {:?}", module.class_of(parent));
         }
@@ -353,11 +368,9 @@ fn install_popup(game: &Game, recorder: &Recorder) {
         popup::Event::Refused { item } => log!("POPUP refused by the game for {item}"),
         popup::Event::Lost => log!("POPUP lost, its parent has no windows left"),
     };
-    // SAFETY: each pattern identified one place, inside the game's code.
-    match unsafe { popup::install(run, create, observer) } {
-        Ok(()) => detail!("popup: ready"),
-        Err(e) => log!("ERROR: popup: not available, {e}"),
-    }
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    unsafe { popup::install(create, observer) };
+    detail!("popup: ready");
 }
 
 /// Name of the file with the graphics of a step's window.

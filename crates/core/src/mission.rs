@@ -6,7 +6,6 @@
 //! flags: setting them by hand changes nothing.
 
 use crate::flags::Snapshot;
-use crate::start::FIRST_MISSION;
 
 const FIRST: u32 = 2_100_000_000;
 const PER_MISSION: u32 = 10_000;
@@ -64,31 +63,27 @@ pub fn won(flags: &Snapshot) -> bool {
     any(flags, WON, &[]) || any(flags, SUCCESS_OVER, &[])
 }
 
-/// Counts the story missions won. Each earns a reward, except the first: after that one the player
-/// gets a random weapon instead.
+/// Notices when a story mission is won.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Earned {
-    /// Rewards to hand out on the next visit to the garage. Some missions follow another directly.
-    pub rewards: u32,
-    /// The flag of the last win counted, for as long as it stays on.
-    counted: Option<u32>,
+pub struct Wins {
+    /// The flag of the last win noticed, for as long as it stays on.
+    last: Option<u32>,
 }
 
-impl Earned {
+impl Wins {
+    pub const fn new() -> Self {
+        Self { last: None }
+    }
+
     /// `row` is that of the current mission in `MissionParam`. Returns whether there was a new win.
     pub fn update(&mut self, row: i32, flags: &Snapshot) -> bool {
         // The garage is 9001, the training missions are 92xx and the arena is 94xx.
         const STORY: std::ops::Range<i32> = 1..9000;
-        if row < 0 {
-            // Back at the title screen: the next save may be another one.
-            self.rewards = 0;
-        }
         let won = |f: &u32| *f >= FIRST && *f % PER_MISSION == WON;
         let won = flags.set_flags().into_iter().find(won);
         // A save can be loaded with the flag of its last win still on.
-        let new = won.is_some() && won != self.counted && STORY.contains(&row);
-        self.counted = won;
-        self.rewards += u32::from(new && row != FIRST_MISSION);
+        let new = won.is_some() && won != self.last && STORY.contains(&row);
+        self.last = won;
         new
     }
 }
@@ -139,39 +134,25 @@ mod tests {
     }
 
     #[test]
-    fn each_story_win_earns_one_reward() {
-        let mut earned = Earned::default();
-        let mut update = |row, events: &[u32]| (earned.update(row, &Snapshot::of(events)), earned.rewards);
-        assert_eq!(update(4030, &[2_106_405_401]), (false, 0));
-        assert_eq!(update(4030, &[2_106_405_403]), (true, 1));
-        assert_eq!(update(4030, &[2_106_405_403, 2_106_405_404]), (false, 1), "same win");
-        assert_eq!(update(4200, &[2_108_605_401]), (false, 1), "no garage in between");
-        assert_eq!(update(4200, &[2_108_605_403]), (true, 2));
-        assert_eq!(update(9001, &[2_108_605_403]), (false, 2));
-        assert_eq!(update(9001, &[]), (false, 2));
-        assert_eq!(update(4200, &[2_108_605_403]), (true, 3), "the same mission again");
-        assert_eq!(update(-1, &[]), (false, 0), "title screen");
+    fn notices_each_story_win_once() {
+        let mut wins = Wins::new();
+        let mut update = |row, events: &[u32]| wins.update(row, &Snapshot::of(events));
+        assert!(!update(4030, &[2_106_405_401]));
+        assert!(update(4030, &[2_106_405_403]));
+        assert!(!update(4030, &[2_106_405_403, 2_106_405_404]), "same win");
+        assert!(!update(4200, &[2_108_605_401]), "no garage in between");
+        assert!(update(4200, &[2_108_605_403]));
+        assert!(!update(9001, &[2_108_605_403]) && !update(9001, &[]));
+        assert!(update(4200, &[2_108_605_403]), "the same mission again");
+        assert!(!update(-1, &[]));
     }
 
     #[test]
-    fn the_first_mission_earns_nothing() {
-        let mut earned = Earned::default();
-        assert!(
-            earned.update(FIRST_MISSION, &Snapshot::of(&[2_100_105_403])),
-            "still a win"
-        );
-        assert_eq!(earned.rewards, 0);
-        assert!(earned.update(2020, &Snapshot::of(&[2_100_205_403])));
-        assert_eq!(earned.rewards, 1);
-    }
-
-    #[test]
-    fn losing_training_and_loading_earn_nothing() {
-        let mut earned = Earned::default();
+    fn losing_training_and_loading_are_no_wins() {
+        let mut wins = Wins::new();
         for (row, flag) in [(2050, 2_102_605_413), (9200, 2_109_005_403), (9001, 2_102_605_403)] {
-            assert!(!earned.update(row, &Snapshot::of(&[flag])));
+            assert!(!wins.update(row, &Snapshot::of(&[flag])));
         }
-        assert_eq!(earned.rewards, 0);
     }
 
     #[test]

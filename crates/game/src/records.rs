@@ -15,7 +15,7 @@ const OBJECTS: [(&str, u8); 3] = [("arena record", 0x58), ("Loghunt", 0x68), ("O
 const PLAYER: u64 = 0x8;
 const CHIPS: u64 = 0x138;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Records {
     /// One function for each of the objects.
     clear: [u64; OBJECTS.len()],

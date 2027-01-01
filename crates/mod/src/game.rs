@@ -3,6 +3,7 @@
 use crate::award::Award;
 use crate::{death, detail};
 use ac6rl_core::flags::{self, Snapshot};
+#[cfg(feature = "diagnostics")]
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::Tables;
@@ -91,6 +92,7 @@ impl Game {
         self.instance(&["GameDataMan"], Some(GAME_DATA_MAN))
     }
 
+    #[cfg(feature = "diagnostics")]
     pub fn inventory(&self) -> Option<Inventory> {
         Inventory::read(&Process, self.game_data_man()?)
     }

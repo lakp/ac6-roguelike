@@ -158,7 +158,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Reset after an ending | 0.14.0 | Yes |
 | Death in a mission and in the arena | 0.15.0 | Yes, also failing without being destroyed. No results or COAM since 0.16.1 |
 | Photo mode on the pause button | 0.15.1 | Yes |
-| Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take |
+| Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take. Rearranged in 1.0.1, not tried yet |
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
 | `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
@@ -189,6 +189,16 @@ Settings from an older `.ini` that no longer exist are reported in the log and i
 - The game no longer tries to give the MELANDER C3 parts on each visit to the garage: the mod empties its list of them.
 - The new setting `log` under `[debug]` turns the log off.
 - There is one log. The one before it is no longer kept.
+
+## Version 1.0.1
+
+Plays like 1.0.0. The code for garage visits, rewards, resets and full wipes was rearranged and has tests of its own. What
+is different when something goes wrong:
+
+- A full wipe checks that it has found everything before it begins. If something is missing, only the parts are reset.
+- Missions give no parts and parts are not reset if the game's windows cannot be followed, which can only happen with
+  another version of the game. Before, parts were then given in a way that could disturb the game.
+- F1 gives its part on the game's own thread. F4 starts over if a reset is under way.
 
 ## Open questions
 

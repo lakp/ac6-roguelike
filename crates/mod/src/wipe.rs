@@ -1,14 +1,70 @@
-//! Resets what outlasts a new start of the story: chests, and the flags for arena and Loghunt progress.
+//! The full wipe: resets what outlasts a new start of the story. That is chests, arena, Loghunt and OS Tuning.
 
-use crate::game::set_flag;
+use crate::game::{Game, set_flag};
 use crate::log;
+use crate::rewards::ledger;
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::watch::ranges;
+use ac6rl_core::wipe::{chests, progress};
+use ac6rl_game::game_thread;
 use ac6rl_game::process::Process;
+use ac6rl_game::records::Records;
+
+/// Everything that a full wipe takes. There is none unless all of it was found, so that it never stops halfway.
+pub struct Wipe {
+    /// Address of `CSEventFlagMan`.
+    manager: u64,
+    /// Address of `GameDataMan`.
+    game_data: u64,
+    /// The flags of the chests with parts.
+    chests: Vec<u32>,
+    records: Records,
+}
+
+impl Wipe {
+    /// Changes nothing yet.
+    pub fn prepare(game: &Game, records: Records) -> Result<Self, &'static str> {
+        if !game_thread::is_available() {
+            return Err("the game's thread cannot be used");
+        }
+        let chests = game.tables().and_then(|t| chests(&Process, &t));
+        Self::new(game.event_flag_man(), game.game_data_man(), chests, records)
+    }
+
+    fn new(
+        manager: Option<u64>,
+        game_data: Option<u64>,
+        chests: Option<Vec<u32>>,
+        records: Records,
+    ) -> Result<Self, &'static str> {
+        let manager = manager.filter(|m| Snapshot::read(&Process, *m, u32::MAX).is_some());
+        Ok(Self {
+            manager: manager.ok_or("the flags cannot be read")?,
+            game_data: game_data.ok_or("the player's data was not found")?,
+            chests: chests.ok_or("the table of chests was not found")?,
+            records,
+        })
+    }
+
+    /// Resets what the story's new start has left. Only when the player has just arrived in the garage with their save.
+    /// The garage's state machine has not begun yet then.
+    pub fn apply(self) {
+        turn_off(self.manager, "chests with parts", &self.chests);
+        turn_off(self.manager, "arena, Loghunt and endings", &progress());
+        // The windows of the loading screen are open by now.
+        game_thread::run(Box::new(move || {
+            // SAFETY: this is the game's thread, and the save is loaded.
+            for line in unsafe { self.records.clear(self.game_data) } {
+                log!("WIPE: {line}");
+            }
+        }));
+        ledger().wiped();
+    }
+}
 
 /// Turns off those of these flags that are on. `manager` is the address of `CSEventFlagMan`, and `what` is for the
 /// log.
-pub fn turn_off(manager: u64, what: &str, flags: &[u32]) {
+fn turn_off(manager: u64, what: &str, flags: &[u32]) {
     let on = || {
         let state = Snapshot::read(&Process, manager, u32::MAX)?;
         Some(flags.iter().copied().filter(|f| state.is_set(*f)).collect::<Vec<_>>())
@@ -60,6 +116,18 @@ mod tests {
         manager[5] = head.as_ptr() as u64;
         let address = std::hint::black_box(&mut manager).as_ptr() as u64;
         std::hint::black_box((&mut block, &mut head, &mut node));
+
+        // If anything is missing, there is no wipe at all.
+        let records = Records::default();
+        let wipe = |manager, game_data, chests| Wipe::new(manager, game_data, chests, records).is_ok();
+        assert!(wipe(Some(address), Some(1), Some(vec![4470])));
+        assert!(!wipe(None, Some(1), Some(vec![4470])));
+        assert!(
+            !wipe(Some(0x10), Some(1), Some(vec![4470])),
+            "flags that cannot be read"
+        );
+        assert!(!wipe(Some(address), None, Some(vec![4470])));
+        assert!(!wipe(Some(address), Some(1), None));
 
         turn_off(address, "a test", &[4000, 4470, 4472, 9000]);
         let left = Snapshot::read(&Process, address, u32::MAX).unwrap();
