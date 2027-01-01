@@ -14,7 +14,6 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
   Everything else is kept. If you quit before that is done, it happens when you next load that save.
 - The shop, training missions and mission replay stay locked, unless `lock_menus` is off under `[debug]`.
 - The game no longer gives parts for free (ALBA, MELANDER C3 and so on), except VE-60SNA. That includes the parts of DLCs.
-- The pause menu's QUIT MISSION is called RESET RUN, because that is what it does. For now only with the game in English.
 
 The build also records what the game does, for the rules still to come, and has keys that speed up testing.
 
@@ -49,9 +48,9 @@ disable_arxan = true
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
 
-Failing or abandoning a mission starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
-failure menu. Back up your save before you try it. Losing or quitting an arena fight does not do this yet, so
-QUIT PROGRAM keeps its name there.
+Failing a mission starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
+failure menu. Back up your save before you try it. Losing in the arena does not do this yet. Quitting or restarting a
+mission or an arena fight costs nothing.
 
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups need that setting.
 

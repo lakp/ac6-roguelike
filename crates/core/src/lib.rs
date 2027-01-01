@@ -20,6 +20,5 @@ pub mod pool;
 pub mod reset;
 pub mod script;
 pub mod start;
-pub mod texts;
 pub mod watch;
 pub mod windows;

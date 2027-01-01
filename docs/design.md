@@ -24,9 +24,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Random starting weapon:** anything but a shield. EULE/60D counts as a weapon. A weapon the starter
   kit cannot power is redrawn (VE-60LCA on the numbers seen so far).
 - **Ending** (built in 0.14.0)**:** parts reset to the starter kit plus a random weapon. Everything else is kept.
-- **Death:** any mission failure or arena loss. Abandoning a mission counts as well, and stays in the pause menu as the
-  way to give up a run. The options to restart a mission or go back to a checkpoint are to be disabled, if that is
-  possible, and then nothing checks for them. Forcing the game to close is ignored: no death is written to a file.
+- **Death:** any mission failure or arena loss. Quitting or restarting a mission or an arena fight is not one. Forcing
+  the game to close is ignored: no death is written to a file.
   There is no failure menu: the player returns to the garage at once. Parts reset as above, and the story restarts
   in the garage after Illegal Entry, where the game's own next playthrough starts too:
 
@@ -36,6 +35,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | Playthrough count | Kept | Wiped |
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
 
+- **Pause menu** (planned)**:** does not open during missions and arena fights, unless an .ini option that is on by default
+  is turned off. The menu itself stays as it is.
 - **Debug keys:** F1 awards a random part; F2 completes the current mission; F3 makes enemies weak; F4 resets the parts.
 
 Assumed, not confirmed: failing the opening mission restarts it.
@@ -333,7 +334,7 @@ What 0.14.1 tries:
 - **Mission failed:** the mod drops command 1:225 with 1, and calls +0xb159b0 instead, in the same place on the game's thread.
   It finds that function and the object through the handler's code for 1:254. In Illegal Entry the menu stays.
 - **Mission abandoned:** the player is in the garage without having won the mission they were in. Once the garage's menu
-  opens, the mod calls the same function there. Whether it works outside of a mission is not known.
+  opens, the mod calls the same function there. Whether it works outside of a mission is not known. (Taken out after 0.14.2.)
 - **The count of playthroughs** is put back once the player has been in the garage with the new one for 0.3 s. The garage's
   state machine, which reads it, starts 0.8 s after the row changes. The parts are reset when the garage's menu opens.
 - **Arena loss:** nothing.
@@ -348,17 +349,17 @@ What came of it:
 - The results (`02_MissionResult`) open on the way.
 - The restart turns off the story, menu and mission flags. Those of the arena and Loghunt stay, and no item changes.
 - In the arena, the failure menu opened 9.5 s after AP reached 0, without command 1:225. Besides the command handler only
-  +0xa61850 calls the function that makes that menu (+0xdc1e40), so it is probably what opens it there.
+  +0xa61850 calls the function that makes that menu (+0xdc1e40), so it is probably what opens it there. It looks at a byte
+  first, and if that is 1 calls +0xdc0c60 instead. That probably opens the results of a won fight, `02_NpcArenaResult`: they
+  opened after each win recorded so far, and after neither of the two losses.
 
-## Texts
+## The pause menu
 
-- +0x157d750 looks up a text, by group (200, 202 and 204 are some of them) and number, in `MsgRepository` (+0x4e256d8). The numbers
-  are the same in all languages. It returns a pointer to the text, or its fourth argument if there is none.
-- The numbers of QUIT MISSION and QUIT PROGRAM in the pause menu are not known yet. 0.14.2 finds QUIT MISSION by its English
-  text and returns RESET RUN instead, except in Illegal Entry. Once the number is known, that will work in any language.
-  QUIT PROGRAM has to wait until quitting an arena fight resets the run.
-- To learn more, 0.14.2 goes through all texts of the menus once a save is loaded, and lists those about leaving or restarting
-  (TEXT in the log). It looks for their numbers in the game's code, data and tables, and records what looks them up.
+- Its window is `01_MainMenu`, the same as the failure menu's, but it is not made by +0xdc1e40. What makes it is not recorded.
+- Every window is opened by the function that runs its step (+0xd61af0), in its first frame. The step has the window's name at
+  +0x60 and the window at +0x130. If there is no window after that, the step ends with status 3, as if it had been closed.
+- So the mod could end a step of this name before it opens, unless +0xdc1e40 made it. Whether whoever asked for the menu takes
+  that well, and whether the mission goes on, is for a test to show.
 
 ## Resetting the parts (built in 0.14.0)
 
@@ -386,14 +387,7 @@ mod gives it, with the large popup.
 
 ## Open questions
 
-- Can the pause menu's options to restart a mission or go back to a checkpoint be hidden? They are not in `UnlockParam_MenuCommand`, which
-  only has the garage's. The window is `01_MainMenu`, the same as the failure menu. The code that fills in the options is
-  still not recorded. Whoever looks up their texts should lead to it.
-- Can the system menu's options to return to the title and to quit the game be hidden during missions and arena fights? The
-  window is `02_SystemTop`. If not, the run would have to be reset before the game quits. Illegal Entry keeps them.
-- Where does a save continue after returning to the title from a mission?
-- Is `02_NpcArenaResult` a safe sign of a won arena fight? It opened after each one recorded so far, and after neither of the two lost.
-  None was abandoned yet.
+- Does a mission go on as usual if the pause menu is kept from opening?
 - Can the results be skipped on the way to a new start?
 - What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?

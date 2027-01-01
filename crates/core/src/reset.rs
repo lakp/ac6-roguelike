@@ -1,6 +1,5 @@
-//! When a run is over: after an ending, a death, or a mission that was given up.
+//! When a run is over: after an ending or a death.
 
-use crate::start::FIRST_MISSION;
 use std::time::{Duration, Instant};
 
 /// Row of the garage in `MissionParam`.
@@ -44,28 +43,6 @@ impl Endings {
             });
         }
         None
-    }
-}
-
-/// Notices when the player gives up a story mission.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Abandoned {
-    /// The story mission the player was last seen in, and whether it was won.
-    last: Option<(i32, bool)>,
-}
-
-impl Abandoned {
-    /// Takes the same as [`Endings::update`]. Returns the mission that was given up, if one just was:
-    /// the player is in the garage without having won it.
-    pub fn update(&mut self, row: i32, won: bool) -> Option<i32> {
-        let last = self.last.take();
-        if (1..9000).contains(&row) {
-            let before = last.is_some_and(|(mission, won)| mission == row && won);
-            self.last = Some((row, won || before));
-            return None;
-        }
-        last.filter(|(mission, won)| row == GARAGE && !won && *mission != FIRST_MISSION)
-            .map(|l| l.0)
     }
 }
 
@@ -156,38 +133,6 @@ mod tests {
         assert!(endings(&lost).is_empty(), "the mission was not won");
         let next = [(0, 4030, 0, true), (250, GARAGE, 0, false), (500, 4040, 0, false)];
         assert!(endings(&next).is_empty(), "no new playthrough");
-    }
-
-    #[test]
-    fn notices_a_mission_given_up() {
-        let given_up = |seen: &[(i32, bool)]| {
-            let mut abandoned = Abandoned::default();
-            let missions = seen.iter().filter_map(|(row, won)| abandoned.update(*row, *won));
-            missions.collect::<Vec<_>>()
-        };
-        assert_eq!(
-            given_up(&[(GARAGE, false), (5020, false), (GARAGE, false), (GARAGE, false)]),
-            [5020]
-        );
-        assert!(
-            given_up(&[(5020, false), (5020, true), (GARAGE, false)]).is_empty(),
-            "won"
-        );
-        assert!(
-            given_up(&[(5020, true), (5020, false), (GARAGE, false)]).is_empty(),
-            "won, and its flag is off already"
-        );
-        assert_eq!(
-            given_up(&[(5020, true), (5030, false), (GARAGE, false)]),
-            [5030],
-            "the one after it"
-        );
-        assert!(
-            given_up(&[(5020, false), (-1, false), (GARAGE, false)]).is_empty(),
-            "quit, or a new story"
-        );
-        assert!(given_up(&[(9410, false), (GARAGE, false)]).is_empty(), "the arena");
-        assert!(given_up(&[(FIRST_MISSION, false), (GARAGE, false)]).is_empty());
     }
 
     /// Gives these to a restart from playthrough 1, and returns what it says each time.

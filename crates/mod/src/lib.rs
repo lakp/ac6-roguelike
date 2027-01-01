@@ -5,7 +5,6 @@ mod death;
 mod debug;
 mod diagnostics;
 mod dismiss;
-mod labels;
 mod log;
 mod rewards;
 mod start;

@@ -3,7 +3,6 @@
 use crate::death;
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
-use crate::labels;
 use crate::log;
 use crate::rewards::{self, Giver};
 use crate::start::{self, Reset};
@@ -19,7 +18,7 @@ use ac6rl_core::menus;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
-use ac6rl_core::reset::{Abandoned, Endings, GARAGE};
+use ac6rl_core::reset::{Endings, GARAGE};
 use ac6rl_core::start::{FIRST_MISSION, NEEDLE, first_visit, has_frame, is_cleared, is_kit, needle_due, playthrough};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
@@ -29,8 +28,8 @@ use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::hook;
 use ac6rl_game::locate::{
     self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN, Found,
-    GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, LOOK_UP_TEXT, NEW_ENTRY, NEW_GAME,
-    REMOVE_ITEM, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
+    GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
+    RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::menu::{self, Step};
@@ -166,7 +165,6 @@ pub fn run(config: &Config) {
     let story = handler.and_then(|h| prepare_deaths(&module, &found, h));
     replace_rewards(&module, &found, config.rewards);
     let code = Arc::new(Mutex::new(code));
-    rename_options(&module, &found, &code);
     if cfg.hook_grants {
         install_hooks(&module, &found, &code);
         if let Some(handler) = handler {
@@ -175,7 +173,6 @@ pub fn run(config: &Config) {
     }
 
     let mut watcher = Watcher::new(config, module, found);
-    watcher.code = Some(Arc::clone(&code));
     watcher.code_to_save = handler.zip(story).map(|(handler, story)| (handler, story, code));
     let mut award = Hotkey::new(VK_F1);
     let mut win = Hotkey::new(VK_F2);
@@ -354,21 +351,6 @@ fn command_logger() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync
     }
 }
 
-/// Gives the option to quit a mission its new name, and records who looks up texts like it.
-fn rename_options(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
-    let function = found.get(LOOK_UP_TEXT).and_then(Found::unique);
-    let Some(function) = function.filter(|f| module.is_code(*f)) else {
-        log!("ERROR: no option gets a new name, {LOOK_UP_TEXT} was not found with certainty");
-        return;
-    };
-    let record = trace_saver(module, code, "  looked up by");
-    // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match unsafe { labels::install(function, current_row, move |_| record(grants::callers())) } {
-        Ok(()) => log!("{LOOK_UP_TEXT} hook: installed"),
-        Err(e) => log!("ERROR: {LOOK_UP_TEXT} hook: failed, no option gets a new name, {e}"),
-    }
-}
-
 /// Records what opens the failure menu, which is not a command in the arena.
 fn observe_failure_menu(module: &GameModule, handler: u64, code: &Arc<Mutex<CodeSaver>>) {
     let Some(&function) = story::results_and_menu(module, handler).get(1) else {
@@ -410,40 +392,6 @@ fn trace_saver(
         }
     });
     move |trace| drop(traces.send(trace))
-}
-
-/// Finds the texts about leaving a mission, and the code and tables that have their numbers. Takes seconds,
-/// so this runs on its own thread.
-fn save_option_code(module: &GameModule, repository: u64, tables: Option<&Tables>, code: &Mutex<CodeSaver>) {
-    /// Lower numbers are too common to tell anything.
-    const LOWEST: i32 = 10_000;
-    /// More functions than this do not have it on purpose.
-    const MOST: usize = 12;
-    // SAFETY: this is the game's own, and a save is loaded.
-    let Some(labels) = (unsafe { labels::find(repository) }) else {
-        return;
-    };
-    let started = Instant::now();
-    let numbers: BTreeSet<_> = labels.keys().map(|k| k.1).filter(|n| *n >= LOWEST).collect();
-    for (number, (functions, places)) in locate::constants(module, &numbers) {
-        let list = |places: &mut dyn Iterator<Item = u64>| {
-            let places: Vec<_> = places.take(MOST).map(|p| format!("+{:#x}", module.rva(p))).collect();
-            places.join(" ")
-        };
-        log!(
-            "  {number} is in the code of [{}] and in the data at [{}]",
-            list(&mut functions.iter().copied()),
-            list(&mut places.iter().copied())
-        );
-        for function in functions.iter().take(MOST) {
-            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
-            code.save(module, *function, 2);
-        }
-    }
-    for (table, row, offset, number) in tables.map(|t| t.search(&Process, &numbers)).unwrap_or_default() {
-        log!("  {number} is in {table} {row} at +{offset:#x}");
-    }
-    log!("the options' code took {} ms", started.elapsed().as_millis());
 }
 
 /// Makes chests and Loghunt give random parts.
@@ -1003,9 +951,6 @@ struct Watcher {
     rewards: Rewards,
     lock_menus: bool,
     endings: Endings,
-    abandoned: Abandoned,
-    /// A mission that was given up, until the garage's menu opens.
-    given_up: Option<i32>,
     /// Whether the parts are to be reset in the garage.
     reset_due: bool,
     /// Whether only the garage's menu shows that the player has arrived there.
@@ -1014,7 +959,6 @@ struct Watcher {
     before: Option<Before>,
     flow: Vec<u8>,
     flow_muter: Muter<usize>,
-    code: Option<Arc<Mutex<CodeSaver>>>,
     /// The function for commands, and what else the recording of the menus' code takes.
     code_to_save: Option<(u64, Story, Arc<Mutex<CodeSaver>>)>,
     /// Whether VE-60SNA is to be given in the garage.
@@ -1052,14 +996,11 @@ impl Watcher {
             rewards: config.rewards,
             lock_menus: config.lock_menus,
             endings: Endings::default(),
-            abandoned: Abandoned::default(),
-            given_up: None,
             reset_due: false,
             wait_for_menu: false,
             before: None,
             flow: Vec::new(),
             flow_muter: Muter::new(cfg.mute_after),
-            code: None,
             code_to_save: None,
             needle: false,
             destroyed: false,
@@ -1072,7 +1013,6 @@ impl Watcher {
         self.poll_flags();
         self.poll_wins();
         self.poll_ending();
-        self.poll_abandoned();
         self.poll_health();
         self.poll_garage();
         self.poll_inventory();
@@ -1130,7 +1070,6 @@ impl Watcher {
             rewards::forget_save();
             start::forget_save();
             self.reset_due = false;
-            self.given_up = None;
             self.owed.clear();
             self.needle = false;
         }
@@ -1175,21 +1114,6 @@ impl Watcher {
         self.reset_due = true;
     }
 
-    /// Notices when the player gives up a mission.
-    fn poll_abandoned(&mut self) {
-        // The way to the garage is another one then.
-        if death::running() {
-            self.abandoned = Abandoned::default();
-            return;
-        }
-        let Some(row) = self.current_mission() else { return };
-        let won = self.flags.as_ref().is_some_and(mission::won);
-        if let Some(mission) = self.abandoned.update(row, won) {
-            log!("DEATH: mission {mission} was given up, the story begins again once the garage's menu opens");
-            self.given_up = Some(mission);
-        }
-    }
-
     /// Follows the story's new start, and puts back the count of playthroughs. Runs often.
     fn poll_restart(&mut self) {
         self.poll_flow();
@@ -1215,7 +1139,6 @@ impl Watcher {
             true => log!("DEATH: the story has begun again, playthrough count {count} -> {old}"),
             false => log!("ERROR: the playthrough count stays at {count}"),
         }
-        self.abandoned = Abandoned::default();
         self.garage = None;
         self.garage_menu = false;
         self.wait_for_menu = true;
@@ -1364,7 +1287,7 @@ impl Watcher {
     /// Hands out the parts for a mission won, if there is one to reward.
     fn give_reward(&mut self) {
         // Everything else waits until the story has begun anew.
-        if self.given_up.is_some() || death::running() || self.run_reset() {
+        if death::running() || self.run_reset() {
             return;
         }
         for part in rewards::take_unshown() {
@@ -1413,9 +1336,6 @@ impl Watcher {
             if let Some(fight) = before.filter(|row| ARENA.contains(row)) {
                 log!("ARENA: fight {fight} ended, now in row {now}, its results were shown: {results}");
             }
-            if now > 0 {
-                self.save_options();
-            }
             check_hooks(&self.module, &format!("when row {now} began"));
             // The tables are gone at the title screen.
             if now >= 0 {
@@ -1430,16 +1350,6 @@ impl Watcher {
             self.save_scripts(&now.to_string());
             self.save_machines();
         }
-    }
-
-    /// Learns about the pause menu's options, once a save is loaded.
-    fn save_options(&mut self) {
-        let Some(repository) = self.instance(&["MsgRepository"], None) else {
-            return;
-        };
-        let Some(code) = self.code.take() else { return };
-        let (module, tables) = (self.module.clone(), self.tables());
-        std::thread::spawn(move || save_option_code(&module, repository, tables.as_ref(), &code));
     }
 
     /// Keeps the menus locked that the player must not have, unless the settings say otherwise.
@@ -1618,16 +1528,6 @@ impl Watcher {
         self.garage_menu = true;
         self.wait_for_menu = false;
         popup::allow(true);
-        if let Some(mission) = self.given_up.take() {
-            let job = move || {
-                death::begin(&format!("mission {mission} was given up"));
-            };
-            if popup::on_game_thread(Box::new(job)).is_err() {
-                log!("ERROR: the story stays, the game's thread cannot be used");
-            }
-            // The next poll sees that it is under way.
-            return;
-        }
         self.log_kept();
         self.give_reward();
         check_hooks(&self.module, "in the garage");
