@@ -697,20 +697,23 @@ mod host {
         sleep(Duration::from_millis(800));
 
         let (jailbreak, sna) = ((1, 50_900_000), (0, 30_270_000));
-        run_command(250, sna.0, sna.1);
-        assert_eq!(granted(), (sna.1, 1), "VE-60SNA is given as usual");
-        run_command(250, jailbreak.0, jailbreak.1);
-        assert_eq!(granted(), (sna.1, 1), "JAILBREAK is blocked");
         run_command(251, jailbreak.0, jailbreak.1);
         let other = (jailbreak.0 << 28 | jailbreak.1, 1);
         assert_eq!(granted(), other, "other commands run");
+        run_command(250, sna.0, sna.1);
+        assert_eq!(granted(), other, "VE-60SNA is blocked");
+        run_command(250, jailbreak.0, jailbreak.1);
+        assert_eq!(granted(), other, "JAILBREAK is blocked");
 
         // The garage gives a DLC's parts without a command.
-        let (c3, sna_item) = (1 << 28 | 50_000_300, sna.1);
+        let (c3, log) = (1 << 28 | 50_000_300, 0x40C6_B308);
         assert!(!unsafe { give_fixed(&c3, true) }, "the C3 parts are blocked");
         assert_eq!(granted(), other, "nothing was added");
-        assert!(unsafe { give_fixed(&sna_item, true) }, "VE-60SNA is given as usual");
-        assert_eq!(granted(), (sna_item, 1));
+        assert!(
+            unsafe { give_fixed(&log, true) },
+            "what is not a part is given as usual"
+        );
+        assert_eq!(granted(), (log, 1));
 
         // There is no mission here, so the failure menu stays.
         run_command(225, 1, 0);
@@ -731,7 +734,6 @@ mod host {
         // The ini asks for seven frame parts for each chest, and three for each Loghunt reward.
         let (combat_log, nebula) = (0x40C6_B308, 10_150_200);
         assert_eq!(open_chest(&[combat_log]).1[0][0], combat_log);
-        assert_eq!(open_chest(&[sna.1]).1[0][0], sna.1);
         assert_eq!(granted(), (chest_item, 1), "nothing is added to other chests");
         let Lot(count, entries) = open_chest(&[combat_log, nebula]);
         assert_eq!((count, entries[0]), (6, [combat_log, 1, 9]));
@@ -748,7 +750,6 @@ mod host {
             [combat_log],
             "only once for each reward"
         );
-        assert_eq!(results(&[sna.1, sna.1]), [sna.1; 2], "VE-60SNA is given as usual");
         unsafe { add_from_chest(&chest_item, 1) };
 
         // F2 turns on 5051 until the mission's objective counts as met.

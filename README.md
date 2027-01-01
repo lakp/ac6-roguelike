@@ -13,7 +13,8 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
 - After an ending, when the next playthrough begins, all parts go back to the starter kit and one random weapon.
   Everything else is kept. If you quit before that is done, it happens when you next load that save.
 - The shop, training missions and mission replay stay locked, unless `lock_menus` is off under `[debug]`.
-- The game no longer gives parts for free (ALBA, MELANDER C3 and so on), except VE-60SNA. That includes the parts of DLCs.
+- The game no longer gives parts for free (ALBA, MELANDER C3, VE-60SNA and so on). That includes the parts of DLCs.
+- If the next mission is Destroy the Ice Worm and you own no VE-60SNA, the reward before it is one, left or right.
 
 The build also records what the game does, for the rules still to come, and has keys that speed up testing.
 
@@ -52,10 +53,11 @@ During missions and arena fights, the pause button opens photo mode instead of t
 to have it. Quitting or restarting then costs nothing.
 
 Failing a mission or losing an arena fight starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
-failure menu. Back up your save before you try it.
+failure menu, no results screen and no COAM. Back up your save before you try it.
 
-With `wipe_ng_plus_progress = true`, this also closes all chests again, goes back to the first playthrough, and clears the endings seen, arena ranks
-and Loghunt rewards. It cannot be undone. Arena wins, OST chips, OS Tuning and Loghunt progress are still kept: that part is not finished.
+With `wipe_ng_plus_progress = true`, this also goes back to the first playthrough, clears the endings seen, the arena, Loghunt and OS Tuning,
+takes all OST chips, and closes the chests that hold parts again. It cannot be undone. COAM, archive data, paint, emblems and AC designs are
+always kept.
 
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups, photo mode instead of the pause menu, and the reset after a
 lost arena fight need that setting.
@@ -64,7 +66,7 @@ The build also saves these files next to the log. All contain parts of the game,
 
 - `ac6-roguelike.scripts.txt`: the scripts of each mission you play, saved 10 seconds after it loads.
 - `ac6-roguelike.machines.txt`: the state machines that run each mission you play.
-- `ac6-roguelike.code.txt`: the machine code of functions that add items, show menus, or change or reset what a save holds.
+- `ac6-roguelike.code.txt`: the machine code of functions that add items, show menus, or reset what a save holds.
 - `ac6-roguelike.menus.txt`: how the failure menu is put together, and the pause menu if it is not blocked.
 
 ## Building

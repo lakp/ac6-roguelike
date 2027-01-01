@@ -45,7 +45,7 @@ fixed parts are blocked, in the table at +
 GiveFixedPart hook: installed, the parts of DLCs are blocked
 MELANDER C3" (0x12faf1ac): BLOCKED
 JAILBREAK" (0x1308ac20): BLOCKED
-"VE-60SNA (R)" (0x01cde230): allowed
+"VE-60SNA (R)" (0x01cde230): BLOCKED
 was undone by the game, seen in the garage, installed again
 CALL AddFromChest 
 EmptyChest hook: installed
@@ -71,7 +71,7 @@ RequestMenu hook: skipped
 ERROR: photo mode does not open instead of the pause menu, its flag was not found
 COMMAND 225 [1, 0, 1]
 a death also resets chests and progress (wipe_ng_plus_progress): true
-PROGRESS +0x40: no class, 0 pieces
+ERROR: a full wipe keeps arena, Loghunt, OS Tuning and OST chips, ClearProgress
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
 , 1 new, searched

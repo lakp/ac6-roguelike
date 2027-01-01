@@ -3,21 +3,16 @@
 use crate::catalogue;
 use crate::item::{Category, ItemId};
 
-/// Handed out by the game as usual, so never at random.
-const EXEMPT: [u32; 2] = [30_270_000, 35_270_000]; // VE-60SNA, right and left
-
-fn is_exempt(part: ItemId) -> bool {
-    part.category() == Category::Weapon && EXEMPT.contains(&part.row())
-}
+/// VE-60SNA, right and left.
+const NEEDLES: [ItemId; 2] = [ItemId::from_lot(0, 30_270_000), ItemId::from_lot(0, 35_270_000)];
 
 /// Whether the game may give this at a fixed point in the story. Parts come from the random system
 /// instead; other items are not its business.
 pub fn may_be_fixed(item: ItemId) -> bool {
-    let is_part = matches!(
+    !matches!(
         item.category(),
         Category::Weapon | Category::Protector | Category::Generator | Category::Booster | Category::Fcs
-    );
-    !is_part || is_exempt(item)
+    )
 }
 
 /// Whether a chest or Loghunt gives random parts instead of this item.
@@ -91,9 +86,7 @@ pub fn draw(owned: impl Fn(ItemId) -> bool, odds: &Odds, mut random: impl FnMut(
         .filter_map(|p| Some((slot(p.0)?, p.0, owned(p.0))))
         .collect();
     let left = |slots: &[Slot]| {
-        let left = parts
-            .iter()
-            .filter(|(slot, part, owned)| slots.contains(slot) && !owned && !is_exempt(*part));
+        let left = parts.iter().filter(|(slot, _, owned)| slots.contains(slot) && !owned);
         left.map(|p| p.1).collect::<Vec<_>>()
     };
     let mut kinds = vec![(WEAPONS, odds.weapon), (FRAMES, odds.frame), (INTERNALS, odds.internal)];
@@ -117,6 +110,19 @@ pub fn draw(owned: impl Fn(ItemId) -> bool, odds: &Odds, mut random: impl FnMut(
     pick(&left(&slots), random())
 }
 
+/// Whether the next mission is the one that needs VE-60SNA, Destroy the Ice Worm. `is_on` tells whether an event flag is
+/// on. The garage turns the first one on in every playthrough.
+pub fn needle_due(is_on: impl Fn(u32) -> bool) -> bool {
+    const MISSION_IS_NEXT: u32 = 3466;
+    const MISSION_IS_CLEARED: u32 = 3430;
+    is_on(MISSION_IS_NEXT) && !is_on(MISSION_IS_CLEARED)
+}
+
+/// One of the two VE-60SNA, if the player has neither.
+pub fn draw_needle(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
+    pick(&NEEDLES, random).filter(|_| !NEEDLES.into_iter().any(owned))
+}
+
 /// The weapon for a new game: any but the shields and those that the start kit cannot power.
 pub fn draw_start(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
     const SHIELDS: u32 = 25;
@@ -125,7 +131,6 @@ pub fn draw_start(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId>
         part.category() == Category::Weapon
             && part.row() / 1_000_000 != SHIELDS
             && !TOO_HUNGRY.contains(&part.row())
-            && !is_exempt(*part)
             && !owned(*part)
     };
     let weapons: Vec<_> = catalogue::all().iter().map(|p| p.0).filter(may_start).collect();
@@ -142,12 +147,13 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
-    fn only_the_exempt_parts_may_be_fixed() {
-        // JAILBREAK, ALBA and C3 heads, and a weapon, generator, booster and FCS from the training.
+    fn no_part_may_be_fixed() {
+        // JAILBREAK, ALBA and C3 heads, VE-60SNA, and a weapon, generator, booster and FCS from the training.
         let parts = [
             (1, 50_900_000),
             (1, 50_080_200),
             (1, 50_000_300),
+            (0, 30_270_000),
             (0, 10_020_100),
             (5, 65_010_200),
             (6, 60_020_000),
@@ -156,7 +162,6 @@ mod tests {
         for (category, row) in parts {
             assert!(!may_be_fixed(ItemId::from_lot(category, row)));
         }
-        assert!(may_be_fixed(ItemId::from_lot(0, 30_270_000)));
         assert!(may_be_fixed(ItemId::from_lot(4, 13_021_500)), "not a part");
     }
 
@@ -189,19 +194,19 @@ mod tests {
     }
 
     #[test]
-    fn reaches_every_part_but_the_exempt_ones() {
+    fn reaches_every_part() {
         for balance_slots in [true, false] {
             let odds = Odds {
                 balance_slots,
                 ..Odds::default()
             };
             let (owned, _) = collect(&odds, usize::MAX);
-            assert_eq!(owned.len(), catalogue::all().len() - 2);
+            assert_eq!(owned.len(), catalogue::all().len());
             assert!(
                 owned.contains(&ItemId::from_lot(1, 50_000_300)),
                 "C3 parts are in the pool"
             );
-            assert!(!owned.contains(&ItemId::from_lot(0, 35_270_000)));
+            assert!(NEEDLES.iter().all(|n| owned.contains(n)));
         }
     }
 
@@ -246,21 +251,36 @@ mod tests {
     }
 
     #[test]
+    fn gives_a_needle_only_before_the_ice_worm() {
+        let due = |on: &[u32]| needle_due(|f| on.contains(&f));
+        assert!(due(&[3429, 3466]));
+        assert!(!due(&[3429]) && !due(&[3430, 3466]), "too early, and over");
+        let draw = |owned: ItemId, n| draw_needle(|p| p == owned, n);
+        assert_eq!([0, 1].map(|n| draw(ItemId(10_010_100), n)), NEEDLES.map(Some));
+        assert!(
+            NEEDLES.iter().all(|n| draw(*n, 0).is_none() && draw(*n, 1).is_none()),
+            "one is enough"
+        );
+        for needle in NEEDLES {
+            assert!(catalogue::name(needle).is_some_and(|n| n.starts_with("VE-60SNA")));
+        }
+    }
+
+    #[test]
     fn starts_with_any_weapon_but_shields() {
         let count = catalogue::all().len() as u64;
         let drawn: BTreeSet<_> = (0..count).filter_map(|n| draw_start(|_| false, n)).collect();
         let names: BTreeSet<_> = drawn.iter().filter_map(|p| catalogue::name(*p)).collect();
-        for name in ["EULE/60D (R)", "EULE/60D (L)", "RF-024 TURNER (R)", "HI-32: BU-TT/A"] {
-            assert!(names.contains(name), "{name}");
-        }
         for name in [
-            "SI-24: SU-Q5",
-            "VP-61PB",
-            "VE-61PSA",
-            "VE-60LCA (R)",
-            "VE-60LCA (L)",
+            "EULE/60D (R)",
+            "EULE/60D (L)",
+            "RF-024 TURNER (R)",
+            "HI-32: BU-TT/A",
             "VE-60SNA (R)",
         ] {
+            assert!(names.contains(name), "{name}");
+        }
+        for name in ["SI-24: SU-Q5", "VP-61PB", "VE-61PSA", "VE-60LCA (R)", "VE-60LCA (L)"] {
             assert!(!names.contains(name), "{name}");
         }
         let weapons = |p: &&(ItemId, &str)| p.0.category() == Category::Weapon;
@@ -268,7 +288,7 @@ mod tests {
         assert_eq!(shields, 7);
         assert_eq!(
             drawn.len(),
-            catalogue::all().iter().filter(weapons).count() - shields - 4
+            catalogue::all().iter().filter(weapons).count() - shields - 2
         );
         let turner = ItemId(10_010_100);
         assert!(

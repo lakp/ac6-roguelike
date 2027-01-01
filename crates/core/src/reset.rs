@@ -56,11 +56,15 @@ pub struct Restart {
     arrived: Option<Instant>,
     /// Since when no mission has been loaded.
     nowhere: Option<Instant>,
+    /// Whether it was reported as stuck.
+    stuck: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     Waiting,
+    /// The player is still in the mission, long after they should have left it. Reported once.
+    Stuck,
     /// The story has begun anew. The count of playthroughs can be put back.
     Arrived,
     /// It will not come any more.
@@ -74,6 +78,7 @@ impl Restart {
             begun: now,
             arrived: None,
             nowhere: None,
+            stuck: false,
         }
     }
 
@@ -82,6 +87,8 @@ impl Restart {
         const SETTLE: Duration = Duration::from_millis(300);
         /// There is no row for a moment on the way. At the title screen there is none for longer.
         const TITLE: Duration = Duration::from_secs(5);
+        /// Leaving a mission takes less than 2 s.
+        const LEAVING: Duration = Duration::from_secs(8);
         /// The player may have to leave the results first.
         const LONGEST: Duration = Duration::from_secs(300);
         let since = |start: &mut Option<Instant>, on: bool| {
@@ -94,6 +101,10 @@ impl Restart {
         }
         if since(&mut self.nowhere, row < 0) >= TITLE || now.duration_since(self.begun) >= LONGEST {
             return Progress::Failed;
+        }
+        let in_mission = (1..9000).contains(&row);
+        if in_mission && now.duration_since(self.begun) >= LEAVING && !std::mem::replace(&mut self.stuck, true) {
+            return Progress::Stuck;
         }
         Progress::Waiting
     }
@@ -154,6 +165,10 @@ mod tests {
             (1800, GARAGE, 2),
         ]);
         assert_eq!(seen, [Waiting, Waiting, Waiting, Waiting, Arrived]);
+        let stays = restart(&[(0, 5020, 1), (7900, 5020, 1), (8000, 5020, 1), (9000, 5020, 1)]);
+        assert_eq!(stays, [Waiting, Waiting, Stuck, Waiting]);
+        let fight = restart(&[(0, 9410, 1), (9000, 9410, 1)]);
+        assert_eq!(fight, [Waiting; 2], "its failure menu opens by then");
         let from_garage = restart(&[
             (0, GARAGE, 1),
             (900, GARAGE, 2),

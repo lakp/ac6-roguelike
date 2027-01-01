@@ -85,7 +85,6 @@ mod tests {
 
     const NEBULA: u32 = 10_150_200;
     const LOG: u32 = 0x40C6_B308;
-    const SNA: u32 = 30_270_000;
 
     fn lot(items: &[u32]) -> Lot {
         let entry = |item: &u32| Entry {
@@ -116,7 +115,7 @@ mod tests {
 
     #[test]
     fn leaves_other_chests_alone() {
-        for items in [&[][..], &[LOG], &[SNA]] {
+        for items in [&[][..], &[LOG]] {
             assert_eq!(lot(items).replace(1, next), None);
         }
         let mut broken = lot(&[NEBULA]);

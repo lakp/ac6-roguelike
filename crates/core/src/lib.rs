@@ -8,7 +8,6 @@ pub mod chest;
 pub mod config;
 pub mod esd;
 pub mod flags;
-pub mod heap;
 pub mod inventory;
 pub mod item;
 pub mod loghunt;

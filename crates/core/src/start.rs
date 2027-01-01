@@ -124,16 +124,6 @@ pub fn playthrough(mem: &impl Memory, game_data_man: u64) -> Option<i32> {
     mem.i32(game_data_man + 0x170)
 }
 
-/// VE-60SNA for the right side.
-pub const NEEDLE: ItemId = ItemId::from_lot(0, 30_270_000);
-
-/// Whether the story has just come to where the game gives VE-60SNA, between two moments of the same
-/// game. From the second playthrough on it gives nothing, as the player should still have it.
-pub fn needle_due(old: &Snapshot, now: &Snapshot) -> bool {
-    const GIVEN: u32 = 3466;
-    old.is_set(crate::loghunt::MISSION_MENU) && !old.is_set(GIVEN) && now.is_set(GIVEN)
-}
-
 /// A part in the inventory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
@@ -465,13 +455,5 @@ mod tests {
         let few = with_ac(&[(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67)], &entries[..8]);
         let few = Parts::read(&few, BASE).unwrap();
         assert_eq!(few.missing(), gear().skip(1).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn notices_when_the_needle_is_due() {
-        let due = |old: &[u32], now: &[u32]| needle_due(&Snapshot::of(old), &Snapshot::of(now));
-        assert!(due(&[3122], &[3122, 3466]));
-        assert!(!due(&[], &[3122, 3466]), "a save was loaded");
-        assert!(!due(&[3122, 3466], &[3122, 3466]));
     }
 }

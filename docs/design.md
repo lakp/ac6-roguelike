@@ -10,7 +10,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - [Open questions](#open-questions)
 
 Addresses such as +0xb159b0 are offsets from the start of the game's module. Rows such as 9001 are rows of `MissionParam`.
-**(0.16.1)** marks what is decided but not built yet.
+**(0.16.1)** marks what was built in 0.16.1 and has not been tried in the game yet.
 
 ## Rules
 
@@ -120,7 +120,7 @@ F9 adds a marker to the log.
 | Pause menu blocked, death in the arena | 0.15.0 | Yes |
 | Photo mode on the pause button | 0.15.1 | Yes |
 | Full wipe: playthrough count, chests, progress flags | 0.16.0 | Yes |
-| No results or COAM after a death, rest of the full wipe, VE-60SNA at random | **0.16.1, next** | |
+| No results or COAM after a death, rest of the full wipe, VE-60SNA at random | 0.16.1 | Not yet |
 
 Shelved: random parts for every first arena win (`parts_per_arena_win`).
 Dropped: skipping the voice messages and popups about the shop and training, renaming or hiding options of the pause menu.
@@ -139,8 +139,7 @@ Each part of a reward counts as owned when the next one is drawn. Rewards stop w
 get, which also bounds a huge number. The inventory says what the player owns, so there is nothing extra to save. The
 starting weapon is always a weapon and ignores the odds.
 
-The pool has 312 parts: 192 weapons, 84 frame parts and 36 internals. With VE-60SNA it has 314, 194 of them weapons
-**(0.16.1)**.
+The pool has 314 parts: 194 weapons, 84 frame parts and 36 internals.
 
 **Why odds and balancing.** A playthrough has about 37 missions. With every part equally likely, one recorded playthrough
 gave 25 weapons, 8 frame parts and 3 internals. Simulated for 36 rewards of one part each, with the starter kit included
@@ -166,7 +165,7 @@ in the choices per slot at the end:
 - **With a DLC:** +0xd4c710 gives the parts of each DLC the player owns, on any visit to the garage and without a command.
   So the mod also hooks +0xaf40d0 itself.
 
-Both use the same rule: no parts, anything else is allowed. Up to 0.16.0, VE-60SNA is let through.
+Both use the same rule: no parts, anything else is allowed. Up to 0.16.0, VE-60SNA was let through.
 
 ### VE-60SNA before the Ice Worm (0.16.1)
 
@@ -180,9 +179,9 @@ mission. This is the script, in the recorded machine `t001000000`, group 0x7ffff
 | 15 | Gives VE-60SNA (R), command 1:250. Goes to 14 |
 | 14 | Turns 3466 on |
 
-So by the script the flag comes on in every playthrough, and only the gift is skipped. That has not been recorded in a
-later playthrough yet. Both happen before the garage's menu opens, and
-in the one recording with both, the flag came 3 s before the reward.
+So by the script the flag comes on in every playthrough, and only the gift is skipped. That has not been
+recorded in a later playthrough yet. Both happen before the garage's menu opens, and in the one recording with both, the
+flag came 3 s before the reward.
 
 Right before handing out a reward, the mod checks: 3466 on, 3430 off, and neither 30270000 (R) nor 35270000 (L) in the
 inventory. If so, the first part is one of the two at random, whatever the odds say. The game's gift in state 15 is blocked
@@ -289,10 +288,11 @@ the command handler's code.
 the story again, 0 is idle. COAM is added about 0.9 s after that window opens, by the window itself.
 
 - After an arena loss, the window never opens and no COAM is added, and the story still starts again.
-- In a mission it does open. The mod will refuse it during a death, as it already refuses the failure menu: the step ends at
+- In a mission it does open. The mod refuses it during a death, as it refuses the failure menu: the step ends at
   once with the status for "closed". Wins and endings keep their results.
 - The game's own way to lose a mission (+0xb057c0 to row 9001) only leads to the garage. It cannot start the story again,
   so it is not used.
+- If the player is still in the mission after 8 s, the mod calls +0xb159b0 once more and lets the results open, as the way out.
 - Not tried yet: that the object goes on to state 3 when the window was refused.
 
 ### The full wipe
@@ -304,7 +304,7 @@ Runs on arrival in the garage, when the playthrough count is set.
 | Playthrough count | `GameDataMan` +0x170 is set to 0 |
 | Endings seen | Flags 6000 to 6002 are turned off |
 | Arena ranks, Loghunt ranks, arena rewards | Flags 6050 to 6056, 6401 to 6415 and 6447 to 6451 are turned off |
-| Chests | The flags of `ItemLotParam` rows whose item is a part are turned off **(0.16.1)**. 0.16.0 turns off those of archive pickups too |
+| Chests | The flags of `ItemLotParam` rows whose item is a part are turned off **(0.16.1)**. 0.16.0 turned off those of archive pickups too |
 | Arena record **(0.16.1)** | +0x4464b0 on the object at `GameDataMan` +0x58 |
 | Loghunt count and rank **(0.16.1)** | +0x1198300 on the object at `GameDataMan` +0x68 |
 | OS Tuning **(0.16.1)** | +0x4420e0 on the object at `GameDataMan` +0x70 |
@@ -316,7 +316,7 @@ Runs on arrival in the garage, when the playthrough count is set.
   their addresses. Calling +0x47d900 whole could also clear paint, emblems or AC designs. They rebuild lists, so they have to
   run on the game's thread. The loading screen's windows already run at that time.
 - **Flags that come back:** in 0.16.0 the garage turned the flags for ranks and arena rewards on again, as the records were
-  still there. The mod gives no reward for these. With the records cleared, they should stay off.
+  still there. With the records cleared, they should stay off. If not, the mod gives no reward for them.
 
 ### Menu locks
 

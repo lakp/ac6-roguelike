@@ -187,7 +187,7 @@ const LABELS: &[(u32, &str)] = &[
     (3451, "clear: Retrieve Combat Logs/Prisoner Rescue"), (3452, "clear: BAWS Arsenal No. 2/Mandatory Inspection"),
     (3461, "clear: Enforcement Squads/Special Forces Craft"), (3462, "clear: Eliminate Honest Brute"),
     (3463, "clear: Defend the Old Spaceport/Dam Complex"), (3464, "clear: Historic Data Recovery/Coral Export Denial"),
-    (3466, "VE-60SNA is due"),
+    (3466, "next: Destroy the Ice Worm"),
     (5001, "garage: choosing a mission?"), (5003, "garage: sortie confirmed?"), (5011, "in garage"),
     (5074, "mission won"), (5084, "sortie loading"),
     (6000, "ending A"), (6001, "ending B"), (6002, "ending C"),

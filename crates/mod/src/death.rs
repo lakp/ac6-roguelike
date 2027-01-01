@@ -4,6 +4,7 @@ use crate::log;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::reset::{Progress, Restart};
 use ac6rl_core::start::{FIRST_MISSION, playthrough};
+use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use ac6rl_game::story::Story;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -53,8 +54,8 @@ pub fn check_command(number: i32, values: &dyn Fn() -> Vec<Option<i32>>, row: im
     }
 }
 
-/// The garage's menu has opened. If a restart should have led there and did not, as the count of playthroughs
-/// shows, asks for it again, once. Returns whether it did. Only on the game's thread.
+/// Asks for a restart again, once, if it should have come by now and did not, as the count of playthroughs shows.
+/// This time the results may open, in case the game cannot go on without them. Returns whether it did. Only on the game's thread.
 pub fn retry() -> bool {
     let count = STORY.get().and_then(|(_, game_data)| Process.ptr(*game_data));
     let count = count.and_then(|g| playthrough(&Process, g));
@@ -64,7 +65,7 @@ pub fn retry() -> bool {
     }
     *running = None;
     drop(running);
-    start("the story did not begin again on the way here")
+    start("the story did not begin again when it should have")
 }
 
 /// Starts the story anew, unless that is under way. Returns whether it is now. Only on the game's
@@ -101,12 +102,29 @@ pub fn running() -> bool {
     current().is_some()
 }
 
+/// Whether the results are to stay closed: a death has none, and gives no COAM.
+pub fn hides_results() -> bool {
+    running() && !RETRIED.load(Relaxed)
+}
+
 /// Follows a restart. Returns the count to put back once the player has arrived in the garage.
 pub fn update(row: i32, playthrough: i32) -> Option<i32> {
     let mut running = current();
     let restart = running.as_mut()?;
     match restart.update(row, playthrough, Instant::now()) {
         Progress::Waiting => None,
+        // The player may still be looking at the results.
+        Progress::Stuck if RETRIED.load(Relaxed) => None,
+        Progress::Stuck => {
+            log!("ERROR: the mission goes on, trying again with its results");
+            let retry = || {
+                retry();
+            };
+            if popup::on_game_thread(Box::new(retry)).is_err() {
+                log!("ERROR: the game's thread cannot be used");
+            }
+            None
+        }
         Progress::Arrived => running.take().map(|r| r.playthrough),
         Progress::Failed => {
             log!("ERROR: the story did not begin again, row {row}, playthrough count {playthrough}");
@@ -150,13 +168,14 @@ mod tests {
 
         assert!(!wanted(225, Some(1), Some(5020)));
         assert_eq!(CALLED_WITH.swap(0, SeqCst), FLOW);
-        assert!(running());
+        assert!(running() && hides_results());
         assert!(!wanted(225, Some(1), Some(5020)), "the menu stays away");
         assert_eq!(CALLED_WITH.load(SeqCst), 0, "only once");
 
         assert!(retry(), "the count is the old one");
         assert_eq!(CALLED_WITH.swap(0, SeqCst), FLOW);
         assert!(!retry(), "only once");
+        assert!(!hides_results(), "they may be what was missing");
         assert!(running());
         assert_eq!(update(9001, 3), None);
         std::thread::sleep(std::time::Duration::from_millis(400));
