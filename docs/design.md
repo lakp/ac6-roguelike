@@ -416,6 +416,8 @@ mod gives it, with the large popup.
 - **COAM:** `PlayerGameData` +0x74, and +0x78 for all earned. **Playthroughs:** `GameDataMan` +0x170.
 - **OST chips:** `UnlockParam_OsPoint` ties them to opponents by row of `ArenaParam`, and `OsReinforcePoint` says how many each
   gives. So they seem to follow from the arena record instead of being saved as a number. Not confirmed.
+  After a wipe there are 0 chips, OS tuning is undone, and the arena is as if no opponent was ever beaten, so that all chips
+  can be earned again.
 - **Arena record, Loghunt count, OS tuning:** in objects that `GameDataMan` points to, from +0x38 to +0xa0. Loghunt is +0x40,
   and the code for the end of an arena fight uses +0x48. What the others hold is not known.
 - **The game's own way:** +0x47d900 clears all of these objects, each with a function of its own. +0x47e840 calls it for a new game
