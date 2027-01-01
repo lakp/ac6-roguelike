@@ -34,6 +34,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | Story | Start of the current playthrough | Start of the first playthrough |
   | Playthrough count | Kept | Wiped |
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
+  | Chests | Stay open, as in the game's own next playthrough | Closed again |
 
 - **Pause menu** (built in 0.15.0)**:** does not open during missions and arena fights, unless `block_pause_menu` is off. It
   is on by default. Since 0.15.1, photo mode opens in its place, if the game allows it at that moment. In Illegal Entry, where nothing is at stake, the menu opens. The menu itself stays as it is.
@@ -405,6 +406,20 @@ game is closed before that, they stay.
 **VE-60SNA (R).** The garage's state machine gives it when flag 3466 comes on, but in later playthroughs it skips that step
 (`f322() > 1`), because the player should still have it. If the flag comes on there and the player does not have it, the
 mod gives it, with the large popup.
+
+## The full wipe (planned, `wipe_ng_plus_progress`)
+
+- **Chests:** `ItemLotParam` has a flag for each pickup, which comes on when it is taken: 206 flags from 4000 to 4487, and 12 of
+  tests and missions. The story's restart leaves them on. Seen so far: 4470 to 4473 (parts), 4166 and 4196 (archive data).
+- **Flags that also stay on:** arena 6050 to 6056, Loghunt 6401 to 6403, arena rewards 6447. 2040, 6200 to 6260, 6462, 65xx and
+  66xx stay too; what they are for is not known.
+- **COAM:** `PlayerGameData` +0x74, and +0x78 for all earned. **Playthroughs:** `GameDataMan` +0x170.
+- **OST chips:** `UnlockParam_OsPoint` ties them to opponents by row of `ArenaParam`, and `OsReinforcePoint` says how many each
+  gives. So they seem to follow from the arena record instead of being saved as a number. Not confirmed.
+- **Arena record, Loghunt count, OS tuning:** in objects that `GameDataMan` points to, from +0x38 to +0xa0. Loghunt is +0x40,
+  and the code for the end of an arena fight uses +0x48. What the others hold is not known.
+- **The game's own way:** +0x47d900 clears all of these objects, each with a function of its own. +0x47e840 calls it for a new game
+  and at the title. Calling it whole could also clear paint, emblems or AC designs, so only the right ones are to be called.
 
 ## Open questions
 
