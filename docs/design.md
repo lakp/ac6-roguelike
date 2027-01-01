@@ -7,7 +7,6 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 - [Settings](#settings)
 - [Status](#status)
 - [Version 0.17.0](#version-0170)
-- [Open questions](#open-questions)
 
 ## Rules
 
