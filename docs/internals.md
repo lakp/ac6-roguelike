@@ -222,6 +222,11 @@ not. The window `02_AcArena_Select` holds that one at +0xcf8. So each time the w
 the mod puts that opponent there, and it has the list show all of them as open (+0xf12600). Who counts as beaten does not
 change, so first wins still earn their parts.
 
+The missions to replay come from `CSMissionFlagMan`, which has a byte of marks for each row of `MissionParam`. Scripts set
+them with command 1:221: bit 0 when a mission is offered, and bit 1 when it is cleared. Bit 4 is on once it was seen in the
+list. One function (+0x10d41f0) makes the list of replays from that. The mod hands it a record of its own, in which every
+mission below row 9000 is cleared. The save's record does not change, so the story is not affected.
+
 ### Pause menu and photo mode
 
 - The pause menu and the failure menu share the window `01_MainMenu`, but only the failure menu is made by +0xdc1e40. So the

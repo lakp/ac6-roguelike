@@ -2,16 +2,17 @@
 
 use crate::memory::Memory;
 use crate::params::{Change, Tables, Unlock};
+use crate::pause::STORY;
 
 /// Rows of `UnlockParam_MenuCommand`. Each has the condition for one entry of a menu.
-const LOCKED: [(u32, &str); 6] = [
+const LOCKED: [(u32, &str); 5] = [
     (10_050, "shop"),
     (10_051, "shop, buy"),
     (10_052, "shop, sell"),
     (10_053, "shop, try on"),
-    (10_072, "replay missions"),
     (10_100, "training"),
 ];
+const REPLAY: (u32, &str) = (10_072, "replay missions");
 
 /// Met while an event flag is on.
 const FLAG: u32 = 2;
@@ -25,9 +26,19 @@ const IN_GARAGE: u32 = 3123;
 
 const MENUS: &str = "UnlockParam_MenuCommand";
 
-/// What to change so that these menus stay locked. Changes made before are left out.
-pub fn locks(mem: &impl Memory, tables: &Tables) -> Result<Vec<Change>, String> {
-    point(mem, tables, &LOCKED, NEVER)
+/// What to change so that these menus stay locked, `replay` included if it is set. Changes made before are left out.
+pub fn locks(mem: &impl Memory, tables: &Tables, replay: bool) -> Result<Vec<Change>, String> {
+    let mut changes = point(mem, tables, &LOCKED, NEVER)?;
+    if replay {
+        changes.extend(point(mem, tables, &[REPLAY], NEVER)?);
+    }
+    Ok(changes)
+}
+
+/// Every mission of the story, as rows of `MissionParam`. The others are the garage, training and the arena.
+pub fn story_missions(mem: &impl Memory, tables: &Tables) -> Result<Vec<i32>, String> {
+    let rows = rows(mem, tables, "MissionParam")?.into_iter().map(|r| r.0 as i32);
+    Ok(rows.filter(|row| STORY.contains(row)).collect())
 }
 
 /// What to change so that OS Tuning and the arena, with every opponent, are open from the first visit to the garage.
@@ -93,7 +104,8 @@ mod tests {
     fn locks_these_menus_and_no_others() {
         let mut m = with_tables(&[("UnlockParam_MenuCommand", &ROWS)]);
         let tables = Tables::read(&m, BASE).unwrap();
-        let all = locks(&m, &tables).unwrap();
+        assert_eq!(locks(&m, &tables, false).unwrap().len(), 5, "all but replays");
+        let all = locks(&m, &tables, true).unwrap();
         assert_eq!(all.len(), 6);
         for c in &all {
             assert_eq!(m.i32(c.address), Some(c.old));
@@ -104,7 +116,15 @@ mod tests {
         assert!(flags.iter().all(|u| u.kind == FLAG));
         let flags: Vec<_> = flags.iter().map(|u| u.reference).collect();
         assert_eq!(flags, [3123, NEVER, NEVER, NEVER, NEVER, NEVER, 3131, NEVER]);
-        assert_eq!(locks(&m, &tables), Ok(vec![]), "nothing left to do");
+        assert_eq!(locks(&m, &tables, true), Ok(vec![]), "nothing left to do");
+    }
+
+    #[test]
+    fn story_missions_leave_out_the_garage_training_and_the_arena() {
+        let rows = [0, 2010, 2025, 6020, 7990, 9001, 9200, 9415, 99_990_022].map(|id| (id, &[][..]));
+        let m = with_tables(&[("MissionParam", &rows)]);
+        let missions = story_missions(&m, &Tables::read(&m, BASE).unwrap());
+        assert_eq!(missions, Ok(vec![2010, 2025, 6020, 7990]));
     }
 
     #[test]
@@ -149,7 +169,7 @@ mod tests {
             (&other[..], "10100 (training) does not go by a flag"),
         ] {
             let m = with_tables(&[("UnlockParam_MenuCommand", rows)]);
-            let error = locks(&m, &Tables::read(&m, BASE).unwrap()).unwrap_err();
+            let error = locks(&m, &Tables::read(&m, BASE).unwrap(), true).unwrap_err();
             assert!(error.contains(why), "{error}");
         }
     }

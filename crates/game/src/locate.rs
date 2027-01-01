@@ -71,6 +71,8 @@ pub const GET_UNLOCKS: &str = "GetUnlocks";
 pub const SHOW_OPPONENT: &str = "ShowOpponent";
 pub const SELECTED_OPPONENT: &str = "SelectedOpponent";
 pub const OPPONENT_LOOK: &str = "OpponentLook";
+/// Makes the list of missions to replay, see `replay`.
+pub const REPLAY_LIST: &str = "ReplayList";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
 
@@ -124,6 +126,13 @@ const SITES: &[Site] = &[
         pattern: "84 C0 74 0E 48 C7 03 04 00 00 00 33 FF E9 ?? ?? ?? ?? 48 8B 0F E8 ?? ?? ?? ?? 84 C0 74 0B \
                   48 C7 03 03 00 00 00",
         resolve: Resolve::At(-0x2A),
+    },
+    // A call in the function that turns the list into rows of `MissionParam`.
+    Site {
+        name: REPLAY_LIST,
+        pattern: "48 8D 54 24 28 E8 ?? ?? ?? ?? 90 48 8B 7C 24 38 48 8B 5C 24 30 48 3B DF 0F 84 ?? ?? ?? ?? \
+                  0F 1F 80 00 00 00 00 8B 6B 08 89 6C 24 68 48 8B 46 10",
+        resolve: Resolve::Relative(6, 10),
     },
     // A call in the results screen's function for Loghunt rewards.
     Site {

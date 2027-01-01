@@ -106,9 +106,9 @@ announces them with its voice messages and popups.
 
 `false` is only for testing: they open as in the unmodded game.
 
-`unlock_all = true` is for testing too. OS Tuning and the arena, with all 41 opponents, are open from the first visit to
-the garage. OST chips still have to be won. The save does not keep this: with `false`, they are locked again until the game
-unlocks them.
+`unlock_all = true` is for testing too. OS Tuning, the arena with all 41 opponents, and the replay of every mission are open
+from the first visit to the garage, even with `lock_menus = true`. OST chips still have to be won. The save does not keep
+this: with `false`, they are locked again until the game unlocks them.
 
 ### What the mod leaves alone
 
@@ -132,7 +132,7 @@ unlocks them.
 | `[debug]` | `log` | `true` | Writes `ac6-roguelike.log`, one file that starts anew with each session. The developer build always does |
 | | `keys` | `false` | Turns on the keys below |
 | | `lock_menus` | `true` | Keeps the shop, training and mission replay locked, see [Locked menus](#locked-menus) |
-| | `unlock_all` | `false` | Opens OS Tuning and the whole arena from the start, see [Locked menus](#locked-menus) |
+| | `unlock_all` | `false` | Opens OS Tuning, the whole arena and every replay from the start, see [Locked menus](#locked-menus) |
 
 A value that makes no sense is reported in the log, and the default is used instead. So are odds that are all 0.
 With `log = false`, nothing is reported anywhere.
@@ -168,7 +168,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
 | Log that can be turned off | 1.0.0 | Yes |
-| `unlock_all` | 1.1.1 | OS Tuning opens. Fighting arena opponents in any order is not tested yet. Missions to replay are still to be added |
+| `unlock_all` | 1.1.1 | OS Tuning opens, and arena opponents can be fought in any order. Replaying every mission is not tested yet |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
@@ -210,4 +210,5 @@ is different when something goes wrong:
 
 - A full wipe now resets OS Tuning and removes the core expansions. Before, it missed both, and cleared the name plates of
   the online arena instead. A save that still has its upgrades loses them at the next full wipe.
-- The new setting `unlock_all` under `[debug]` opens OS Tuning and the whole arena from the start.
+- The new setting `unlock_all` under `[debug]` opens OS Tuning, the whole arena and the replay of every mission from
+  the start.

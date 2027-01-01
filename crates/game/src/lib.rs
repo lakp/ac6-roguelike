@@ -26,6 +26,7 @@ pub mod popup;
 pub mod process;
 pub mod protection;
 pub mod records;
+pub mod replay;
 #[cfg(feature = "diagnostics")]
 pub mod scripts;
 pub mod start;

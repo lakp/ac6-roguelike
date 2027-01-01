@@ -28,6 +28,7 @@ use ac6rl_game::module::GameModule;
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use ac6rl_game::records::Records;
+use ac6rl_game::replay;
 use ac6rl_game::start::Functions as StartFunctions;
 use ac6rl_game::window::Hotkey;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -319,15 +320,25 @@ impl Rules {
                 Ok(changed) => log!("MENUS: OS Tuning and the whole arena are open, {changed} rows changed"),
                 Err(e) => log!("ERROR: OS Tuning and the arena open as usual, {e}"),
             }
+            match menus::story_missions(&Process, &tables) {
+                Ok(missions) if replay::show(&missions) => log!("MENUS: {} missions can be replayed", missions.len()),
+                Ok(_) => {}
+                Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
+            }
         }
     }
 
     /// Keeps the menus locked that the player must not have.
     fn keep_locked(&self, tables: &Tables) {
-        let locked = menus::locks(&Process, tables).and_then(|changes| start::apply("MENUS", &changes));
-        match locked {
+        let locked = match self.unlock_all {
+            true => "the shop and training",
+            false => "the shop, training and mission replay",
+        };
+        let changes =
+            menus::locks(&Process, tables, !self.unlock_all).and_then(|changes| start::apply("MENUS", &changes));
+        match changes {
             Ok(0) => {}
-            Ok(changed) => log!("MENUS: the shop, training and mission replay are locked, {changed} rows changed"),
+            Ok(changed) => log!("MENUS: {locked} stay locked, {changed} rows changed"),
             Err(e) => log!("ERROR: the menus are not locked, {e}"),
         }
         let flags = self.flags.as_ref();

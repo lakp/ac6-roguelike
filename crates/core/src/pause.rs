@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// Rows of story missions in `MissionParam`.
-const STORY: Range<i32> = 1..9000;
+pub const STORY: Range<i32> = 1..9000;
 /// Rows of arena fights.
 pub const ARENA: Range<i32> = 9400..9500;
 

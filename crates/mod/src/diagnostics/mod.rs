@@ -106,7 +106,6 @@ impl Recorder {
         let arena = [IS_BEATEN, GET_UNLOCKS].map(|name| Some((name, game.found.get(name)?.unique()?)));
         let mut arena: Vec<_> = arena.into_iter().flatten().collect();
         arena.push(("SetOpponent", game.module.base + arena::SET_OPPONENT));
-        arena.push(("MissionList", game.module.base + missions::MAKE_LIST));
         code::save_list(&game.module, &self.code, arena::code().chain(missions::code()));
         code::save_users(&game.module, &self.code, arena);
         arena::prepare(game);
@@ -245,6 +244,7 @@ impl Recorder {
             if let Some(fight) = before.filter(|row| ARENA.contains(row)) {
                 log!("ARENA: fight {fight} ended, now in row {now}, its results were shown: {results}");
             }
+            missions::log_marks(game);
             self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() && self.settings.save_scripts {

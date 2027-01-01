@@ -55,7 +55,7 @@ Each line starts with the seconds since the DLL was loaded. `+0x…` is an offse
 | `KEPT` | What a death changed, before the parts are reset |
 | `PLAYER: AP is 0` | The player's AC was destroyed |
 | `ARENA` | A fight ended, and whether its results were shown. Or the list of opponents opened, and what locks each |
-| `REPLAY` | The list of missions to replay opened, and what its window holds |
+| `REPLAY` | The missions that the replay list shows, and the marks of each mission in the save: 1 offered, 2 cleared, 16 seen |
 | `FAULT` | The game's code accessed memory it should not have. Often harmless, unless the log ends there |
 
 What changes often is muted after a number of lines. **F9** adds a marker, logs all known values, and lets the log show

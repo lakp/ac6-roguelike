@@ -17,7 +17,7 @@ use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
     self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
-    GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
+    GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, OPPONENT_LOOK, REPLAY_LIST, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
     SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
@@ -26,6 +26,7 @@ use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use ac6rl_game::protection;
 use ac6rl_game::records::Records;
+use ac6rl_game::replay;
 use ac6rl_game::story::{self, Story};
 use ac6rl_game::trace;
 use ac6rl_game::window;
@@ -96,6 +97,7 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Rec
     follow_windows(&game, recorder);
     if config.unlock_all {
         open_arena_list(&game);
+        open_replay_list(&game);
     }
     prepare_popups(&game);
     recorder.install(&game);
@@ -352,6 +354,17 @@ fn open_arena_list(game: &Game) {
     match open() {
         Ok(()) => detail!("{SHOW_OPPONENT} hook: installed, opponents can be fought in any order"),
         Err(e) => log!("ERROR: the arena's opponents still have to be beaten in order, {e}"),
+    }
+}
+
+/// Lets the player replay any mission, once the rules know them all.
+fn open_replay_list(game: &Game) {
+    let list = game.function(REPLAY_LIST);
+    let list = list.ok_or(format!("{REPLAY_LIST} was not found with certainty"));
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    match list.and_then(|list| unsafe { replay::open_list(list) }) {
+        Ok(()) => detail!("{REPLAY_LIST} hook: installed, every mission can be replayed"),
+        Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
     }
 }
 
