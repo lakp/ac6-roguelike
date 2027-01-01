@@ -14,8 +14,8 @@ use ac6rl_core::memory::Memory;
 use ac6rl_core::pause::{ARENA, Opening};
 use ac6rl_core::watch::{Muter, Verdict};
 use ac6rl_game::locate::{
-    ADD_FROM_CHEST, CLEAR_PROGRESS, EQUIP, Found, GIVE_FIXED, GIVE_LOGHUNT, NEW_GAME, REMOVE_ITEM, RESET_PLAYER,
-    REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
+    ADD_FROM_CHEST, CLEAR_PROGRESS, EQUIP, Found, GET_UNLOCKS, GIVE_FIXED, GIVE_LOGHUNT, IS_BEATEN, NEW_GAME,
+    REMOVE_ITEM, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
 };
 use ac6rl_game::module::GameModule;
 use ac6rl_game::process::Process;
@@ -49,7 +49,9 @@ const CODE_WANTED: [(&str, u32); 11] = [
 const MAIN_MENU: &str = "01_MainMenu";
 /// The one with the results of an arena fight. It opened after every fight won so far, and after none lost.
 const ARENA_RESULTS: &str = "02_NpcArenaResult";
-/// Set when that one opens.
+/// Part of the names of the windows with the arena's opponents.
+const ARENA_LIST: &str = "AcArena";
+/// Set when the one with the results opens.
 static ARENA_RESULTS_OPENED: AtomicBool = AtomicBool::new(false);
 /// Set by F9: what was muted gets logged again.
 static UNMUTE: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
@@ -99,6 +101,8 @@ impl Recorder {
                 log!("code of {name}: {saved} functions saved");
             }
         }
+        let arena = [IS_BEATEN, GET_UNLOCKS].map(|name| Some((name, game.found.get(name)?.unique()?)));
+        code::save_users(&game.module, &self.code, arena.into_iter().flatten().collect());
     }
 
     /// `handler` is the function that handles the state machines' commands.
@@ -151,6 +155,7 @@ impl Recorder {
     pub fn windows(&self, module: &GameModule) -> impl Fn(&str, u64, u64, u64) + Send + Sync + use<> {
         let game = module.clone();
         let classes = code::class_saver(module, &self.code);
+        let makers = code::maker_saver(module, &self.code);
         let menus = files::menu_saver(module);
         let muter = Mutex::new(Muter::new(4));
         move |name, step, window, parent| {
@@ -176,6 +181,9 @@ impl Recorder {
                 describe(&game, parent)
             );
             let _ = [window, parent].map(|o| Process.ptr(o).map(|table| classes.send(table)));
+            if name.contains(ARENA_LIST) {
+                let _ = Process.ptr(window).map(|table| makers.send(table));
+            }
             if wanted {
                 let held = (1..0x40).filter_map(|i| Process.ptr(window + 8 * i));
                 let tables: BTreeSet<_> = held.filter_map(|o| Process.ptr(o)).collect();

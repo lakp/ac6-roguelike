@@ -106,13 +106,42 @@ pub fn maker_saver(module: &GameModule, code: &SharedSaver) -> Sender<u64> {
                 list(&callers)
             );
             let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
-            code.save_class(&game, table, 1);
+            let mut saved = code.save_class(&game, table, 3);
             for function in makers.into_iter().take(MOST).chain(callers.into_iter().take(MOST)) {
-                code.save(&game, function, 2);
+                saved += code.save(&game, function, 3);
             }
+            log!("  {saved} functions saved");
         }
     });
     classes
+}
+
+/// Saves the functions that use these, and those that use them in turn, on another thread. Searches all of the game's
+/// code for each.
+pub fn save_users(module: &GameModule, code: &SharedSaver, functions: Vec<(&'static str, u64)>) {
+    /// More than these are not about one thing.
+    const MOST: usize = 30;
+    let (game, code) = (module.clone(), Arc::clone(code));
+    std::thread::spawn(move || {
+        for (name, function) in functions {
+            let started = Instant::now();
+            let users = locate::callers(&game, function);
+            let further = users.iter().take(MOST).flat_map(|u| locate::callers(&game, *u));
+            let all: BTreeSet<_> = users.iter().copied().chain(further).collect();
+            let mut saved = 0;
+            for user in &all {
+                // Others may be waiting for it.
+                let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+                saved += code.save(&game, *user, 1);
+            }
+            let places: Vec<_> = users.iter().map(|u| format!("+{:#x}", game.rva(*u))).collect();
+            let ms = started.elapsed().as_millis();
+            log!(
+                "users of {name}: {}, {saved} functions saved in {ms} ms",
+                places.join(" ")
+            );
+        }
+    });
 }
 
 /// Logs the return addresses it is sent, and saves the code there, on another thread.

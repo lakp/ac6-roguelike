@@ -163,12 +163,12 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Reset after an ending | 0.14.0 | Yes |
 | Death in a mission and in the arena | 0.15.0 | Yes, also failing without being destroyed. No results or COAM since 0.16.1 |
 | Photo mode on the pause button | 0.15.1 | Yes |
-| Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take. OS Tuning is only reset since 1.1.0, not tried yet |
+| Full wipe | 0.16.1 | Yes, with OS Tuning at its highest, all core expansions and 50 OST chips. OS Tuning is only reset since 1.1.0 |
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
 | `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
 | Log that can be turned off | 1.0.0 | Yes |
-| `unlock_arena` | 1.1.0 | Not yet |
+| `unlock_arena` | 1.1.0 | OS Tuning opens. Most arena opponents stay locked, which is being looked into |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
