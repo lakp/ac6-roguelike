@@ -24,8 +24,9 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - **Random starting weapon:** anything but a shield. EULE/60D counts as a weapon. A weapon the starter
   kit cannot power is redrawn (VE-60LCA on the numbers seen so far).
 - **Ending** (built in 0.14.0)**:** parts reset to the starter kit plus a random weapon. Everything else is kept.
-- **Death:** any mission failure or arena loss. Abandoning a mission or restarting it, from a checkpoint too, counts as
-  well, but if the pause menu's options for it can be disabled, nothing checks for them: the player can't trigger them.
+- **Death:** any mission failure or arena loss. Abandoning a mission counts as well, and stays in the pause menu as the
+  way to give up a run. The options to restart a mission or go back to a checkpoint are to be disabled, if that is
+  possible, and then nothing checks for them. Forcing the game to close is ignored: no death is written to a file.
   There is no failure menu: the player returns to the garage at once. Parts reset as above, and the story restarts
   in the garage after Illegal Entry, where the game's own next playthrough starts too:
 
@@ -350,7 +351,7 @@ mod gives it, with the large popup.
 
 ## Open questions
 
-- Can the pause menu's options to abandon or restart a mission be disabled? They are not in `UnlockParam_MenuCommand`, which
+- Can the pause menu's options to restart a mission or go back to a checkpoint be disabled? They are not in `UnlockParam_MenuCommand`, which
   only has the garage's. The window is `01_MainMenu`, the same as the failure menu. 0.14.0 recorded some of its classes, but
   not the code that fills in the options.
 - What do +0xb159b0 and +0xb15a80 (see "Deaths") need, and what does the first keep? Their code is not recorded yet.
