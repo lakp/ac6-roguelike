@@ -43,6 +43,8 @@ pub const RESET_PLAYER: &str = "ResetPlayer";
 /// Puts a part in a slot of the AC, or nothing.
 pub const EQUIP: &str = "EquipPart";
 pub const REMOVE_ITEM: &str = "RemoveItem";
+/// Finds a text by its group and number.
+pub const LOOK_UP_TEXT: &str = "LookUpText";
 pub const NEW_ENTRY: &str = "NewInventoryEntry";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
@@ -163,6 +165,13 @@ const SITES: &[Site] = &[
                   89 44 24 20 E8",
         resolve: Resolve::At(0),
     },
+    // The call in a function that also takes a text to use if there is none.
+    Site {
+        name: LOOK_UP_TEXT,
+        pattern: "40 53 48 83 EC 20 49 8B D9 45 8B C8 44 0F BF C2 33 D2 E8 ?? ?? ?? ?? 48 85 C0 48 0F 45 D8 48 8B C3 \
+                  48 83 C4 20 5B C3",
+        resolve: Resolve::Relative(19, 23),
+    },
     Site {
         name: NEW_ENTRY,
         pattern: "48 8B C4 41 54 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 10 \
@@ -272,6 +281,36 @@ pub fn users(module: &GameModule, addresses: &[u64]) -> BTreeSet<u64> {
         .into_iter()
         .filter_map(|at| Some(bounds(module, at)?.start))
         .collect()
+}
+
+/// Functions whose code has one of these numbers in it, and places in the game's data that hold one,
+/// for each number that has any.
+pub fn constants(module: &GameModule, numbers: &BTreeSet<i32>) -> BTreeMap<i32, (BTreeSet<u64>, Vec<u64>)> {
+    let mut found: BTreeMap<_, (BTreeSet<_>, Vec<_>)> = BTreeMap::new();
+    let (Some(least), Some(most)) = (numbers.first(), numbers.last()) else {
+        return found;
+    };
+    let wanted = |bytes: &[u8]| {
+        let number = i32::from_le_bytes(bytes.try_into().ok()?);
+        ((least..=most).contains(&&number) && numbers.contains(&number)).then_some(number)
+    };
+    for range in &module.code {
+        let code = GameModule::copy(range);
+        let hits = code.windows(4).enumerate().filter_map(|(at, w)| Some((at, wanted(w)?)));
+        for (at, number) in hits {
+            if let Some(function) = bounds(module, range.start + at as u64) {
+                found.entry(number).or_default().0.insert(function.start);
+            }
+        }
+    }
+    for range in &module.data {
+        let data = GameModule::copy(range);
+        let hits = data.chunks(4).enumerate().filter_map(|(i, w)| Some((i, wanted(w)?)));
+        for (i, number) in hits {
+            found.entry(number).or_default().1.push(range.start + 4 * i as u64);
+        }
+    }
+    found
 }
 
 /// Places in the game's data with this text, as the game's menus have it.

@@ -19,4 +19,6 @@ pub mod protection;
 pub mod scripts;
 pub mod start;
 pub mod story;
+pub mod texts;
+pub mod trace;
 pub mod window;

@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_RUNTIME_FUNCTION_ENTRY, RtlLookupFunctionEntry};
 
-const MAX_BYTES: usize = 0xC0_0000;
+const MAX_BYTES: usize = 0x100_0000;
 /// Functions to follow from one, at most.
 const MAX_TREE: usize = 1500;
 /// Functions of a class to save, at most: of one that code refers to, and of one asked for.

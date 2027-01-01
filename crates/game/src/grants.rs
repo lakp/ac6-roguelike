@@ -110,7 +110,8 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
     unsafe { (hook.original)(a1, a2, a3, a4, a5, a6, a7, a8) }
 }
 
-/// `bool (const int* item, bool)`. The garage's state machine calls it at fixed points in the story.
+/// `bool (const int* item, bool)`. The garage's state machine calls it at fixed points in the story, and
+/// the garage itself for the parts of each DLC the player owns.
 /// Returns whether the player got the item.
 type GiveFixed = unsafe extern "system" fn(*const u32, u64, u64, u64) -> u64;
 
@@ -169,8 +170,9 @@ pub unsafe fn give(address: u64, item: ItemId) {
 /// Where `MapItemMan` keeps the parts found in the mission, which the game shows after a win.
 pub const POPUPS: u64 = 0x80;
 
+/// Return addresses, innermost first.
 #[inline(never)]
-fn callers() -> Vec<u64> {
+pub fn callers() -> Vec<u64> {
     let mut frames = [std::ptr::null_mut(); 24];
     // SAFETY: `frames` has room for the requested number of entries.
     let n = unsafe { RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut()) };

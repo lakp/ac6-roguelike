@@ -125,8 +125,16 @@ mod host {
         "call {command_item}",
         "mov [rsp + 0x30], eax",
         "lea rcx, [rsp + 0x30]",
+        "cmp esi, 250",
+        "jne 2f",
         "xor edx, edx",
         "call give_fixed",
+        "jmp 3f",
+        // What other commands do shows that they ran.
+        "2:",
+        "mov edx, 1",
+        "call {add_item}",
+        "3:",
         "add rsp, 0x38",
         "pop rbx",
         "pop rsi",
@@ -137,6 +145,19 @@ mod host {
         ".byte 0x48, 0x8B, 0x89, 0x90, 0, 0, 0", // mov rcx, [rcx + 0x90]
         "call {restart_story}",
         ".byte 0xE9, 0, 0, 0, 0",
+        ".seh_endproc",
+        // extern "system" fn(repository, group, number, otherwise): finds a text, or hands back the last.
+        ".globl text_site",
+        ".seh_proc text_site",
+        "text_site:",
+        ".byte 0x40, 0x53", // push rbx
+        ".seh_pushreg rbx",
+        ".byte 0x48, 0x83, 0xEC, 0x20", // sub rsp, 0x20
+        ".seh_stackalloc 0x20",
+        ".seh_endprologue",
+        ".byte 0x49, 0x8B, 0xD9, 0x45, 0x8B, 0xC8, 0x44, 0x0F, 0xBF, 0xC2, 0x33, 0xD2",
+        "call {look_up_text}",
+        ".byte 0x48, 0x85, 0xC0, 0x48, 0x0F, 0x45, 0xD8, 0x48, 0x8B, 0xC3, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3",
         ".seh_endproc",
         // The start of one of the copy protection's checks.
         ".globl check_site",
@@ -325,6 +346,7 @@ mod host {
         on_rewards = sym on_rewards,
         on_state = sym on_state,
         on_grow = sym on_grow,
+        look_up_text = sym look_up_text,
     );
 
     unsafe extern "system" {
@@ -333,6 +355,8 @@ mod host {
         fn grant_site(item: *const i32, quantity: i32);
         fn handle_command(handler: *const Handler, command: *const Command, context: *const u8);
         fn check_site();
+        fn give_fixed(item: *const i32, announce: bool) -> bool;
+        fn text_site(repository: usize, group: i32, number: i32, otherwise: *const u16) -> *const u16;
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
         fn reset_player(mode: i32, player: *const u8, row: i32);
         fn chest_site();
@@ -408,6 +432,13 @@ mod host {
 
     extern "system" fn restart_story(flow: usize) {
         unsafe { RESTARTED = flow };
+    }
+
+    #[inline(never)]
+    extern "system" fn look_up_text(repository: usize, version: i32, group: i32, number: i32) -> *const u16 {
+        assert_eq!((repository, version, group), (1, 0, 200));
+        static TEXT: [u16; 3] = [b'O' as u16, b'K' as u16, 0];
+        if number == 5 { TEXT.as_ptr() } else { std::ptr::null() }
     }
 
     #[inline(never)]
@@ -695,6 +726,16 @@ mod host {
         run_command(251, jailbreak.0, jailbreak.1);
         let other = (jailbreak.0 << 28 | jailbreak.1, 1);
         assert_eq!(granted(), other, "other commands run");
+
+        // The garage gives a DLC's parts without a command.
+        let (c3, sna_item) = (1 << 28 | 50_000_300, sna.1);
+        assert!(!unsafe { give_fixed(&c3, true) }, "the C3 parts are blocked");
+        assert_eq!(granted(), other, "nothing was added");
+        assert!(unsafe { give_fixed(&sna_item, true) }, "VE-60SNA is given as usual");
+        assert_eq!(granted(), (sna_item, 1));
+
+        let text = |number| unsafe { text_site(1, 200, number, std::ptr::null()).as_ref().copied() };
+        assert_eq!((text(5), text(6)), (Some(u16::from(b'O')), None), "other texts stay");
 
         // There is no mission here, so the failure menu stays.
         run_command(225, 1, 0);

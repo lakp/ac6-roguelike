@@ -2,7 +2,7 @@
 
 use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at, u64_at};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Every loaded table, by name, with the address of its data.
 #[derive(Clone, Debug, Default)]
@@ -50,6 +50,27 @@ impl Tables {
             .iter()
             .map(|r| Some((u32_at(r, 0)?, base.checked_add(u64_at(r, 8)?)?)))
             .collect()
+    }
+
+    /// Rows that hold one of these numbers: the table, the row's ID, where in it, and the number.
+    pub fn search(&self, mem: &impl Memory, numbers: &BTreeSet<i32>) -> Vec<(String, u32, usize, i32)> {
+        /// The last row's length is not known unless there is another.
+        const SHORTEST: u64 = 0x10;
+        const LONGEST: u64 = 0x1000;
+        let mut found = Vec::new();
+        for name in self.0.keys() {
+            let rows = self.rows(mem, name).unwrap_or_default();
+            let length = rows.windows(2).filter_map(|w| w[1].1.checked_sub(w[0].1)).min();
+            let length = length.unwrap_or(SHORTEST).min(LONGEST) as usize;
+            for (id, at) in rows {
+                let Some(bytes) = mem.bytes(at, length) else { continue };
+                let words = bytes.as_chunks::<4>().0.iter().enumerate();
+                let hits = words.map(|(i, w)| (4 * i, i32::from_le_bytes(*w)));
+                let hits = hits.filter(|(_, number)| numbers.contains(number));
+                found.extend(hits.map(|(offset, number)| (name.clone(), id, offset, number)));
+            }
+        }
+        found
     }
 }
 
@@ -218,6 +239,26 @@ mod tests {
         assert_eq!(lot_part(&m, rows[0].1), Some(ItemId(0x53DF_D240)));
         assert_eq!(t.rows(&m, "Lot").unwrap(), []);
         assert!(t.rows(&m, "Missing").is_none());
+    }
+
+    #[test]
+    fn finds_rows_by_what_they_hold() {
+        let m = super::fake::with_tables(&[
+            (
+                "MenuTexts",
+                &[(7, &[(0x10, 21_000)]), (8, &[(0x1FC, 21_001), (0x20, 5)])],
+            ),
+            ("OtherTexts", &[(1, &[(0x4, 21_000)])]),
+        ]);
+        let found = Tables::read(&m, BASE)
+            .unwrap()
+            .search(&m, &BTreeSet::from([21_000, 21_001]));
+        let expected = [
+            ("MenuTexts", 7, 0x10, 21_000),
+            ("MenuTexts", 8, 0x1FC, 21_001),
+            ("OtherTexts", 1, 4, 21_000),
+        ];
+        assert_eq!(found, expected.map(|(t, r, o, n)| (t.to_string(), r, o, n)));
     }
 
     #[test]

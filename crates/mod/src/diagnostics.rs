@@ -3,6 +3,7 @@
 use crate::death;
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
+use crate::labels;
 use crate::log;
 use crate::rewards::{self, Giver};
 use crate::start::{self, Reset};
@@ -28,8 +29,8 @@ use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::hook;
 use ac6rl_game::locate::{
     self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN, Found,
-    GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
-    RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
+    GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, LOOK_UP_TEXT, NEW_ENTRY, NEW_GAME,
+    REMOVE_ITEM, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::menu::{self, Step};
@@ -41,6 +42,7 @@ use ac6rl_game::protection;
 use ac6rl_game::scripts;
 use ac6rl_game::start::Functions as StartFunctions;
 use ac6rl_game::story::{self, Story};
+use ac6rl_game::trace;
 use ac6rl_game::window::{self, Hotkey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -86,6 +88,8 @@ const POPUP_BYTES: usize = 0x58;
 
 /// In `GameDataMan`: the count of playthroughs, from 0.
 const PLAYTHROUGH: u64 = 0x170;
+/// Rows of arena fights in `MissionParam`.
+const ARENA: std::ops::Range<i32> = 9400..9500;
 /// Row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
@@ -107,6 +111,12 @@ const GARAGE_MENU: &str = "01_GarageTopMenu";
 /// The window with the menu that pauses a mission, and the failure menu. It is not known yet how it
 /// offers to restart.
 const MAIN_MENU: &str = "01_MainMenu";
+/// The one with the options to return to the title and to quit the game.
+const SYSTEM_MENU: &str = "02_SystemTop";
+/// The one with the results of an arena fight. It opened after every fight won so far, and after none lost.
+const ARENA_RESULTS: &str = "02_NpcArenaResult";
+/// Set when that opens.
+static ARENA_RESULTS_OPENED: AtomicBool = AtomicBool::new(false);
 /// Set when the garage's window opens.
 static GARAGE_MENU_OPENED: AtomicBool = AtomicBool::new(false);
 /// Set by F9: what was muted gets logged again.
@@ -156,11 +166,16 @@ pub fn run(config: &Config) {
     let story = handler.and_then(|h| prepare_deaths(&module, &found, h));
     replace_rewards(&module, &found, config.rewards);
     let code = Arc::new(Mutex::new(code));
+    rename_options(&module, &found, &code);
     if cfg.hook_grants {
         install_hooks(&module, &found, &code);
+        if let Some(handler) = handler {
+            observe_failure_menu(&module, handler, &code);
+        }
     }
 
     let mut watcher = Watcher::new(config, module, found);
+    watcher.code = Some(Arc::clone(&code));
     watcher.code_to_save = handler.zip(story).map(|(handler, story)| (handler, story, code));
     let mut award = Hotkey::new(VK_F1);
     let mut win = Hotkey::new(VK_F2);
@@ -255,7 +270,15 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) -> Opti
         log!("FIXED {item}: {}", if allowed { "allowed" } else { "BLOCKED" });
         allowed
     };
+    // The game also gives the parts of each DLC the player owns, on any visit to the garage, without a
+    // command. The function itself has to refuse those.
     // SAFETY: the pattern identified exactly one place, inside the game's code.
+    match unsafe { grants::filter_fixed(function, Box::new(allow)) } {
+        Ok(()) => log!("{GIVE_FIXED} hook: installed, the parts of DLCs are blocked"),
+        Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, the parts of DLCs are not blocked, {e}"),
+    }
+    // This changes no code, so the game cannot undo it.
+    // SAFETY: as above.
     let filtered = unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(command_observer())) };
     match &filtered {
         Ok(at) => {
@@ -270,13 +293,7 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) -> Opti
             }
             return Some(at.handler);
         }
-        Err(e) => log!("fixed parts: the command could not be filtered, {e}"),
-    }
-    // The other way, which the game can undo.
-    // SAFETY: as above.
-    match unsafe { grants::filter_fixed(function, Box::new(allow)) } {
-        Ok(()) => log!("{GIVE_FIXED} hook: installed, fixed parts are blocked"),
-        Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, {e}"),
+        Err(e) => log!("ERROR: fixed parts: the command could not be filtered, {e}"),
     }
     None
 }
@@ -335,6 +352,98 @@ fn command_logger() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync
         let values: Vec<_> = values().into_iter().map(text).collect();
         log!("COMMAND {number} [{}]{last}", values.join(", "));
     }
+}
+
+/// Gives the option to quit a mission its new name, and records who looks up texts like it.
+fn rename_options(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
+    let function = found.get(LOOK_UP_TEXT).and_then(Found::unique);
+    let Some(function) = function.filter(|f| module.is_code(*f)) else {
+        log!("ERROR: no option gets a new name, {LOOK_UP_TEXT} was not found with certainty");
+        return;
+    };
+    let record = trace_saver(module, code, "  looked up by");
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    match unsafe { labels::install(function, current_row, move |_| record(grants::callers())) } {
+        Ok(()) => log!("{LOOK_UP_TEXT} hook: installed"),
+        Err(e) => log!("ERROR: {LOOK_UP_TEXT} hook: failed, no option gets a new name, {e}"),
+    }
+}
+
+/// Records what opens the failure menu, which is not a command in the arena.
+fn observe_failure_menu(module: &GameModule, handler: u64, code: &Arc<Mutex<CodeSaver>>) {
+    let Some(&function) = story::results_and_menu(module, handler).get(1) else {
+        log!("failure menu hook: skipped, the function was not found");
+        return;
+    };
+    let record = trace_saver(module, code, "  opened by");
+    let observer = move |[_, a, b, c]: [u64; 4], callers| {
+        let row = current_row();
+        log!("FAILURE MENU asked for with [{a:x}, {b:x}, {c:x}], mission row {row:?}");
+        record(callers);
+    };
+    // SAFETY: the code for commands calls it with four whole numbers.
+    match unsafe { trace::observe(function, Box::new(observer)) } {
+        Ok(()) => log!("failure menu hook: installed at +{:#x}", module.rva(function)),
+        Err(e) => log!("failure menu hook: failed, {e}"),
+    }
+}
+
+/// Logs the return addresses it is sent, and saves the code there, on another thread.
+fn trace_saver(
+    module: &GameModule,
+    code: &Arc<Mutex<CodeSaver>>,
+    why: &'static str,
+) -> impl Fn(Vec<u64>) + Send + Sync + 'static {
+    const CALLERS: usize = 16;
+    let (game, code) = (module.clone(), Arc::clone(code));
+    let (traces, new_traces) = std::sync::mpsc::channel::<Vec<u64>>();
+    std::thread::spawn(move || {
+        for trace in new_traces {
+            let callers: Vec<_> = trace.into_iter().filter(|c| game.contains(*c)).take(CALLERS).collect();
+            let places: Vec<_> = callers.iter().map(|c| format!("+{:#x}", game.rva(*c))).collect();
+            log!("{why} {}", places.join(" < "));
+            for caller in callers {
+                // Others may be waiting for it.
+                let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+                code.save(&game, caller, 1);
+            }
+        }
+    });
+    move |trace| drop(traces.send(trace))
+}
+
+/// Finds the texts about leaving a mission, and the code and tables that have their numbers. Takes seconds,
+/// so this runs on its own thread.
+fn save_option_code(module: &GameModule, repository: u64, tables: Option<&Tables>, code: &Mutex<CodeSaver>) {
+    /// Lower numbers are too common to tell anything.
+    const LOWEST: i32 = 10_000;
+    /// More functions than this do not have it on purpose.
+    const MOST: usize = 12;
+    // SAFETY: this is the game's own, and a save is loaded.
+    let Some(labels) = (unsafe { labels::find(repository) }) else {
+        return;
+    };
+    let started = Instant::now();
+    let numbers: BTreeSet<_> = labels.keys().map(|k| k.1).filter(|n| *n >= LOWEST).collect();
+    for (number, (functions, places)) in locate::constants(module, &numbers) {
+        let list = |places: &mut dyn Iterator<Item = u64>| {
+            let places: Vec<_> = places.take(MOST).map(|p| format!("+{:#x}", module.rva(p))).collect();
+            places.join(" ")
+        };
+        log!(
+            "  {number} is in the code of [{}] and in the data at [{}]",
+            list(&mut functions.iter().copied()),
+            list(&mut places.iter().copied())
+        );
+        for function in functions.iter().take(MOST) {
+            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            code.save(module, *function, 2);
+        }
+    }
+    for (table, row, offset, number) in tables.map(|t| t.search(&Process, &numbers)).unwrap_or_default() {
+        log!("  {number} is in {table} {row} at +{offset:#x}");
+    }
+    log!("the options' code took {} ms", started.elapsed().as_millis());
 }
 
 /// Makes chests and Loghunt give random parts.
@@ -607,8 +716,12 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
             if name == GARAGE_MENU {
                 GARAGE_MENU_OPENED.store(true, Relaxed);
             }
-            if name == MAIN_MENU {
-                let _ = menus.send(window);
+            if name == ARENA_RESULTS {
+                ARENA_RESULTS_OPENED.store(true, Relaxed);
+            }
+            let wanted = name == MAIN_MENU || name == SYSTEM_MENU;
+            if wanted {
+                let _ = menus.send((name.clone(), window));
             }
             let verdict = muter.lock().map(|mut m| {
                 if UNMUTE[1].swap(false, Relaxed) {
@@ -624,7 +737,7 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
                     describe(&game, parent)
                 );
                 let _ = [window, parent].map(|o| Process.ptr(o).map(|table| classes.send(table)));
-                if name == MAIN_MENU {
+                if wanted {
                     let held = (1..0x40).filter_map(|i| Process.ptr(window + 8 * i));
                     let tables: BTreeSet<_> = held.filter_map(|o| Process.ptr(o)).collect();
                     for table in tables.into_iter().filter(|t| game.contains(*t)) {
@@ -664,24 +777,24 @@ fn class_saver(module: &GameModule, code: &Arc<Mutex<CodeSaver>>) -> std::sync::
 }
 
 /// Describes the objects behind the windows it is sent, a moment after they opened.
-fn menu_saver(module: &GameModule) -> std::sync::mpsc::Sender<u64> {
-    const MOST: usize = 8;
+fn menu_saver(module: &GameModule) -> std::sync::mpsc::Sender<(String, u64)> {
+    const MOST: usize = 12;
     const OBJECTS: usize = 1500;
     /// Time for the options to appear. The menu stays open at least as long as the player reads it.
     const FILLED: Duration = Duration::from_millis(400);
     let game = module.clone();
-    let (menus, new_menus) = std::sync::mpsc::channel();
+    let (menus, new_menus) = std::sync::mpsc::channel::<(String, u64)>();
     std::thread::spawn(move || {
         let mut file = None;
-        for (number, window) in new_menus.iter().take(MOST).enumerate() {
+        for (number, (name, window)) in new_menus.iter().take(MOST).enumerate() {
             std::thread::sleep(FILLED);
             let lines = objects::graph(&game, window, OBJECTS);
             if file.is_none() {
                 file = log::side_file("ac6-roguelike.menus.txt").ok();
             }
             let Some(file) = &mut file else { return };
-            let _ = writeln!(file, "== {number}\n{}", lines.join("\n"));
-            log!("menu {number}: {} objects saved", lines.len());
+            let _ = writeln!(file, "== {number} {name}\n{}", lines.join("\n"));
+            log!("menu {number}, {name}: {} objects saved", lines.len());
         }
     });
     menus
@@ -901,6 +1014,7 @@ struct Watcher {
     before: Option<Before>,
     flow: Vec<u8>,
     flow_muter: Muter<usize>,
+    code: Option<Arc<Mutex<CodeSaver>>>,
     /// The function for commands, and what else the recording of the menus' code takes.
     code_to_save: Option<(u64, Story, Arc<Mutex<CodeSaver>>)>,
     /// Whether VE-60SNA is to be given in the garage.
@@ -945,6 +1059,7 @@ impl Watcher {
             before: None,
             flow: Vec::new(),
             flow_muter: Muter::new(cfg.mute_after),
+            code: None,
             code_to_save: None,
             needle: false,
             destroyed: false,
@@ -1293,7 +1408,14 @@ impl Watcher {
             return;
         };
         if self.mission != Some(now) {
-            self.mission = Some(now);
+            let before = self.mission.replace(now);
+            let results = ARENA_RESULTS_OPENED.swap(false, Relaxed);
+            if let Some(fight) = before.filter(|row| ARENA.contains(row)) {
+                log!("ARENA: fight {fight} ended, now in row {now}, its results were shown: {results}");
+            }
+            if now > 0 {
+                self.save_options();
+            }
             check_hooks(&self.module, &format!("when row {now} began"));
             // The tables are gone at the title screen.
             if now >= 0 {
@@ -1308,6 +1430,16 @@ impl Watcher {
             self.save_scripts(&now.to_string());
             self.save_machines();
         }
+    }
+
+    /// Learns about the pause menu's options, once a save is loaded.
+    fn save_options(&mut self) {
+        let Some(repository) = self.instance(&["MsgRepository"], None) else {
+            return;
+        };
+        let Some(code) = self.code.take() else { return };
+        let (module, tables) = (self.module.clone(), self.tables());
+        std::thread::spawn(move || save_option_code(&module, repository, tables.as_ref(), &code));
     }
 
     /// Keeps the menus locked that the player must not have, unless the settings say otherwise.

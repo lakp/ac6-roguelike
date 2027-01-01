@@ -42,6 +42,9 @@ AddFromChest hook: installed
 Checks { intact: 1, disabled: 0 }
 WARNING: copy protection is active
 fixed parts are blocked, in the table at +
+GiveFixedPart hook: installed, the parts of DLCs are blocked
+MELANDER C3" (0x12faf1ac): BLOCKED
+LookUpText hook: installed
 JAILBREAK" (0x1308ac20): BLOCKED
 "VE-60SNA (R)" (0x01cde230): allowed
 was undone by the game, seen in the garage, installed again

@@ -266,7 +266,8 @@ From a new game played through the first six missions, one failure and one aband
 - **The DLC's parts have a second way in, which the block does not cover.** The other caller of +0xaf40d0 is +0xd4c710. It
   goes through the DLCs the player owns and gives each one's parts, if the player does not have them. It probably runs
   for command 1:228, each time the garage is entered. After a reset had removed the C3 set, it gave all four parts
-  again on the next visit, with popups (0.14.1). For parts it did not give, it shows no popup.
+  again on the next visit, with popups (0.14.1). For parts it did not give, it shows no popup. Since 0.14.2 the mod also
+  hooks +0xaf40d0 itself, so neither way gives them.
 - The Loghunt reward (04-101 MIND ALPHA) arrives during the results of the mission that earned it, before the garage
   and before flag 6401.
 - A mission's own flags start at 2,100,000,000 + 10,000 x its `mstID`. The last four digits are the script event that
@@ -353,7 +354,11 @@ What came of it:
 
 - +0x157d750 looks up a text, by group (200, 202 and 204 are some of them) and number, in `MsgRepository` (+0x4e256d8). The numbers
   are the same in all languages. It returns a pointer to the text, or its fourth argument if there is none.
-- The numbers of QUIT MISSION and QUIT PROGRAM in the pause menu are not known yet.
+- The numbers of QUIT MISSION and QUIT PROGRAM in the pause menu are not known yet. 0.14.2 finds QUIT MISSION by its English
+  text and returns RESET RUN instead, except in Illegal Entry. Once the number is known, that will work in any language.
+  QUIT PROGRAM has to wait until quitting an arena fight resets the run.
+- To learn more, 0.14.2 goes through all texts of the menus once a save is loaded, and lists those about leaving or restarting
+  (TEXT in the log). It looks for their numbers in the game's code, data and tables, and records what looks them up.
 
 ## Resetting the parts (built in 0.14.0)
 
@@ -384,7 +389,11 @@ mod gives it, with the large popup.
 - Can the pause menu's options to restart a mission or go back to a checkpoint be hidden? They are not in `UnlockParam_MenuCommand`, which
   only has the garage's. The window is `01_MainMenu`, the same as the failure menu. The code that fills in the options is
   still not recorded. Whoever looks up their texts should lead to it.
-- How can a won arena fight be told from a lost or abandoned one?
+- Can the system menu's options to return to the title and to quit the game be hidden during missions and arena fights? The
+  window is `02_SystemTop`. If not, the run would have to be reset before the game quits. Illegal Entry keeps them.
+- Where does a save continue after returning to the title from a mission?
+- Is `02_NpcArenaResult` a safe sign of a won arena fight? It opened after each one recorded so far, and after neither of the two lost.
+  None was abandoned yet.
 - Can the results be skipped on the way to a new start?
 - What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?
