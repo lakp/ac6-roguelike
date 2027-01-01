@@ -145,7 +145,8 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 
 ## Status
 
-1.0.0 was tried in the game: missions, an ending, a chest, Loghunt, C3 parts as rewards, and the log turned off.
+1.0.0 was tried in the game: missions, an ending, a chest, Loghunt, C3 parts as rewards, and the log turned off. So was
+1.0.1: missions, a chest, Loghunt, F1, and a failed mission in NG+ with a full wipe.
 
 | Feature | Since | Tried in the game |
 |---|---|---|
@@ -158,7 +159,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Reset after an ending | 0.14.0 | Yes |
 | Death in a mission and in the arena | 0.15.0 | Yes, also failing without being destroyed. No results or COAM since 0.16.1 |
 | Photo mode on the pause button | 0.15.1 | Yes |
-| Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take. Rearranged in 1.0.1, not tried yet |
+| Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take. Rearranged in 1.0.1 and tried again |
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
 | `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
