@@ -51,7 +51,6 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | Section | Setting | Default | Meaning |
 |---|---|---|---|
 | `[gameplay]` | `pause_button` | `nothing` | What the pause button does in missions and arena fights: `nothing`, `photo_mode` or `pause_menu`. With `nothing`, there is no way to pause. Illegal Entry always has its pause menu |
-| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked. With `false`, replayed missions count like any other: a win gives parts, a failure is a death |
 | | `wipe_ng_plus_progress` | `false` | With `true`, a death also takes you back to the first playthrough and resets the endings seen, arena, Loghunt, OS Tuning, OST chips and the chests that hold parts. This cannot be undone |
 | `[rewards]` | `parts_per_mission` | 1 | Parts for each mission won |
 | | `parts_per_chest` | 1 | Parts for each chest that holds one |
@@ -60,6 +59,7 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | | `weapon_odds`, `frame_odds`, `internal_odds` | 40, 35, 25 | How likely each kind of part is, compared to the others |
 | | `balance_slots` | `true` | Favors the slots you own the fewest parts for |
 | `[debug]` | `keys` | `false` | Turns on the keys below |
+| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked |
 
 | Key for testing | Does |
 |---|---|

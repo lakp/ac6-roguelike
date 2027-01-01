@@ -116,7 +116,6 @@ parts, and failing it is a death.
 | Section | Setting | Default | Meaning |
 |---|---|---|---|
 | `[gameplay]` | `pause_button` | `nothing` | `nothing`, `photo_mode` or `pause_menu`, see [Pause button](#pause-button) |
-| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked |
 | | `wipe_ng_plus_progress` | `false` | A death is a full wipe, see [Death](#death) |
 | `[rewards]` | `parts_per_mission` | 1 | Any whole number. 0 gives none |
 | | `parts_per_chest` | 1 | The same. With 0, these chests are empty |
@@ -127,6 +126,7 @@ parts, and failing it is a death.
 | | `internal_odds` | 25 | The same |
 | | `balance_slots` | `true` | Favors the slots with the fewest owned parts |
 | `[debug]` | `keys` | `false` | Turns on the keys below |
+| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked, see [Locked menus](#locked-menus) |
 
 A value that makes no sense is reported in the log, and the default is used instead. So are odds that are all 0.
 
@@ -142,7 +142,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 
 ## Status
 
-0.17.0 is built, but not tried in the game yet. Everything up to 0.16.1 is.
+0.17.1 is 0.17.0 with `lock_menus` back under `[debug]`. 0.17.0 was tried in the game with `pause_button = nothing`.
 
 | Feature | Since | Tried in the game |
 |---|---|---|
@@ -157,8 +157,8 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Photo mode on the pause button | 0.15.1 | Yes |
 | Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take |
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
-| `pause_button` with three values | 0.17.0 | Not yet. Each worked in an earlier version |
-| Public build without diagnostics | 0.17.0 | Not yet |
+| `pause_button` with three values | 0.17.0 | Only `nothing`. The other two worked in an earlier version |
+| Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
@@ -171,7 +171,6 @@ The first version meant for players. What is different from 0.16.1:
 | | 0.16.1 | 0.17.0 |
 |---|---|---|
 | Pause button | `block_pause_menu`, `true` or `false`. `true` opens photo mode | `pause_button`, with three values. `nothing` is the default |
-| `lock_menus` | Under `[debug]` | Under `[gameplay]` |
 | Debug keys | On by default. F9 always works | F1 to F4 and F9, all off by default |
 | Diagnostics | Saves the game's code, scripts and state machines, and logs changes to flags and memory | Only in the developer build, which is not published. The public DLL does not contain them |
 | `[diagnostics]` | Also holds technical settings, such as waiting times | Only in the developer build, with three settings left. The others are built in, and popups are always on |
@@ -181,7 +180,7 @@ The first version meant for players. What is different from 0.16.1:
 
 Settings from an older `.ini` that no longer exist are reported in the log and ignored.
 
-If 0.17.0 passes its tests, it becomes 1.0.0.
+The next version is to be 1.0.0.
 
 ## Open questions
 

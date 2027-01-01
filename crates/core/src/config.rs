@@ -7,13 +7,13 @@ use crate::pool::Odds;
 pub struct Config {
     /// What the pause button does during missions and arena fights.
     pub pause_button: PauseButton,
-    /// Keeps the shop, training and mission replay locked.
-    pub lock_menus: bool,
     /// A death also resets chests and the progress that outlasts the story.
     pub wipe_ng_plus_progress: bool,
     pub rewards: Rewards,
     /// Turns on the testing keys, F1 to F4 and F9.
     pub debug_keys: bool,
+    /// Keeps the shop, training and mission replay locked.
+    pub lock_menus: bool,
     #[cfg(feature = "diagnostics")]
     pub diagnostics: Diagnostics,
 }
@@ -59,10 +59,10 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             pause_button: PauseButton::default(),
-            lock_menus: true,
             wipe_ng_plus_progress: false,
             rewards: Rewards::default(),
             debug_keys: false,
+            lock_menus: true,
             #[cfg(feature = "diagnostics")]
             diagnostics: Diagnostics {
                 hook_grants: true,
@@ -118,7 +118,7 @@ impl Config {
             #[cfg(feature = "diagnostics")]
             ("diagnostics", "save_scripts") => self.diagnostics.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
-            ("gameplay", "lock_menus") => self.lock_menus = boolean(value)?,
+            ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
             ("gameplay", "pause_button") => self.pause_button = pause_button(value)?,
             ("gameplay", "wipe_ng_plus_progress") => self.wipe_ng_plus_progress = boolean(value)?,
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Gameplay]\r\nLock_Menus = off ; comment\r\nwipe_ng_plus_progress=Yes\nnope\n[debug]\nkeys=1\n[other]\na=1",
+            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLock_Menus = off ; comment\r\nkeys=1\n[other]\na=1",
         );
         assert!(!cfg.lock_menus && cfg.wipe_ng_plus_progress && cfg.debug_keys);
         assert_eq!(warnings.len(), 2);
@@ -207,8 +207,7 @@ mod tests {
 
     #[test]
     fn settings_of_older_versions_are_reported() {
-        let old =
-            "[gameplay]\nblock_pause_menu = false\n[debug]\nlock_menus = false\n[diagnostics]\npoll_interval_ms = 50";
+        let old = "[gameplay]\nblock_pause_menu = false\nlock_menus = false\n[diagnostics]\npoll_interval_ms = 50";
         let (cfg, warnings) = Config::parse(old);
         assert_eq!((cfg, warnings.len()), (Config::default(), 3));
     }
