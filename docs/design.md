@@ -129,7 +129,6 @@ parts, and failing it is a death.
 | | `internal_odds` | 25 | The same |
 | | `balance_slots` | `true` | Favors the slots with the fewest owned parts |
 | `[debug]` | `keys` | `false` | Turns on the keys below |
-| | `record` | `false` | Writes a detailed log, and saves the game's code and scripts next to it |
 
 A value that makes no sense is reported in the log, and the default is used instead. So are odds that are all 0.
 
@@ -139,7 +138,7 @@ A value that makes no sense is reported in the log, and the default is used inst
 | F2 | Wins the current mission |
 | F3 | Makes enemies and allies die in one hit, or stops that |
 | F4 | Resets the parts in the garage, as an ending does |
-| F9 | Adds a marker to the log |
+| F9 | Adds a numbered marker to the log |
 
 ## Status
 
@@ -171,10 +170,10 @@ The first version meant for players. Planned, not built yet:
 |---|---|---|
 | Pause button | `block_pause_menu`, `true` or `false`. `true` opens photo mode | `pause_button`, with three values. `nothing` is new and the default |
 | `lock_menus` | Under `[debug]` | Under `[gameplay]` |
-| Debug keys | On by default. F9 always works | All off by default |
-| Recording | On by default, with a setting for each kind of file | One setting, `record`, off by default |
+| Debug keys | On by default. F9 always works | F1 to F4 and F9 stay, all off by default |
+| Diagnostics | Saves the game's code, scripts and state machines, and logs changes to flags and memory | Removed, along with their code |
 | `[diagnostics]` | Holds technical settings, such as waiting times | Gone. Its defaults are built in, and popups are always on |
-| Log | Everything | Without `record`: versions, settings, rewards, resets, warnings and errors |
+| Log | Everything | Versions, settings, rewards, resets, warnings and errors |
 | Other game versions | No warning | The log warns that the version is not tested. What cannot be found with certainty stays off |
 | README | For testers | For players |
 
