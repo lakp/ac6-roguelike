@@ -11,12 +11,14 @@ use ac6rl_core::memory::Memory;
 use ac6rl_core::pause::{ARENA, Gate, Opening, PauseButton};
 use ac6rl_core::photo::{Flags as PhotoFlags, START_BYTES};
 use ac6rl_core::pool;
+use ac6rl_game::arena;
 use ac6rl_game::commands;
 use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
     self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
-    GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, START_PHOTO,
+    GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
+    SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::module::{GameModule, game_version};
@@ -92,6 +94,9 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Rec
     recorder.deaths(handler, story);
     replace_rewards(&game, config.rewards);
     follow_windows(&game, recorder);
+    if config.unlock_all {
+        open_arena_list(&game);
+    }
     prepare_popups(&game);
     recorder.install(&game);
     match handler {
@@ -326,6 +331,27 @@ fn replace_rewards(game: &Game, rewards: Rewards) {
             Ok(()) => detail!("{name} hook: installed, its parts are replaced"),
             Err(e) => log!("ERROR: {name} hook: failed, {e}"),
         }
+    }
+}
+
+/// Lets the player fight the arena's opponents in any order.
+fn open_arena_list(game: &Game) {
+    let need = |name| {
+        game.function(name)
+            .ok_or(format!("{name} was not found with certainty"))
+    };
+    let open = || {
+        let functions = arena::Functions {
+            show: need(SHOW_OPPONENT)?,
+            selected: need(SELECTED_OPPONENT)?,
+            look: need(OPPONENT_LOOK)?,
+        };
+        // SAFETY: each pattern identified exactly one place, inside the game's code.
+        unsafe { arena::open_list(functions) }
+    };
+    match open() {
+        Ok(()) => detail!("{SHOW_OPPONENT} hook: installed, opponents can be fought in any order"),
+        Err(e) => log!("ERROR: the arena's opponents still have to be beaten in order, {e}"),
     }
 }
 

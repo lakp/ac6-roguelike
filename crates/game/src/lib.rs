@@ -1,6 +1,7 @@
 //! Bindings to the running game. Windows only; the game runs as a Windows process under Proton too.
 #![cfg(windows)]
 
+pub mod arena;
 #[cfg(feature = "diagnostics")]
 pub mod calls;
 #[cfg(feature = "diagnostics")]

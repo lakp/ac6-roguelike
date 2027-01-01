@@ -5,6 +5,7 @@ mod arena;
 mod code;
 mod files;
 mod hooks;
+mod missions;
 mod state;
 
 use crate::game::Game;
@@ -105,8 +106,9 @@ impl Recorder {
         let arena = [IS_BEATEN, GET_UNLOCKS].map(|name| Some((name, game.found.get(name)?.unique()?)));
         let mut arena: Vec<_> = arena.into_iter().flatten().collect();
         arena.push(("SetOpponent", game.module.base + arena::SET_OPPONENT));
+        arena.push(("MissionList", game.module.base + missions::MAKE_LIST));
+        code::save_list(&game.module, &self.code, arena::code().chain(missions::code()));
         code::save_users(&game.module, &self.code, arena);
-        code::save_list(&game.module, &self.code, &arena::CODE);
         arena::prepare(game);
     }
 
@@ -190,6 +192,9 @@ impl Recorder {
                 for class in arena::opened(&game, window) {
                     let _ = makers.send(class);
                 }
+            }
+            if name == missions::LIST {
+                missions::opened(window);
             }
             if name.contains(ARENA_LIST) {
                 let _ = Process.ptr(window).map(|table| makers.send(table));

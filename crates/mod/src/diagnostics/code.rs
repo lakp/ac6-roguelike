@@ -117,18 +117,18 @@ pub fn maker_saver(module: &GameModule, code: &SharedSaver) -> Sender<u64> {
 }
 
 /// Saves the functions at these offsets, and those they call, on another thread.
-pub fn save_list(module: &GameModule, code: &SharedSaver, offsets: &'static [u64]) {
+pub fn save_list(module: &GameModule, code: &SharedSaver, offsets: impl Iterator<Item = u64> + Send + 'static) {
     let (game, code) = (module.clone(), Arc::clone(code));
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut saved = 0;
-        for at in offsets.iter().filter(|at| **at < game.size) {
+        for at in offsets.filter(|at| *at < game.size) {
             // Others may be waiting for it.
             let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
             saved += code.save(&game, game.base + at, 3);
         }
         let ms = started.elapsed().as_millis();
-        log!("code of the arena's list: {saved} functions saved in {ms} ms");
+        log!("code of the lists: {saved} functions saved in {ms} ms");
     });
 }
 

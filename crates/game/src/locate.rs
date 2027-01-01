@@ -67,6 +67,10 @@ pub const IS_UNLOCKED: &str = "IsUnlocked";
 /// `(u8 kind)`. Gets what decides which entries of a menu or list are unlocked, for one of the `UnlockParam_…` tables.
 #[cfg(feature = "diagnostics")]
 pub const GET_UNLOCKS: &str = "GetUnlocks";
+/// Three functions of the window with the arena's opponents, see `arena`.
+pub const SHOW_OPPONENT: &str = "ShowOpponent";
+pub const SELECTED_OPPONENT: &str = "SelectedOpponent";
+pub const OPPONENT_LOOK: &str = "OpponentLook";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
 
@@ -104,6 +108,22 @@ const SITES: &[Site] = &[
         pattern: "4C 8B DC 55 41 57 49 8D 6B A1 48 81 EC C8 00 00 00 8B 02 4C 8B F9 85 C0 0F 84 ?? ?? ?? ?? \
                   49 89 5B 08",
         resolve: Resolve::At(0),
+    },
+    Site {
+        name: SHOW_OPPONENT,
+        pattern: "48 8D 8F A8 14 00 00 E8 ?? ?? ?? ?? 48 8D 8F F0 14 00 00 0F B6 D3 E8",
+        resolve: Resolve::At(-0x5C),
+    },
+    Site {
+        name: SELECTED_OPPONENT,
+        pattern: "48 81 C1 F0 04 00 00 E8 ?? ?? ?? ?? 4C 8B 87 E8 0C 00 00 4C 2B 87 E0 0C 00 00",
+        resolve: Resolve::At(-0x2B),
+    },
+    Site {
+        name: OPPONENT_LOOK,
+        pattern: "84 C0 74 0E 48 C7 03 04 00 00 00 33 FF E9 ?? ?? ?? ?? 48 8B 0F E8 ?? ?? ?? ?? 84 C0 74 0B \
+                  48 C7 03 03 00 00 00",
+        resolve: Resolve::At(-0x2A),
     },
     // A call in the results screen's function for Loghunt rewards.
     Site {

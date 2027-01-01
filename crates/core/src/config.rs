@@ -17,7 +17,7 @@ pub struct Config {
     /// Keeps the shop, training and mission replay locked.
     pub lock_menus: bool,
     /// Opens OS Tuning and the arena, with every opponent, from the first visit to the garage.
-    pub unlock_arena: bool,
+    pub unlock_all: bool,
     #[cfg(feature = "diagnostics")]
     pub diagnostics: Diagnostics,
 }
@@ -68,7 +68,7 @@ impl Default for Config {
             log: true,
             debug_keys: false,
             lock_menus: true,
-            unlock_arena: false,
+            unlock_all: false,
             #[cfg(feature = "diagnostics")]
             diagnostics: Diagnostics {
                 hook_grants: true,
@@ -126,7 +126,7 @@ impl Config {
             ("debug", "log") => self.log = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
-            ("debug", "unlock_arena") => self.unlock_arena = boolean(value)?,
+            ("debug", "unlock_all") => self.unlock_all = boolean(value)?,
             ("gameplay", "pause_button") => self.pause_button = pause_button(value)?,
             ("gameplay", "wipe_ng_plus_progress") => self.wipe_ng_plus_progress = boolean(value)?,
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
@@ -192,10 +192,10 @@ mod tests {
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLock_Menus = off ; comment\r\nkeys=1\nlog=No\nunlock_arena=on\n[other]\na=1",
+            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLock_Menus = off ; comment\r\nkeys=1\nlog=No\nunlock_all=on\n[other]\na=1",
         );
         assert!(!cfg.log && !cfg.lock_menus && cfg.wipe_ng_plus_progress);
-        assert!(cfg.debug_keys && cfg.unlock_arena);
+        assert!(cfg.debug_keys && cfg.unlock_all);
         assert_eq!(warnings.len(), 2);
     }
 

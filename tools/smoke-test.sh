@@ -36,6 +36,7 @@ weapon_odds=0
 internal_odds=0
 [debug]
 keys=true
+unlock_all=true
 [diagnostics]
 save_code=true
 INI
@@ -94,11 +95,12 @@ ERROR: a mission was lost, but the story stays, its row is not known
 ERROR: the pause menu opens as usual, the failure menu's function was not found
 ERROR: photo mode does not open instead of the pause menu, its flag was not found
 ERROR: a death is no full wipe, only the parts are reset, ClearProgress
+ERROR: the arena's opponents still have to be beaten in order, ShowOpponent
 WANT
 done
 
 expect public <<'WANT'
-WARNING: ini line 12: unknown setting [diagnostics] save_code
+WARNING: ini line 13: unknown setting [diagnostics] save_code
 WANT
 # Nothing of the recording may be in the public build.
 for text in COMMAND FLAG INVENTORY WINDOW "CALL " "hook: installed" "singletons:"; do

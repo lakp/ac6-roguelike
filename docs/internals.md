@@ -213,9 +213,14 @@ rows, in memory, at flag 3198. No recorded script mentions that flag, and it was
 The save is not touched: the original flags still come on as usual. That way existing saves are locked too, NG+ stays
 locked, and removing the mod brings the menus back.
 
-`unlock_arena` works the same way, with flag 3123, which is on from the first visit to the garage: for the rows 10063 (arena,
+`unlock_all` works the same way, with flag 3123, which is on from the first visit to the garage: for the rows 10063 (arena,
 3130) and 10080 (OS Tuning, 3131), and for all 41 rows of `UnlockParam_NpAcArena`, one for each opponent (3130, 3150 to 3158,
 6015 to 6017).
+
+That is not enough for the opponents: the game only lets the player fight those they have beaten and the first one they have
+not. The window `02_AcArena_Select` holds that one at +0xcf8. So each time the window shows the selected opponent (+0xf183d0),
+the mod puts that opponent there, and it has the list show all of them as open (+0xf12600). Who counts as beaten does not
+change, so first wins still earn their parts.
 
 ### Pause menu and photo mode
 

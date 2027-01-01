@@ -14,13 +14,11 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 /// The window with the list of opponents.
 pub const LIST: &str = "02_AcArena_Select";
 
-/// Code behind that window which following its calls did not reach, where it is on 1.09.1: what makes the entries and
-/// the rows, picks one, and tells whether a row can be picked.
-pub const CODE: [u64; 27] = [
-    0xDF_50C0, 0xDF_52B0, 0xDF_52C0, 0xDF_33D0, 0xDF_34C0, 0xDF_49D0, 0xDF_4E20, 0xDF_76C0, 0xF1_35C0, 0xF1_3730,
-    0xF1_3790, 0xF1_4410, 0xF1_4630, 0xF1_5DF0, 0xF1_86A0, 0xF1_90F0, 0xF0_EB40, 0xF0_EF30, 0xF1_0D80, 0xF1_21D0,
-    0xAF_DD30, 0xAF_DEE0, 0xA5_D450, 0xC7_7880, 0xC7_9B90, 0x158_C0E0, 0x47_D8D0,
-];
+/// Code of that window, and of what makes its entries, where it is on 1.09.1. All of it is saved: one of its functions
+/// decides what the confirm button does, and following calls does not reach it.
+pub fn code() -> impl Iterator<Item = u64> {
+    (0xF1_0000..0xF1_A000).chain(0xDF_3000..0xDF_6000).step_by(0x40)
+}
 /// What sets the opponent to fight. Its users include the code for picking a row.
 pub const SET_OPPONENT: u64 = 0xA5_D450;
 
@@ -86,12 +84,15 @@ pub fn log_list(module: &GameModule) -> BTreeSet<u64> {
     /// In the window: the widget that holds the rows, and the entries behind them.
     const ROWS: u64 = 0x4F0;
     const ENTRIES: u64 = 0xCE0;
+    /// The one that can be fought.
+    const NEXT: u64 = 0xCF8;
     const MOST: u64 = 50;
     let window = *WINDOW.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((window, _)) = window.filter(|(window, class)| Process.ptr(*window) == Some(*class)) else {
         return BTreeSet::new();
     };
     log!("ARENA: rows of the list: {}", words(window + ROWS, 0x180));
+    log!("ARENA: offered to fight: {:x?}", Process.ptr(window + NEXT));
     let Some((first, end)) = Process.u64(window + ENTRIES).zip(Process.u64(window + ENTRIES + 8)) else {
         return BTreeSet::new();
     };
@@ -105,7 +106,7 @@ pub fn log_list(module: &GameModule) -> BTreeSet<u64> {
 }
 
 /// The 32-bit values there, in hex.
-fn words(at: u64, size: usize) -> String {
+pub fn words(at: u64, size: usize) -> String {
     let bytes = Process.bytes(at, size).unwrap_or_default();
     let words = bytes
         .as_chunks::<4>()

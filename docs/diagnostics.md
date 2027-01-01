@@ -13,7 +13,7 @@ tools/package.sh --diagnostics
 ```
 
 This writes `target/ac6-roguelike-<version>-dev.zip`. Its `.ini` is set up for testing: `pause_button = pause_menu`,
-`log = true`, `keys = true`, `lock_menus = false` and `unlock_arena = true`. It also has this section, which comes from
+`log = true`, `keys = true`, `lock_menus = false` and `unlock_all = true`. It also has this section, which comes from
 [`dist/diagnostics.ini`](../dist/diagnostics.ini):
 
 | `[diagnostics]` | Default | Meaning |
@@ -55,6 +55,7 @@ Each line starts with the seconds since the DLL was loaded. `+0x…` is an offse
 | `KEPT` | What a death changed, before the parts are reset |
 | `PLAYER: AP is 0` | The player's AC was destroyed |
 | `ARENA` | A fight ended, and whether its results were shown. Or the list of opponents opened, and what locks each |
+| `REPLAY` | The list of missions to replay opened, and what its window holds |
 | `FAULT` | The game's code accessed memory it should not have. Often harmless, unless the log ends there |
 
 What changes often is muted after a number of lines. **F9** adds a marker, logs all known values, and lets the log show

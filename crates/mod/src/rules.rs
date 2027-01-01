@@ -100,7 +100,7 @@ struct Rules {
     recorder: Recorder,
     rewards: Rewards,
     lock_menus: bool,
-    unlock_arena: bool,
+    unlock_all: bool,
     /// What a full wipe clears, if a death is to be one.
     records: Option<Records>,
     flags: Option<Snapshot>,
@@ -127,7 +127,7 @@ impl Rules {
             recorder,
             rewards: config.rewards,
             lock_menus: config.lock_menus,
-            unlock_arena: config.unlock_arena,
+            unlock_all: config.unlock_all,
             records,
             flags: None,
             mission: None,
@@ -312,7 +312,7 @@ impl Rules {
         if self.lock_menus {
             self.keep_locked(&tables);
         }
-        if self.unlock_arena {
+        if self.unlock_all {
             let changes = menus::opens_arena(&Process, &tables);
             match changes.and_then(|changes| start::apply("MENUS", &changes)) {
                 Ok(0) => {}

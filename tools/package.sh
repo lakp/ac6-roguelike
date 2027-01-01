@@ -32,7 +32,7 @@ if name.endswith("-dev"):
         "log": "true",
         "keys": "true",
         "lock_menus": "false",
-        "unlock_arena": "true",
+        "unlock_all": "true",
     }
     for key, value in settings.items():
         ini, found = re.subn(rf"^{key} = .*$", f"{key} = {value}", ini, flags=re.M)

@@ -124,6 +124,12 @@ mod tests {
         let all = opens_arena(&m, &tables).unwrap();
         let old: Vec<_> = all.iter().map(|c| c.old).collect();
         assert_eq!(old, [3130, 3131, 3130, 3155, 6017]);
+        // Rewards go by other tables and by who was beaten, so first wins still earn them.
+        let tables_changed = ["UnlockParam_MenuCommand ", "UnlockParam_NpAcArena "];
+        assert!(
+            all.iter()
+                .all(|c| tables_changed.iter().any(|t| c.place.starts_with(t)))
+        );
         for c in &all {
             m.put_i32((c.address - BASE) as usize, c.new);
         }
