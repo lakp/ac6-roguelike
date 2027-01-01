@@ -16,6 +16,7 @@ pub mod menus;
 pub mod mission;
 pub mod params;
 pub mod pattern;
+pub mod pause;
 pub mod pool;
 pub mod reset;
 pub mod script;

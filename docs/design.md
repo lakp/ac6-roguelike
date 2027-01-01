@@ -35,8 +35,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | Playthrough count | Kept | Wiped |
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
 
-- **Pause menu** (planned)**:** does not open during missions and arena fights, unless an .ini option that is on by default
-  is turned off. The menu itself stays as it is.
+- **Pause menu** (built in 0.15.0)**:** does not open during missions and arena fights, unless `block_pause_menu` is off. It
+  is on by default. In Illegal Entry, where nothing is at stake, the menu opens. The menu itself stays as it is.
 - **Debug keys:** F1 awards a random part; F2 completes the current mission; F3 makes enemies weak; F4 resets the parts.
 
 Assumed, not confirmed: failing the opening mission restarts it.
@@ -358,8 +358,19 @@ What came of it:
 - Its window is `01_MainMenu`, the same as the failure menu's, but it is not made by +0xdc1e40. What makes it is not recorded.
 - Every window is opened by the function that runs its step (+0xd61af0), in its first frame. The step has the window's name at
   +0x60 and the window at +0x130. If there is no window after that, the step ends with status 3, as if it had been closed.
-- So the mod could end a step of this name before it opens, unless +0xdc1e40 made it. Whether whoever asked for the menu takes
-  that well, and whether the mission goes on, is for a test to show.
+- So 0.15.0 ends a step of this name before it opens, unless +0xdc1e40 was called just before. Whether whoever asked for the
+  menu takes that well, and whether the mission goes on, is for a test to show.
+- It would be better if the game ignored the button. Elden Ring has a switch for that on the player's character, set by some
+  animations. To find where this game looks at the button, 0.15.0 records who calls +0xd835b0, which puts menus in line to be
+  opened (MENU asked for by), and the code that uses the class of the object that makes the window (step +0xa8).
+
+## Losing in the arena (0.15.0)
+
+- When +0xdc1e40 is called with 1 in an arena row, the fight was lost. The mod then calls +0xb159b0, as for a lost mission,
+  before the game puts the failure menu in line.
+- The failure menu's step has to wait, as if it was still at work, until the row changes. Then it ends without having opened.
+- If the row has not changed after 8 seconds, the menu opens after all. Once the garage's menu opens with the old count of
+  playthroughs, the mod calls +0xb159b0 again from there, once. That worked in 0.14.1.
 
 ## Resetting the parts (built in 0.14.0)
 

@@ -6,12 +6,15 @@ use ac6rl_core::reset::{Progress, Restart};
 use ac6rl_core::start::{FIRST_MISSION, playthrough};
 use ac6rl_game::process::Process;
 use ac6rl_game::story::Story;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 /// What it takes: the game's function, and the address of the pointer to `GameDataMan`.
 static STORY: OnceLock<(Story, u64)> = OnceLock::new();
 static RUNNING: Mutex<Option<Restart>> = Mutex::new(None);
+/// Whether the one under way was asked for a second time.
+static RETRIED: AtomicBool = AtomicBool::new(false);
 
 /// The command that shows the results of a mission, or with 1 as its first value the failure menu.
 const RESULTS: i32 = 225;
@@ -50,13 +53,31 @@ pub fn check_command(number: i32, values: &dyn Fn() -> Vec<Option<i32>>, row: im
     }
 }
 
+/// The garage's menu has opened. If a restart should have led there and did not, as the count of playthroughs
+/// shows, asks for it again, once. Returns whether it did. Only on the game's thread.
+pub fn retry() -> bool {
+    let count = STORY.get().and_then(|(_, game_data)| Process.ptr(*game_data));
+    let count = count.and_then(|g| playthrough(&Process, g));
+    let mut running = current();
+    if running.is_none_or(|r| count != Some(r.playthrough)) || RETRIED.swap(true, Relaxed) {
+        return false;
+    }
+    *running = None;
+    drop(running);
+    start("the story did not begin again on the way here")
+}
+
 /// Starts the story anew, unless that is under way. Returns whether it is now. Only on the game's
 /// thread.
 pub fn begin(why: &str) -> bool {
-    let mut running = current();
-    if running.is_some() {
+    if running() {
         return true;
     }
+    RETRIED.store(false, Relaxed);
+    start(why)
+}
+
+fn start(why: &str) -> bool {
     let Some((story, game_data)) = STORY.get() else {
         log!("ERROR: {why}, but the story stays, the function for that was not found");
         return false;
@@ -66,8 +87,7 @@ pub fn begin(why: &str) -> bool {
         return false;
     };
     log!("DEATH: {why}, playthrough {} begins again", count + 1);
-    *running = Some(Restart::new(count, Instant::now()));
-    drop(running);
+    *current() = Some(Restart::new(count, Instant::now()));
     // SAFETY: the caller vouches for the thread, and the count is that of a save.
     let begun = unsafe { story.begin() };
     if !begun {
@@ -133,9 +153,15 @@ mod tests {
         assert!(running());
         assert!(!wanted(225, Some(1), Some(5020)), "the menu stays away");
         assert_eq!(CALLED_WITH.load(SeqCst), 0, "only once");
+
+        assert!(retry(), "the count is the old one");
+        assert_eq!(CALLED_WITH.swap(0, SeqCst), FLOW);
+        assert!(!retry(), "only once");
+        assert!(running());
         assert_eq!(update(9001, 3), None);
         std::thread::sleep(std::time::Duration::from_millis(400));
         assert_eq!(update(9001, 3), Some(2), "the count to put back");
         assert!(!running());
+        assert!(!retry(), "nothing is due");
     }
 }

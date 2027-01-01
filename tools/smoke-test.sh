@@ -66,14 +66,16 @@ COMMAND 250 [1, 50900000, 1]
 COMMAND 251 [
 deaths: a lost mission starts the story anew, with +
 ERROR: a mission was lost, but the story stays, its row is not known
+ERROR: the pause menu opens as usual, the failure menu's function was not found
+RequestMenu hook: skipped
 COMMAND 225 [1, 0, 1]
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
 , 1 new, searched
-, 0 new, searched
 WANT
 # The function's first bytes are the hook's.
 grep -qE '^[0-9a-f]+ .*4156415748' "$dir/ac6-roguelike.code.txt" || { echo "MISSING: caller's code" >&2; status=1; }
+# Saved once, although it is searched for twice. Damaged leftovers of copies can turn up as well.
 [ "$(grep -cE '^marker [0-9a-f]+ 4556440000ff01ff.*ed5eed5e$' "$dir/ac6-roguelike.scripts.txt")" = 1 ] ||
     { echo "WRONG: scripts file" >&2; status=1; }
 if grep -q PANIC "$log"; then echo "PANIC in log" >&2; status=1; fi

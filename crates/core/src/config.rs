@@ -9,6 +9,8 @@ pub struct Config {
     pub debug_keys: bool,
     /// Keeps the shop, training and mission replay locked.
     pub lock_menus: bool,
+    /// Keeps the pause menu from opening during missions and arena fights.
+    pub block_pause_menu: bool,
     pub rewards: Rewards,
     pub diagnostics: Diagnostics,
 }
@@ -62,6 +64,7 @@ impl Default for Config {
         Self {
             debug_keys: true,
             lock_menus: true,
+            block_pause_menu: true,
             rewards: Rewards::default(),
             diagnostics: Diagnostics {
                 hook_grants: true,
@@ -121,6 +124,7 @@ impl Config {
             ("diagnostics", "save_scripts") => d.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
+            ("gameplay", "block_pause_menu") => self.block_pause_menu = boolean(value)?,
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
             ("rewards", "parts_per_chest") => r.parts_per_chest = number(value)?,
             ("rewards", "parts_per_loghunt_reward") => r.parts_per_loghunt_reward = number(value)?,
@@ -170,9 +174,9 @@ mod tests {
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Diagnostics]\r\nHook_Grants = off ; comment\r\npoll_interval_ms=1\nmax_flag=x\nnope\n[debug]\nlock_menus=false\n[other]\na=1",
+            "\u{feff}[Diagnostics]\r\nHook_Grants = off ; comment\r\npoll_interval_ms=1\nmax_flag=x\nnope\n[debug]\nlock_menus=false\n[gameplay]\nblock_pause_menu=no\n[other]\na=1",
         );
-        assert!(!cfg.diagnostics.hook_grants && !cfg.lock_menus);
+        assert!(!cfg.diagnostics.hook_grants && !cfg.lock_menus && !cfg.block_pause_menu);
         assert_eq!(cfg.diagnostics.poll_interval, Duration::from_millis(50));
         assert_eq!(cfg.diagnostics.max_flag, Config::default().diagnostics.max_flag);
         assert_eq!(warnings.len(), 3);

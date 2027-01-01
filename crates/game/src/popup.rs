@@ -9,6 +9,7 @@ use crate::hook;
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::pause::Opening;
 use ac6rl_core::windows::Windows;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -37,8 +38,10 @@ const WINDOW: u64 = 0x130;
 const RUN: u64 = 0x10;
 /// In a window's table of functions: closes it, with the status that its step will then have.
 const CLOSE: u64 = 0xB8;
-/// The status with which the game closes windows by itself.
+/// The status with which the game closes windows by itself, also when one cannot be opened.
 const CLOSED: u64 = 3;
+/// The status while a step is not done.
+const RUNNING: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -91,6 +94,8 @@ struct State {
 }
 
 static HOOK: OnceLock<Hook> = OnceLock::new();
+type Guard = Box<dyn Fn(u64) -> Opening + Send + Sync>;
+static GUARD: OnceLock<Guard> = OnceLock::new();
 static STATE: Mutex<State> = Mutex::new(State {
     waiting: VecDeque::new(),
     windows: Windows::new(),
@@ -147,6 +152,20 @@ pub fn waiting() -> (usize, u64) {
     (state.waiting.len(), state.windows.frame())
 }
 
+/// Has `guard` decide, on the game's thread, whether the window of a step may open. It gets the step's address.
+/// Only the first guard counts.
+pub fn guard(guard: impl Fn(u64) -> Opening + Send + Sync + 'static) {
+    let _ = GUARD.set(Box::new(guard));
+}
+
+/// What the guard says about a step. Steps with an open window go on.
+fn opening(step: u64) -> Opening {
+    let guard = GUARD.get().filter(|_| Process.ptr(step + WINDOW).is_none());
+    guard.map_or(Opening::Allow, |guard| {
+        catch_unwind(AssertUnwindSafe(|| guard(step))).unwrap_or(Opening::Allow)
+    })
+}
+
 /// Has to be called once before popups can open.
 ///
 /// # Safety
@@ -173,10 +192,22 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
     let Some(hook) = HOOK.get() else { return 0 };
     // SAFETY: the game passes a valid clock.
     let now = unsafe { clock.read() };
-    // SAFETY: the game's own arguments.
-    let result = unsafe { (hook.original)(step, status, clock, a4) };
+    let instead = match opening(step) {
+        Opening::Allow => None,
+        Opening::Refuse => Some(CLOSED),
+        Opening::Wait => Some(RUNNING),
+    };
+    let result = match instead {
+        // SAFETY: the game's own arguments.
+        None => unsafe { (hook.original)(step, status, clock, a4) },
+        Some(instead) => {
+            // SAFETY: the original would write it there, and return where that is.
+            unsafe { status.write(instead) };
+            status as u64
+        }
+    };
     if !BUSY.swap(true, Relaxed) {
-        // SAFETY: the original has just written the status.
+        // SAFETY: the status has just been written.
         let running = is_running(unsafe { status.read() });
         // First, so that a popup asked for by a job can open right away.
         for job in std::mem::take(&mut *JOBS.lock().unwrap_or_else(PoisonError::into_inner)) {
@@ -308,7 +339,6 @@ fn release(step: u64) {
 mod tests {
     use super::*;
 
-    const RUNNING: u64 = 1;
     const DONE: u64 = 2;
     /// Marks the steps of hosts, at a place that popups do not use here.
     const HOST: usize = 0x20;
@@ -453,5 +483,23 @@ mod tests {
             frame(&[&first]);
         }
         assert_eq!((events(), DESTROYED.load(Relaxed)), (vec![Event::Lost], 0));
+
+        // A guard is asked only about steps that have no window yet.
+        static ANSWER: Mutex<Opening> = Mutex::new(Opening::Refuse);
+        guard(|_| *ANSWER.lock().unwrap());
+        let status_of = |host: &[u64; 0x40]| {
+            let (mut status, mut clock) = (0, Clock { table: 0, seconds: 16 });
+            // SAFETY: as above.
+            unsafe { run_window(host.as_ptr(), &mut status, &mut clock) };
+            (status, clock.seconds)
+        };
+        let mut closed = host(&parent);
+        closed[WINDOW as usize / 8] = 0;
+        assert_eq!(status_of(&first), (RUNNING, 0), "it is open already");
+        assert_eq!(status_of(&closed), (CLOSED, 16), "the game's function did not run");
+        *ANSWER.lock().unwrap() = Opening::Wait;
+        assert_eq!(status_of(&closed), (RUNNING, 16));
+        *ANSWER.lock().unwrap() = Opening::Allow;
+        assert_eq!(status_of(&closed), (RUNNING, 0));
     }
 }

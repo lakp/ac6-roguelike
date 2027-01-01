@@ -17,6 +17,7 @@ use ac6rl_core::memory::Memory;
 use ac6rl_core::menus;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
+use ac6rl_core::pause::{ARENA, Gate, Opening};
 use ac6rl_core::pool;
 use ac6rl_core::reset::{Endings, GARAGE};
 use ac6rl_core::start::{FIRST_MISSION, NEEDLE, first_visit, has_frame, is_cleared, is_kit, needle_due, playthrough};
@@ -29,7 +30,7 @@ use ac6rl_game::hook;
 use ac6rl_game::locate::{
     self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN, Found,
     GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
-    RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
+    REQUEST_MENU, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::menu::{self, Step};
@@ -87,8 +88,6 @@ const POPUP_BYTES: usize = 0x58;
 
 /// In `GameDataMan`: the count of playthroughs, from 0.
 const PLAYTHROUGH: u64 = 0x170;
-/// Rows of arena fights in `MissionParam`.
-const ARENA: std::ops::Range<i32> = 9400..9500;
 /// Row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
@@ -110,8 +109,6 @@ const GARAGE_MENU: &str = "01_GarageTopMenu";
 /// The window with the menu that pauses a mission, and the failure menu. It is not known yet how it
 /// offers to restart.
 const MAIN_MENU: &str = "01_MainMenu";
-/// The one with the options to return to the title and to quit the game.
-const SYSTEM_MENU: &str = "02_SystemTop";
 /// The one with the results of an arena fight. It opened after every fight won so far, and after none lost.
 const ARENA_RESULTS: &str = "02_NpcArenaResult";
 /// Set when that opens.
@@ -167,9 +164,11 @@ pub fn run(config: &Config) {
     let code = Arc::new(Mutex::new(code));
     if cfg.hook_grants {
         install_hooks(&module, &found, &code);
-        if let Some(handler) = handler {
-            observe_failure_menu(&module, handler, &code);
-        }
+        observe_requests(&module, &found, &code);
+    }
+    match handler.filter(|_| cfg.hook_grants) {
+        Some(handler) => guard_menus(&module, handler, &code, config.block_pause_menu),
+        None => log!("ERROR: the pause menu opens as usual, and so does the arena's failure menu"),
     }
 
     let mut watcher = Watcher::new(config, module, found);
@@ -351,23 +350,128 @@ fn command_logger() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync
     }
 }
 
-/// Records what opens the failure menu, which is not a command in the arena.
-fn observe_failure_menu(module: &GameModule, handler: u64, code: &Arc<Mutex<CodeSaver>>) {
+/// Keeps the pause menu from opening, if that is wanted, and starts the story anew when an arena fight is
+/// lost, instead of showing the failure menu. No command opens that one in the arena.
+fn guard_menus(module: &GameModule, handler: u64, code: &Arc<Mutex<CodeSaver>>, block_pause: bool) {
+    /// In a step: the object that makes its window.
+    const MAKER: u64 = 0xA8;
+    const LOGGED: u32 = 50;
     let Some(&function) = story::results_and_menu(module, handler).get(1) else {
-        log!("failure menu hook: skipped, the function was not found");
+        log!("ERROR: the pause menu opens as usual, the failure menu's function was not found");
         return;
     };
+    let gate = Arc::new(Mutex::new(Gate::new(block_pause)));
     let record = trace_saver(module, code, "  opened by");
-    let observer = move |[_, a, b, c]: [u64; 4], callers| {
+    let asked = Arc::clone(&gate);
+    let observer = move |[_, kind, b, c]: [u64; 4], callers| {
         let row = current_row();
-        log!("FAILURE MENU asked for with [{a:x}, {b:x}, {c:x}], mission row {row:?}");
+        log!("FAILURE MENU asked for with [{kind:x}, {b:x}, {c:x}], mission row {row:?}");
         record(callers);
+        // In missions, the command was replaced already if it can be.
+        let fight = row.filter(|row| ARENA.contains(row) && kind as i32 == 1);
+        let hidden = fight.is_some_and(|row| death::begin(&format!("arena fight {row} was lost")));
+        let mut gate = asked.lock().unwrap_or_else(PoisonError::into_inner);
+        gate.failure_menu(row, hidden, Instant::now());
     };
     // SAFETY: the code for commands calls it with four whole numbers.
-    match unsafe { trace::observe(function, Box::new(observer)) } {
+    match unsafe { trace::observe::<0>(function, Box::new(observer)) } {
         Ok(()) => log!("failure menu hook: installed at +{:#x}", module.rva(function)),
-        Err(e) => log!("failure menu hook: failed, {e}"),
+        // Without it, the two menus cannot be told apart.
+        Err(e) => return log!("ERROR: the pause menu opens as usual, the failure menu hook failed, {e}"),
     }
+    let makers = maker_saver(module, code);
+    let last = Mutex::new((None, Muter::new(LOGGED)));
+    popup::guard(move |step| {
+        if movie(step) != MAIN_MENU {
+            return Opening::Allow;
+        }
+        let row = current_row();
+        let opening = gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .open(row, Instant::now());
+        // One that has to wait is asked about in each frame.
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        let again = last.0.replace((step, opening)) == Some((step, opening)) && opening == Opening::Wait;
+        if !again && last.1.check(opening) != Verdict::Skip {
+            log!("MENU {MAIN_MENU} is about to open, mission row {row:?}: {opening:?}");
+            let _ = Process
+                .ptr(step + MAKER)
+                .and_then(|m| Process.ptr(m))
+                .map(|t| makers.send(t));
+        }
+        opening
+    });
+    log!("pause menu: {}", if block_pause { "blocked" } else { "opens as usual" });
+}
+
+/// Saves the code that makes menus, on another thread. It is sent the classes of the objects that make their
+/// windows, which only the code that asks for a menu uses.
+fn maker_saver(module: &GameModule, code: &Arc<Mutex<CodeSaver>>) -> std::sync::mpsc::Sender<u64> {
+    const MOST: usize = 40;
+    let (game, code) = (module.clone(), Arc::clone(code));
+    let (classes, new_classes) = std::sync::mpsc::channel::<u64>();
+    std::thread::spawn(move || {
+        let mut seen = BTreeSet::new();
+        for table in new_classes {
+            if !game.contains(table) || !seen.insert(table) {
+                continue;
+            }
+            let makers = locate::users(&game, &[table]);
+            let callers: BTreeSet<_> = makers.iter().flat_map(|m| locate::callers(&game, *m)).collect();
+            let list = |places: &BTreeSet<u64>| {
+                let places: Vec<_> = places
+                    .iter()
+                    .take(MOST)
+                    .map(|p| format!("+{:#x}", game.rva(*p)))
+                    .collect();
+                places.join(" ")
+            };
+            log!(
+                "menu made by class +{:#x}, used at [{}], called from [{}]",
+                game.rva(table),
+                list(&makers),
+                list(&callers)
+            );
+            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            code.save_class(&game, table, 1);
+            for function in makers.into_iter().take(MOST).chain(callers.into_iter().take(MOST)) {
+                code.save(&game, function, 2);
+            }
+        }
+    });
+    classes
+}
+
+/// Records who asks for menus. For the pause menu, that should lead to where the game checks its button.
+fn observe_requests(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
+    const MOST: u32 = 60;
+    let Some(function) = known(module, found, REQUEST_MENU, REQUEST_MENU_AT) else {
+        log!("{REQUEST_MENU} hook: skipped, the function was not found with certainty");
+        return;
+    };
+    let record = trace_saver(module, code, "MENU asked for by");
+    let seen = Mutex::new((Muter::new(1), 0));
+    let observer = move |_: [u64; 4], callers: Vec<u64>| {
+        let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.1 < MOST && seen.0.check(callers.clone()) != Verdict::Skip {
+            seen.1 += 1;
+            record(callers);
+        }
+    };
+    // SAFETY: the pattern identified one place, inside the game's code, and the function has five parameters.
+    match unsafe { trace::observe::<1>(function, Box::new(observer)) } {
+        Ok(()) => log!("{REQUEST_MENU} hook: installed"),
+        Err(e) => log!("{REQUEST_MENU} hook: failed, {e}"),
+    }
+}
+
+/// One of the game's functions. `at` is where it is on 1.09.1, in case others look the same.
+fn known(module: &GameModule, found: &BTreeMap<&str, Found>, name: &str, at: u64) -> Option<u64> {
+    let found = found.get(name)?;
+    let expected = module.base + at;
+    let expected = found.targets.contains(&expected).then_some(expected);
+    found.unique().or(expected).filter(|f| module.is_code(*f))
 }
 
 /// Logs the return addresses it is sent, and saves the code there, on another thread.
@@ -636,21 +740,15 @@ fn log_fault(game: &GameModule, code: &Mutex<CodeSaver>, fault: &Fault) {
 
 /// Where `RUN_WINDOW` is on 1.09.1, in case other functions look the same.
 const RUN_WINDOW_AT: u64 = 0xD6_1AF0;
+const REQUEST_MENU_AT: u64 = 0xD8_35B0;
 /// The same for these.
 const EQUIP_AT: u64 = 0x46_E9F0;
 const REMOVE_ITEM_AT: u64 = 0x47_5150;
 
 fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
-    let expected = module.base + RUN_WINDOW_AT;
-    let run = found.get(RUN_WINDOW).and_then(|f| {
-        let known = f.targets.contains(&expected).then_some(expected);
-        f.unique().or(known)
-    });
+    let run = known(module, found, RUN_WINDOW, RUN_WINDOW_AT);
     let create = found.get(REWARD_POPUP).and_then(Found::unique);
-    let Some((run, create)) = run
-        .zip(create)
-        .filter(|(r, c)| module.is_code(*r) && module.is_code(*c))
-    else {
+    let Some((run, create)) = run.zip(create.filter(|c| module.is_code(*c))) else {
         log!("popup: not available, its functions were not found with certainty");
         return;
     };
@@ -667,7 +765,7 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
             if name == ARENA_RESULTS {
                 ARENA_RESULTS_OPENED.store(true, Relaxed);
             }
-            let wanted = name == MAIN_MENU || name == SYSTEM_MENU;
+            let wanted = name == MAIN_MENU;
             if wanted {
                 let _ = menus.send((name.clone(), window));
             }
@@ -1278,10 +1376,7 @@ impl Watcher {
 
     /// One of the game's functions. `known` is where it is on 1.09.1, in case others look the same.
     fn function(&self, name: &str, known: u64) -> Option<u64> {
-        let found = self.found.get(name)?;
-        let known = self.module.base + known;
-        let known = found.targets.contains(&known).then_some(known);
-        found.unique().or(known).filter(|f| self.module.is_code(*f))
+        self::known(&self.module, &self.found, name, known)
     }
 
     /// Hands out the parts for a mission won, if there is one to reward.
@@ -1528,6 +1623,13 @@ impl Watcher {
         self.garage_menu = true;
         self.wait_for_menu = false;
         popup::allow(true);
+        // If the player should have got here by a new start and did not, one from here may still work.
+        let retry = || {
+            death::retry();
+        };
+        if death::running() && popup::on_game_thread(Box::new(retry)).is_err() {
+            log!("ERROR: the story stays, the game's thread cannot be used");
+        }
         self.log_kept();
         self.give_reward();
         check_hooks(&self.module, "in the garage");
