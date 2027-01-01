@@ -37,12 +37,8 @@ impl Flags {
 
 #[derive(Clone, Copy, Debug)]
 enum State {
-    /// Since when, if it was open before.
-    Closed(Option<Instant>),
-    Asked {
-        since: Instant,
-        last: Option<Instant>,
-    },
+    Closed,
+    Asked { since: Instant, last: Option<Instant> },
     Open(Instant),
 }
 
@@ -68,20 +64,16 @@ pub struct PhotoMode(State);
 impl PhotoMode {
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
-        Self(State::Closed(None))
+        Self(State::Closed)
     }
 
     /// The pause button was pressed. Returns whether photo mode is to open, and `update` is to be called from now on.
     pub fn press(&mut self, now: Instant) -> bool {
-        /// The press that closes photo mode can reach the pause menu too, and must not open it again.
-        const REST: Duration = Duration::from_millis(400);
-        match self.0 {
-            State::Closed(since) if since.is_none_or(|s| now.duration_since(s) >= REST) => {
-                self.0 = State::Asked { since: now, last: None };
-                true
-            }
-            _ => false,
+        if !matches!(self.0, State::Closed) {
+            return false;
         }
+        self.0 = State::Asked { since: now, last: None };
+        true
     }
 
     /// `open` tells whether photo mode is open now.
@@ -96,7 +88,7 @@ impl PhotoMode {
                 Step::Opened(now.duration_since(since))
             }
             State::Asked { since, .. } if now.duration_since(since) >= PATIENCE => {
-                self.0 = State::Closed(None);
+                self.0 = State::Closed;
                 Step::Refused
             }
             State::Asked { last: Some(last), .. } if now.duration_since(last) < INTERVAL => Step::Wait,
@@ -105,10 +97,10 @@ impl PhotoMode {
                 Step::Ask
             }
             State::Open(since) if !open => {
-                self.0 = State::Closed(Some(now));
+                self.0 = State::Closed;
                 Step::Closed(now.duration_since(since))
             }
-            State::Open(_) | State::Closed(_) => Step::Wait,
+            State::Open(_) | State::Closed => Step::Wait,
         }
     }
 }
@@ -152,8 +144,7 @@ mod tests {
         assert_eq!(photo.update(true, at(5000)), Step::Wait);
         assert!(!photo.press(at(5000)));
         assert_eq!(photo.update(false, at(5166)), Step::Closed(ms(5000)));
-        assert!(!photo.press(at(5180)), "the same press closed it");
-        assert!(photo.press(at(5600)));
+        assert!(photo.press(at(5180)), "another button closes it");
     }
 
     #[test]

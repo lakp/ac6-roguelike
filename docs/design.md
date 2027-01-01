@@ -372,8 +372,7 @@ What came of it:
 - In the test of 0.15.1 it opened 6 to 9 ms after the button, in a mission and in arena fights, and closed without trouble. Winning
   and losing worked as usual afterwards.
 - If photo mode is not open after 150 ms, the mod asks again, up to 600 ms after the button. Then it gives up and clears the flag.
-  For 400 ms after photo mode closes the mod does not open it again, in case the same press reaches the pause menu. No press
-  did so within 150 ms in the test, but four came in the rest of that time and were ignored, so this can be shorter.
+  Another button closes photo mode, so the pause button works again at once.
 
 ## Losing in the arena (0.15.0)
 
