@@ -161,7 +161,8 @@ fn skip(repository: Option<u64>, waits: &[Wait]) {
     }
 }
 
-fn set_flag(manager: u64, flag: u32, on: bool) -> bool {
+/// Returns whether it could be set.
+pub fn set_flag(manager: u64, flag: u32, on: bool) -> bool {
     let Some((address, mask)) = flags::locate(&Process, manager, flag) else {
         return false;
     };

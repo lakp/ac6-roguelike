@@ -408,11 +408,21 @@ game is closed before that, they stay.
 (`f322() > 1`), because the player should still have it. If the flag comes on there and the player does not have it, the
 mod gives it, with the large popup.
 
-## The full wipe (planned, `wipe_ng_plus_progress`)
+## The full wipe (`wipe_ng_plus_progress`)
+
+Built in 0.16.0, not yet tried in the game: chests, the playthrough count, and the flags for endings seen (6000 to 6002), arena ranks,
+Loghunt ranks and arena rewards. Still to come in 0.16.1: the arena record, OST chips, OS tuning and the Loghunt count.
+
+- **When:** 0.3 s after the player's arrival in the garage, in place of putting the playthrough count back. The garage's state
+  machine starts about 0.5 s later.
+- **Flags that come back:** the garage turns on a flag whose rank or opponent was reached before, as the game still has the
+  record. Until the next mission begins, the mod gives no reward for such a flag.
+- **Recording:** every 2 s, what changes in the objects from +0x38 to +0xa0 of `GameDataMan` and all they lead to (`PROGRESS` in the log).
+  F9 logs all of it. The code of +0x47d900 and of the functions that use `GameDataMan` is saved too.
 
 - **Chests:** `ItemLotParam` has a flag for each pickup, which comes on when it is taken: 206 flags from 4000 to 4487, and 12 of
   tests and missions. The story's restart leaves them on. Seen so far: 4470 to 4473 (parts), 4166 and 4196 (archive data).
-- **Flags that also stay on:** arena 6050 to 6056, Loghunt 6401 to 6403, arena rewards 6447. 2040, 6200 to 6260, 6462, 65xx and
+- **Flags that also stay on:** arena 6050 to 6056, Loghunt 6401 to 6403, arena rewards 6447, an ending 6000. 2040, 6200 to 6260, 6462, 65xx and
   66xx stay too; what they are for is not known.
 - **Playthroughs:** `GameDataMan` +0x170. **COAM** is left alone.
 - **OST chips:** `UnlockParam_OsPoint` ties them to opponents by row of `ArenaParam`, and `OsReinforcePoint` says how many each

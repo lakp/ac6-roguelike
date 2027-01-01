@@ -54,6 +54,9 @@ to have it. Quitting or restarting then costs nothing.
 Failing a mission or losing an arena fight starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
 failure menu. Back up your save before you try it.
 
+With `wipe_ng_plus_progress = true`, this also closes all chests again, goes back to the first playthrough, and clears the endings seen, arena ranks
+and Loghunt rewards. It cannot be undone. Arena wins, OST chips, OS Tuning and Loghunt progress are still kept: that part is not finished.
+
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups, photo mode instead of the pause menu, and the reset after a
 lost arena fight need that setting.
 
@@ -61,7 +64,7 @@ The build also saves these files next to the log. All contain parts of the game,
 
 - `ac6-roguelike.scripts.txt`: the scripts of each mission you play, saved 10 seconds after it loads.
 - `ac6-roguelike.machines.txt`: the state machines that run each mission you play.
-- `ac6-roguelike.code.txt`: the machine code of functions that add items, show menus or reset the player.
+- `ac6-roguelike.code.txt`: the machine code of functions that add items, show menus, or change or reset what a save holds.
 - `ac6-roguelike.menus.txt`: how the failure menu is put together, and the pause menu if it is not blocked.
 
 ## Building

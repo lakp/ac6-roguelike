@@ -11,7 +11,7 @@ dir=$(mktemp -d)
 clean=(env -i HOME="$HOME" PATH="$PATH" WINEPREFIX="$dir/prefix" WINEDEBUG=-all)
 trap '"${clean[@]}" wineserver -k 2>/dev/null || true; rm -rf "$dir"' EXIT
 cp "target/$target/release/"{ac6_roguelike.dll,smoke-host.exe} "$dir"
-printf '[rewards]\nparts_per_chest=7\nparts_per_loghunt_reward=3\nweapon_odds=0\ninternal_odds=0\n[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
+printf '[gameplay]\nwipe_ng_plus_progress=true\n[rewards]\nparts_per_chest=7\nparts_per_loghunt_reward=3\nweapon_odds=0\ninternal_odds=0\n[diagnostics]\npoll_interval_ms=50\nstartup_delay_ms=0\nwindow_timeout_ms=0\n' > "$dir/ac6-roguelike.ini"
 (cd "$dir" && "${clean[@]}" timeout 90 xvfb-run -a wine smoke-host.exe)
 
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="${clean[*]} wine" cargo test -q -p ac6-roguelike -p ac6rl-game --target "$target"
@@ -70,6 +70,8 @@ ERROR: the pause menu opens as usual, the failure menu's function was not found
 RequestMenu hook: skipped
 ERROR: photo mode does not open instead of the pause menu, its flag was not found
 COMMAND 225 [1, 0, 1]
+a death also resets chests and progress (wipe_ng_plus_progress): true
+PROGRESS +0x40: no class, 0 pieces
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +
 , 1 new, searched

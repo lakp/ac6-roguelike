@@ -1,4 +1,4 @@
-//! Ends a run: the story starts anew, as after an ending, but the count of playthroughs stays.
+//! Ends a run: the story starts anew, as after an ending, and the count of playthroughs is put back.
 
 use crate::log;
 use ac6rl_core::memory::Memory;
@@ -86,7 +86,7 @@ fn start(why: &str) -> bool {
         log!("ERROR: {why}, but the story stays, the count of playthroughs cannot be read");
         return false;
     };
-    log!("DEATH: {why}, playthrough {} begins again", count + 1);
+    log!("DEATH: {why} in playthrough {}, the story begins again", count + 1);
     *current() = Some(Restart::new(count, Instant::now()));
     // SAFETY: the caller vouches for the thread, and the count is that of a save.
     let begun = unsafe { story.begin() };

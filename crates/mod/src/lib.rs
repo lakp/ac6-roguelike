@@ -7,8 +7,10 @@ mod diagnostics;
 mod dismiss;
 mod log;
 mod photo;
+mod progress;
 mod rewards;
 mod start;
+mod wipe;
 
 use ac6rl_core::config::Config;
 use std::ffi::c_void;

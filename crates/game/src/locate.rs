@@ -44,6 +44,8 @@ pub const REQUEST_MENU: &str = "RequestMenu";
 pub const START_PHOTO: &str = "StartPhotoMode";
 pub const SET_HEALTH: &str = "SetHealth";
 pub const NEW_GAME: &str = "NewGame";
+/// Clears everything a save holds besides the player: arena, Loghunt and so on.
+pub const CLEAR_PROGRESS: &str = "ClearProgress";
 pub const RESET_PLAYER: &str = "ResetPlayer";
 /// Puts a part in a slot of the AC, or nothing.
 pub const EQUIP: &str = "EquipPart";
@@ -164,6 +166,12 @@ const SITES: &[Site] = &[
         pattern: "48 83 EC 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C9 75 2E \
                   48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C8 4C 8D 05 ?? ?? ?? ?? BA B4 00 00 00 \
                   48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 74 3F",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: CLEAR_PROGRESS,
+        pattern: "48 83 EC 28 48 8B 05 ?? ?? ?? ?? 48 8B 08 48 85 C9 74 05 E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? \
+                  48 85 C9 74 05 E8 ?? ?? ?? ?? 48 8D 4C 24 30 E8",
         resolve: Resolve::At(0),
     },
     Site {

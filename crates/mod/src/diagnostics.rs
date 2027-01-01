@@ -5,8 +5,10 @@ use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
 use crate::photo;
+use crate::progress::Recorder;
 use crate::rewards::{self, Giver};
 use crate::start::{self, Reset};
+use crate::wipe;
 use ac6rl_core::catalogue;
 use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::esd;
@@ -24,14 +26,15 @@ use ac6rl_core::pool;
 use ac6rl_core::reset::{Endings, GARAGE};
 use ac6rl_core::start::{FIRST_MISSION, NEEDLE, first_visit, has_frame, is_cleared, is_kit, needle_due, playthrough};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
+use ac6rl_core::wipe as wiped;
 use ac6rl_game::capture::Capture;
 use ac6rl_game::commands;
 use ac6rl_game::crash::{self, Fault};
 use ac6rl_game::grants::{self, Call, Layer};
 use ac6rl_game::hook;
 use ac6rl_game::locate::{
-    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN, Found,
-    GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
+    self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CLEAR_PROGRESS, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN,
+    Found, GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
     REQUEST_MENU, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
@@ -94,8 +97,9 @@ const PLAYTHROUGH: u64 = 0x170;
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
 /// what a reward's popup needs, the game's own way back to a new game, how it decides which Loghunt
-/// rewards to give, and how it opens photo mode.
-const CODE_WANTED: [(&str, u32); 10] = [
+/// rewards to give, how it opens photo mode, and how it clears the progress of a save.
+const CODE_WANTED: [(&str, u32); 11] = [
+    (CLEAR_PROGRESS, 4),
     (START_PHOTO, 1),
     (GIVE_FIXED, 1),
     (REWARD_POPUP, 3),
@@ -179,6 +183,10 @@ pub fn run(config: &Config) {
         None => log!("ERROR: the pause menu opens as usual, and so does the arena's failure menu"),
     }
 
+    log!(
+        "a death also resets chests and progress (wipe_ng_plus_progress): {}",
+        config.wipe_ng_plus_progress
+    );
     let mut watcher = Watcher::new(config, module, found);
     watcher.code_to_save = handler.zip(story).map(|(handler, story)| (handler, story, code));
     let mut award = Hotkey::new(VK_F1);
@@ -227,6 +235,7 @@ pub fn run(config: &Config) {
             watcher.word_muter.reset();
             watcher.flow_muter.reset();
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.log_state()));
+            let _ = catch_unwind(AssertUnwindSafe(|| watcher.log_progress()));
             watcher.save_scripts("marker");
         }
     }
@@ -627,8 +636,15 @@ impl CodeSaver {
 }
 
 /// Saves the code for what is still unknown about deaths: how the menus that pause a mission or follow
-/// a loss are made, and what goes back to the garage. Takes seconds, so this runs on its own thread.
-fn save_menu_code(module: GameModule, handler: u64, story: Story, slots: [Option<u64>; 2], code: &Mutex<CodeSaver>) {
+/// a loss are made, what goes back to the garage, and what changes the progress of a save. Takes seconds, so this runs on its own thread.
+fn save_menu_code(
+    module: GameModule,
+    handler: u64,
+    story: Story,
+    slots: [Option<u64>; 2],
+    game_data: &[u64],
+    code: &Mutex<CodeSaver>,
+) {
     let started = Instant::now();
     let save = |why: &str, functions: Vec<u64>, depth: u32| {
         let saved = functions.iter().map(|f| {
@@ -678,6 +694,9 @@ fn save_menu_code(module: GameModule, handler: u64, story: Story, slots: [Option
     // One of these sets the flag that opens it.
     let users = photo::slot().map(|slot| locate::users(&module, &[slot]));
     save("photo mode", users.into_iter().flatten().take(MOST).collect(), 0);
+    // Among them is what an arena fight won and bought OS tuning change.
+    let users = locate::users(&module, game_data);
+    save("what a save holds", users.into_iter().take(5 * MOST).collect(), 1);
     if let Some(table) = story
         .flow()
         .and_then(|f| Process.ptr(f))
@@ -1076,6 +1095,10 @@ struct Watcher {
     owed: Vec<Reward>,
     rewards: Rewards,
     lock_menus: bool,
+    wipe_progress: bool,
+    /// Whether that was done and no mission has begun since.
+    wiped: bool,
+    recorder: Recorder,
     endings: Endings,
     /// Whether the parts are to be reset in the garage.
     reset_due: bool,
@@ -1098,6 +1121,7 @@ impl Watcher {
     fn new(config: &Config, module: GameModule, found: BTreeMap<&'static str, Found>) -> Self {
         let cfg = &config.diagnostics;
         Self {
+            recorder: Recorder::new(module.clone(), cfg.mute_after),
             module,
             found,
             max_flag: cfg.max_flag,
@@ -1121,6 +1145,8 @@ impl Watcher {
             owed: Vec::new(),
             rewards: config.rewards,
             lock_menus: config.lock_menus,
+            wipe_progress: config.wipe_ng_plus_progress,
+            wiped: false,
             endings: Endings::default(),
             reset_due: false,
             wait_for_menu: false,
@@ -1144,6 +1170,10 @@ impl Watcher {
         self.poll_inventory();
         self.poll_words();
         self.poll_mission();
+        // Following a restart must not wait for it.
+        if let Some(game_data) = self.game_data_man().filter(|_| !death::running()) {
+            self.recorder.poll(game_data);
+        }
         if !self.params_logged {
             self.params_logged = self.log_params().is_some();
             if self.params_logged {
@@ -1259,16 +1289,36 @@ impl Watcher {
             }
             return;
         };
-        // SAFETY: the count that the game itself had there.
-        let written = unsafe { Process.write(game_data + PLAYTHROUGH, &old.to_le_bytes()) };
+        let new = if self.wipe_progress { 0 } else { old };
+        // SAFETY: the count that the game itself had there, or that of a new game.
+        let written = unsafe { Process.write(game_data + PLAYTHROUGH, &new.to_le_bytes()) };
         match written {
-            true => log!("DEATH: the story has begun again, playthrough count {count} -> {old}"),
+            true => log!("DEATH: the story has begun again, playthrough count {old} -> {count} -> {new}"),
             false => log!("ERROR: the playthrough count stays at {count}"),
+        }
+        if self.wipe_progress {
+            self.wipe();
         }
         self.garage = None;
         self.garage_menu = false;
         self.wait_for_menu = true;
         self.reset_soon();
+    }
+
+    /// Resets what the story's new start has left. The garage's state machine has not begun yet.
+    fn wipe(&mut self) {
+        let Some(manager) = self.event_flag_man() else {
+            log!("ERROR: chests and progress stay, the flags were not found");
+            return;
+        };
+        match self.tables().and_then(|t| wiped::chests(&Process, &t)) {
+            Some(chests) => wipe::turn_off(manager, "chests", &chests),
+            None => log!("ERROR: chests stay as they are, their table was not found"),
+        }
+        wipe::turn_off(manager, "arena, Loghunt and endings", &wiped::progress());
+        // These can all be earned again.
+        rewards::forget_save();
+        self.wiped = true;
     }
 
     fn note_before(&mut self) {
@@ -1455,6 +1505,7 @@ impl Watcher {
         };
         if self.mission != Some(now) {
             let before = self.mission.replace(now);
+            self.wiped &= now == GARAGE;
             let results = ARENA_RESULTS_OPENED.swap(false, Relaxed);
             if let Some(fight) = before.filter(|row| ARENA.contains(row)) {
                 log!("ARENA: fight {fight} ended, now in row {now}, its results were shown: {results}");
@@ -1582,7 +1633,12 @@ impl Watcher {
             && let Some((handler, story, code)) = self.code_to_save.take()
         {
             let module = self.module.clone();
-            std::thread::spawn(move || save_menu_code(module, handler, story, slots, &code));
+            let game_data = self
+                .found
+                .get(GAME_DATA_MAN)
+                .map(|f| f.targets.clone())
+                .unwrap_or_default();
+            std::thread::spawn(move || save_menu_code(module, handler, story, slots, &game_data, &code));
         }
         log!("--- singletons: {} known", now.len());
         for (name, slot) in now.iter().filter(|(n, _)| !self.singletons.contains_key(*n)) {
@@ -1633,7 +1689,15 @@ impl Watcher {
             rewards::take_unshown();
         }
         if let Some(old) = &self.flags {
-            self.owed.extend(rewards::without_results(old, &now));
+            let owed = rewards::without_results(old, &now);
+            // So far the game still knows what was reached before a wipe, and turns these flags on again.
+            match self.wiped && !owed.is_empty() {
+                true => log!(
+                    "WIPE: {} reward(s) came back with their flags, they are not given",
+                    owed.len()
+                ),
+                false => self.owed.extend(owed),
+            }
             if self.is_first_playthrough() && first_visit(old, &now) {
                 start::first_visit();
             }
@@ -1747,6 +1811,12 @@ impl Watcher {
         }
     }
 
+    fn log_progress(&mut self) {
+        if let Some(game_data) = self.game_data_man() {
+            self.recorder.log_all(game_data);
+        }
+    }
+
     fn log_state(&self) {
         match &self.flags {
             Some(f) => log_flags(f),
@@ -1800,6 +1870,10 @@ impl Watcher {
                 rewards::set_sources(sources);
             }
             None => log!("ERROR: the conditions for Loghunt and arena rewards were not found, they may come twice"),
+        }
+        match wiped::chests(&Process, &tables) {
+            Some(chests) => log!("  {} flags of chests: {}", chests.len(), ranges(&chests)),
+            None => log!("ERROR: the flags of chests were not found"),
         }
         for (id, at) in rows("CharaInitParam") {
             // Starter AC, and the row that lists the C3 frame.
