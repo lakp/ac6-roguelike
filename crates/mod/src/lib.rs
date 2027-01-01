@@ -6,6 +6,7 @@ mod debug;
 mod diagnostics;
 mod dismiss;
 mod log;
+mod photo;
 mod rewards;
 mod start;
 

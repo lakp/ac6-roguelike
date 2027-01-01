@@ -16,6 +16,8 @@ pub enum Opening {
     Allow,
     /// The game is told that it was closed.
     Refuse,
+    /// The same, and photo mode is to open in its place.
+    Photo,
     /// It does not open yet.
     Wait,
 }
@@ -75,7 +77,7 @@ impl Gate {
             }
         }
         match row {
-            Some(row) if self.block_pause && blocked(row) => Opening::Refuse,
+            Some(row) if self.block_pause && blocked(row) => Opening::Photo,
             _ => Opening::Allow,
         }
     }
@@ -107,7 +109,7 @@ mod tests {
             Some(-1),
             None,
         ];
-        let expected = [Refuse, Refuse, Allow, Allow, Allow, Allow, Allow];
+        let expected = [Photo, Photo, Allow, Allow, Allow, Allow, Allow];
         assert_eq!(rows.map(|row| gate.open(row, now)), expected);
         let mut gate = Gate::new(false);
         assert_eq!(rows.map(|row| gate.open(row, now)), [Allow; 7]);
@@ -119,11 +121,11 @@ mod tests {
         let mut gate = Gate::new(true);
         gate.failure_menu(MISSION, false, now);
         assert_eq!(gate.open(MISSION, now), Allow);
-        assert_eq!(gate.open(MISSION, now), Refuse, "that is the pause menu");
+        assert_eq!(gate.open(MISSION, now), Photo, "that is the pause menu");
         gate.failure_menu(MISSION, false, now);
-        assert_eq!(gate.open(Some(5030), now), Refuse, "it never opened");
+        assert_eq!(gate.open(Some(5030), now), Photo, "it never opened");
         gate.failure_menu(MISSION, false, now);
-        assert_eq!(gate.open(MISSION, now + Duration::from_secs(60)), Refuse, "long ago");
+        assert_eq!(gate.open(MISSION, now + Duration::from_secs(60)), Photo, "long ago");
     }
 
     #[test]
@@ -137,10 +139,10 @@ mod tests {
             let mut left = gate;
             assert_eq!(left.open(Some(9001), now + Duration::from_secs(5)), Refuse);
             let next = left.open(MISSION, now + Duration::from_secs(6));
-            assert_eq!(next, if block_pause { Refuse } else { Allow }, "that is the pause menu");
+            assert_eq!(next, if block_pause { Photo } else { Allow }, "that is the pause menu");
             let mut unseen = gate;
             let next = unseen.open(MISSION, now + Duration::from_secs(60));
-            assert_eq!(next, if block_pause { Refuse } else { Allow }, "it went with the fight");
+            assert_eq!(next, if block_pause { Photo } else { Allow }, "it went with the fight");
             assert_eq!(
                 gate.open(FIGHT, now + Duration::from_secs(9)),
                 Allow,

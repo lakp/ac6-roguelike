@@ -127,7 +127,7 @@ pub fn allow(allowed: bool) {
 }
 
 /// Runs `job` on the game's own thread, right after a window has run. There it cannot get in the way
-/// of the game's own work. Returns the job if windows are not being followed.
+/// of the game's own work. A job can add another, which then runs after the next window. Returns the job if windows are not being followed.
 pub fn on_game_thread(job: Job) -> Result<(), Job> {
     if HOOK.get().is_none() {
         return Err(job);
@@ -194,7 +194,7 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
     let now = unsafe { clock.read() };
     let instead = match opening(step) {
         Opening::Allow => None,
-        Opening::Refuse => Some(CLOSED),
+        Opening::Refuse | Opening::Photo => Some(CLOSED),
         Opening::Wait => Some(RUNNING),
     };
     let result = match instead {
@@ -210,7 +210,9 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
         // SAFETY: the status has just been written.
         let running = is_running(unsafe { status.read() });
         // First, so that a popup asked for by a job can open right away.
-        for job in std::mem::take(&mut *JOBS.lock().unwrap_or_else(PoisonError::into_inner)) {
+        // Not in the loop's head, where the lock would be held while a job adds another.
+        let jobs = std::mem::take(&mut *JOBS.lock().unwrap_or_else(PoisonError::into_inner));
+        for job in jobs {
             let _ = catch_unwind(AssertUnwindSafe(job));
         }
         let _ = catch_unwind(AssertUnwindSafe(|| hook.frame(step, running, now)));
@@ -444,6 +446,14 @@ mod tests {
             .collect();
         assert_eq!(windows, [first.as_ptr() as u64, second.as_ptr() as u64]);
         assert_eq!((waiting().0, current()), (1, None));
+
+        static AGAIN: AtomicU64 = AtomicU64::new(0);
+        let again = || {
+            let _ = on_game_thread(Box::new(|| _ = AGAIN.fetch_add(1, Relaxed)));
+        };
+        assert!(on_game_thread(Box::new(again)).is_ok());
+        frame(&both);
+        assert_eq!(AGAIN.load(Relaxed), 1, "a job can add another");
 
         allow(true);
         announce(ItemId(404));

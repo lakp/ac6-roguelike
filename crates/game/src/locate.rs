@@ -3,6 +3,7 @@
 use crate::capture::bounds;
 use crate::module::GameModule;
 use ac6rl_core::pattern::{Pattern, relative_target};
+use ac6rl_core::photo;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +40,8 @@ pub const CREATE_STEP: &str = "CreateMenuStep";
 pub const RUN_WINDOW: &str = "RunWindow";
 /// Puts a menu in line to be opened.
 pub const REQUEST_MENU: &str = "RequestMenu";
+/// Where the game looks at the flag that asks for photo mode.
+pub const START_PHOTO: &str = "StartPhotoMode";
 pub const SET_HEALTH: &str = "SetHealth";
 pub const NEW_GAME: &str = "NewGame";
 pub const RESET_PLAYER: &str = "ResetPlayer";
@@ -143,6 +146,11 @@ const SITES: &[Site] = &[
         name: REQUEST_MENU,
         pattern: "4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 56 41 57 48 81 EC A0 00 00 00 48 C7 44 24 40 FE FF FF FF \
                   48 89 9C 24 D0 00 00 00 4D 8B F1 49 8B D8 48 8B F2 48 8B E9 45 33 FF 44 89 7C 24 30 48 8B 0D",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: START_PHOTO,
+        pattern: photo::START,
         resolve: Resolve::At(0),
     },
     // Just before the call, the new AP is worked out. That part is from The Grand Archives' table.

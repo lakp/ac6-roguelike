@@ -68,6 +68,7 @@ deaths: a lost mission starts the story anew, with +
 ERROR: a mission was lost, but the story stays, its row is not known
 ERROR: the pause menu opens as usual, the failure menu's function was not found
 RequestMenu hook: skipped
+ERROR: photo mode does not open instead of the pause menu, its flag was not found
 COMMAND 225 [1, 0, 1]
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +

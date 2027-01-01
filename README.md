@@ -48,13 +48,13 @@ disable_arxan = true
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
 
-The pause menu does not open during missions and arena fights, except in Illegal Entry. Set `block_pause_menu = false`
+During missions and arena fights, the pause button opens photo mode instead of the pause menu, except in Illegal Entry. Set `block_pause_menu = false`
 to have it. Quitting or restarting then costs nothing.
 
 Failing a mission or losing an arena fight starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
 failure menu. Back up your save before you try it.
 
-If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups, the blocked pause menu and the reset after a
+If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups, photo mode instead of the pause menu, and the reset after a
 lost arena fight need that setting.
 
 The build also saves these files next to the log. All contain parts of the game, so do not commit or publish them:

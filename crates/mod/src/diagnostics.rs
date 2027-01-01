@@ -4,6 +4,7 @@ use crate::death;
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
+use crate::photo;
 use crate::rewards::{self, Giver};
 use crate::start::{self, Reset};
 use ac6rl_core::catalogue;
@@ -18,6 +19,7 @@ use ac6rl_core::menus;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pause::{ARENA, Gate, Opening};
+use ac6rl_core::photo::{Flags as PhotoFlags, START_BYTES};
 use ac6rl_core::pool;
 use ac6rl_core::reset::{Endings, GARAGE};
 use ac6rl_core::start::{FIRST_MISSION, NEEDLE, first_visit, has_frame, is_cleared, is_kit, needle_due, playthrough};
@@ -30,7 +32,7 @@ use ac6rl_game::hook;
 use ac6rl_game::locate::{
     self, ADD_FROM_CHEST, ADD_ITEM, ANNOUNCE_ITEM, CREATE_STEP, EMPTY_CHEST, EQUIP, EVENT_FLAG_MAN, Found,
     GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, NEW_ENTRY, NEW_GAME, REMOVE_ITEM,
-    REQUEST_MENU, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH,
+    REQUEST_MENU, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::menu::{self, Step};
@@ -91,9 +93,10 @@ const PLAYTHROUGH: u64 = 0x170;
 /// Row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
-/// what a reward's popup needs, the game's own way back to a new game, and how it decides which
-/// Loghunt rewards to give.
-const CODE_WANTED: [(&str, u32); 9] = [
+/// what a reward's popup needs, the game's own way back to a new game, how it decides which Loghunt
+/// rewards to give, and how it opens photo mode.
+const CODE_WANTED: [(&str, u32); 10] = [
+    (START_PHOTO, 1),
     (GIVE_FIXED, 1),
     (REWARD_POPUP, 3),
     (RUN_WINDOW, 1),
@@ -167,7 +170,12 @@ pub fn run(config: &Config) {
         observe_requests(&module, &found, &code);
     }
     match handler.filter(|_| cfg.hook_grants) {
-        Some(handler) => guard_menus(&module, handler, &code, config.block_pause_menu),
+        Some(handler) => {
+            if config.block_pause_menu {
+                prepare_photo(&found);
+            }
+            guard_menus(&module, handler, &code, config.block_pause_menu);
+        }
         None => log!("ERROR: the pause menu opens as usual, and so does the arena's failure menu"),
     }
 
@@ -350,6 +358,19 @@ fn command_logger() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync
     }
 }
 
+/// Finds what opens photo mode, which takes the place of the pause menu.
+fn prepare_photo(found: &BTreeMap<&str, Found>) {
+    let code = found.get(START_PHOTO).and_then(Found::unique);
+    let flags = code.and_then(|at| PhotoFlags::read(&Process.bytes(at, START_BYTES)?));
+    match flags {
+        Some(flags) => {
+            log!("photo mode: opens instead of the pause menu, with {flags:x?}");
+            photo::prepare(flags);
+        }
+        None => log!("ERROR: photo mode does not open instead of the pause menu, its flag was not found"),
+    }
+}
+
 /// Keeps the pause menu from opening, if that is wanted, and starts the story anew when an arena fight is
 /// lost, instead of showing the failure menu. No command opens that one in the arena.
 fn guard_menus(module: &GameModule, handler: u64, code: &Arc<Mutex<CodeSaver>>, block_pause: bool) {
@@ -399,6 +420,10 @@ fn guard_menus(module: &GameModule, handler: u64, code: &Arc<Mutex<CodeSaver>>, 
                 .ptr(step + MAKER)
                 .and_then(|m| Process.ptr(m))
                 .map(|t| makers.send(t));
+        }
+        // Nothing is to hold up the way to the garage.
+        if opening == Opening::Photo && !death::running() {
+            photo::open();
         }
         opening
     });
@@ -650,6 +675,9 @@ fn save_menu_code(module: GameModule, handler: u64, story: Story, slots: [Option
     let users = locate::users(&module, &slots);
     save("the mission's state", users.into_iter().take(2 * MOST).collect(), 0);
     save("the commands", vec![handler], 1);
+    // One of these sets the flag that opens it.
+    let users = photo::slot().map(|slot| locate::users(&module, &[slot]));
+    save("photo mode", users.into_iter().flatten().take(MOST).collect(), 0);
     if let Some(table) = story
         .flow()
         .and_then(|f| Process.ptr(f))

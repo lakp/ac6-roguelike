@@ -36,7 +36,7 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
 
 - **Pause menu** (built in 0.15.0)**:** does not open during missions and arena fights, unless `block_pause_menu` is off. It
-  is on by default. In Illegal Entry, where nothing is at stake, the menu opens. The menu itself stays as it is.
+  is on by default. Since 0.15.1, photo mode opens in its place, if the game allows it at that moment. In Illegal Entry, where nothing is at stake, the menu opens. The menu itself stays as it is.
 - **Debug keys:** F1 awards a random part; F2 completes the current mission; F3 makes enemies weak; F4 resets the parts.
 
 Assumed, not confirmed: failing the opening mission restarts it.
@@ -359,10 +359,19 @@ What came of it:
 - Every window is opened by the function that runs its step (+0xd61af0), in its first frame. The step has the window's name at
   +0x60 and the window at +0x130. If there is no window after that, the step ends with status 3, as if it had been closed.
 - So 0.15.0 ends a step of this name before it opens, unless +0xdc1e40 was called just before. Whether whoever asked for the
-  menu takes that well, and whether the mission goes on, is for a test to show.
-- It would be better if the game ignored the button. Elden Ring has a switch for that on the player's character, set by some
-  animations. To find where this game looks at the button, 0.15.0 records who calls +0xd835b0, which puts menus in line to be
-  opened (MENU asked for by), and the code that uses the class of the object that makes the window (step +0xa8).
+  menu did not mind in the test: a sound plays, and the mission or fight goes on.
+- The menu is asked for by +0xd83d70, which runs once per frame, when the number at +0xd0 of the object at +0x4e15530 is 7.
+  It sets that number back to 0. What sets it to 7 is not recorded.
+
+## Photo mode instead of the pause menu (0.15.1)
+
+- `CSPhotoModeMan` is updated once per frame by +0xa54230. If photo mode is not open (+0x10) and the flag at +0x418 is set, that
+  asks +0xa54dc0 whether it can open, and calls +0xa53da0 to open it. Then it clears the flag. Both offsets are read from this code.
+- The window (`02_PhotoMode`) has the same parent as the pause menu and not the pause menu itself, so it should not need that menu.
+- Each time the pause menu is refused, the mod sets the flag to 1. What the game itself sets it to is not recorded, and +0xa54dc0
+  gets that value. So 0.15.1 saves the code that uses `CSPhotoModeMan`.
+- If photo mode is not open after 150 ms, the mod asks again, up to 600 ms after the button. Then it gives up and clears the flag.
+  For 400 ms after photo mode closes the mod does not open it again, in case the same press reaches the pause menu.
 
 ## Losing in the arena (0.15.0)
 
@@ -398,7 +407,7 @@ mod gives it, with the large popup.
 
 ## Open questions
 
-- Does a mission go on as usual if the pause menu is kept from opening?
+- Does photo mode open and close without the pause menu, and in arena fights?
 - Can the results be skipped on the way to a new start?
 - What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?
