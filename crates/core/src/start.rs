@@ -1,5 +1,5 @@
 //! The start of a new game: the JAILBREAK frame, and one random weapon on the first visit to the
-//! garage.
+//! garage. The same parts are what the player goes back to when they are reset.
 
 use crate::catalogue;
 use crate::flags::Snapshot;
@@ -34,6 +34,14 @@ fn kit() -> BTreeSet<ItemId> {
         .iter()
         .filter_map(|(_, kind, part)| Some(ItemId::from_lot(*kind, (*part)?)));
     parts.collect()
+}
+
+/// The kit without its weapons, which the player always has.
+pub fn gear() -> impl Iterator<Item = ItemId> {
+    let parts = KIT
+        .iter()
+        .filter_map(|(_, kind, part)| Some(ItemId::from_lot(*kind, (*part)?)));
+    parts.filter(|p| p.category() != Category::Weapon)
 }
 
 /// Whether the player owns the parts of a new game and nothing else.
@@ -116,24 +124,38 @@ pub fn playthrough(mem: &impl Memory, game_data_man: u64) -> Option<i32> {
     mem.i32(game_data_man + 0x170)
 }
 
-/// A weapon in the inventory.
+/// VE-60SNA for the right side.
+pub const NEEDLE: ItemId = ItemId::from_lot(0, 30_270_000);
+
+/// Whether the story has just come to where the game gives VE-60SNA, between two moments of the same
+/// game. From the second playthrough on it gives nothing, as the player should still have it.
+pub fn needle_due(old: &Snapshot, now: &Snapshot) -> bool {
+    const GIVEN: u32 = 3466;
+    old.is_set(crate::loghunt::MISSION_MENU) && !old.is_set(GIVEN) && now.is_set(GIVEN)
+}
+
+/// A part in the inventory.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Weapon {
+pub struct Part {
     pub item: ItemId,
     /// Its place in the inventory.
     pub index: u32,
+    /// Address of its entry there.
+    pub entry: u64,
     /// Where on the AC it is, if it is.
     pub slots: Vec<u32>,
 }
 
-/// The weapons the player has, and what the game's functions need to work on them.
+/// The parts the player has, and what the game's functions need to work on them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Weapons {
+pub struct Parts {
     /// Address of the equipment, `EquipGameData`.
     pub equipment: u64,
     /// Address of the inventory, `EquipInventoryData`.
     pub inventory: u64,
-    pub weapons: Vec<Weapon>,
+    pub parts: Vec<Part>,
+    /// For each slot of the AC, the place in the inventory of what is in it, or -1.
+    slots: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,16 +167,21 @@ impl fmt::Display for Unreadable {
     }
 }
 
-impl Weapons {
+/// Head, core, arms and legs: the slot for each, and what the rows of its parts start with. An AC
+/// always has them.
+const FRAME: [(u32, u32); 4] = [(0x12, 50), (0x13, 51), (0x14, 52), (0x15, 53)];
+
+fn is_gear(part: &Part) -> bool {
+    gear().any(|p| p == part.item)
+}
+
+impl Parts {
     /// Fails if the slots of the AC do not hold what they must, because then they would be read in
     /// the wrong way.
     pub fn read(mem: &impl Memory, game_data_man: u64) -> Result<Self, Unreadable> {
         const EQUIPMENT: u64 = 0x230;
-        /// For each slot, the place in the inventory of what is in it, or -1.
         const SLOTS: u64 = 0x1C;
         const SLOT_COUNT: usize = 0x34;
-        /// Head, core, arms and legs. An AC always has them.
-        const FRAME: [(usize, u32); 4] = [(0x12, 50), (0x13, 51), (0x14, 52), (0x15, 53)];
         const INVENTORY: u64 = 0x3D0;
         /// Places before this number are for other things, in another list.
         const FIRST: u64 = 0x1C;
@@ -177,11 +204,11 @@ impl Weapons {
             return Err(Unreadable(format!("the inventory has {count} entries")));
         }
         let list = mem.ptr(inventory + LIST).ok_or(missing("the inventory"))?;
-        let list = mem
+        let raw = mem
             .bytes(list, count as usize * ENTRY)
             .ok_or(missing("the inventory"))?;
         let entries: Vec<_> = (first..)
-            .zip(list.as_chunks::<ENTRY>().0)
+            .zip(raw.as_chunks::<ENTRY>().0)
             .filter_map(|(index, e)| {
                 let (handle, item) = (u32_at(e, 0)?, u32_at(e, 4)?);
                 (handle != 0 && handle != u32::MAX && u32_at(e, 8)? != 0).then_some((index, ItemId(item)))
@@ -189,25 +216,76 @@ impl Weapons {
             .collect();
 
         for (slot, kind) in FRAME {
-            let part = entries.iter().find(|e| slots.get(slot) == Some(&e.0)).map(|e| e.1);
+            let part = entries
+                .iter()
+                .find(|e| slots.get(slot as usize) == Some(&e.0))
+                .map(|e| e.1);
             let fits = |p: &ItemId| p.category() == Category::Protector && p.row() / 1_000_000 == kind;
             if !part.as_ref().is_some_and(fits) {
                 let part = part.map_or("nothing".into(), |p| p.to_string());
                 return Err(Unreadable(format!("slot {slot:#x} of the AC holds {part}")));
             }
         }
-        // The hidden ones have no name.
-        let is_weapon = |i: ItemId| i.category() == Category::Weapon && catalogue::name(i).is_some();
-        let weapons = entries.into_iter().filter(|e| is_weapon(e.1)).map(|(index, item)| {
-            let slots = (0..).zip(&slots).filter(|s| *s.1 == index).map(|s| s.0);
-            let slots = slots.collect();
-            Weapon { item, index, slots }
+        // Hidden weapons and things that are no parts have no name.
+        let named = entries.into_iter().filter(|e| catalogue::name(e.1).is_some());
+        let parts = named.map(|(index, item)| Part {
+            item,
+            index,
+            entry: list + u64::from(index - first) * ENTRY as u64,
+            slots: (0..).zip(&slots).filter(|s| *s.1 == index).map(|s| s.0).collect(),
         });
         Ok(Self {
             equipment,
             inventory,
-            weapons: weapons.collect(),
+            parts: parts.collect(),
+            slots,
         })
+    }
+
+    /// The parts of the kit, apart from its weapons, that the player does not have.
+    pub fn missing(&self) -> Vec<ItemId> {
+        let has = |item| self.parts.iter().any(|p| p.item == item);
+        gear().filter(|p| !has(*p)).collect()
+    }
+
+    /// The parts of the kit, apart from its weapons, that are not on the AC, with the slot for each.
+    pub fn to_equip(&self) -> Vec<(&Part, Result<u32, Unreadable>)> {
+        let off = gear().filter_map(|g| self.parts.iter().find(|p| p.item == g));
+        let off = off.filter(|p| p.slots.is_empty());
+        off.map(|p| (p, self.slot_for(p.item))).collect()
+    }
+
+    /// The weapons on the AC.
+    pub fn to_take_off(&self) -> impl Iterator<Item = &Part> {
+        let weapons = self.parts.iter().filter(|p| p.item.category() == Category::Weapon);
+        weapons.filter(|p| !p.slots.is_empty())
+    }
+
+    /// Everything but the kit without its weapons. The last one comes first, because removing it does
+    /// not move the others.
+    pub fn to_remove(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().rev().filter(|p| !is_gear(p))
+    }
+
+    /// Where on the AC a frame part or internal goes. For internals, that is where there is one now.
+    /// Only tanks have no booster. The game numbers booster, generator and FCS one after another.
+    fn slot_for(&self, item: ItemId) -> Result<u32, Unreadable> {
+        let holding = |kind: Category| {
+            let on_ac = self.parts.iter().filter(|p| p.item.category() == kind);
+            let slots: Vec<_> = on_ac.flat_map(|p| p.slots.iter().copied()).collect();
+            <[u32; 1]>::try_from(slots).ok().map(|[slot]| slot)
+        };
+        let slot = match item.category() {
+            Category::Protector => FRAME.iter().find(|f| f.1 == item.row() / 1_000_000).map(|f| f.0),
+            Category::Booster => holding(Category::Booster).or_else(|| {
+                let (generator, fcs) = (holding(Category::Generator)?, holding(Category::Fcs)?);
+                let slot = generator.checked_sub(1).filter(|_| fcs == generator + 1)?;
+                (self.slots.get(slot as usize) == Some(&u32::MAX)).then_some(slot)
+            }),
+            kind @ (Category::Generator | Category::Fcs) => holding(kind),
+            _ => None,
+        };
+        slot.ok_or_else(|| Unreadable(format!("the slot for {item} is not known")))
     }
 }
 
@@ -306,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_weapons_and_their_slots() {
+    fn finds_parts_and_their_slots() {
         let frame = [50, 51, 52, 53].map(|n| ItemId::from_lot(1, n * 1_000_000 + 900_000).0);
         let mut entries = vec![299_100, 10_010_100, 0, 20_010_000];
         entries.extend(frame);
@@ -320,22 +398,80 @@ mod tests {
             (0x15, 71),
         ];
         let m = with_ac(&slots, &entries);
-        let found = Weapons::read(&m, BASE).unwrap();
+        let found = Parts::read(&m, BASE).unwrap();
         assert_eq!((found.equipment, found.inventory), (BASE + 0x330, BASE + 0x700));
-        let weapon = |item, index, slots: &[u32]| Weapon {
+        let part = |item, index: u32, slots: &[u32]| Part {
             item: ItemId(item),
             index,
+            entry: BASE + 0x1000 + 0x10 * u64::from(index - 64),
             slots: slots.to_vec(),
         };
-        assert_eq!(
-            found.weapons,
-            [weapon(10_010_100, 65, &[1]), weapon(20_010_000, 67, &[0])]
-        );
+        let weapons = [part(10_010_100, 65, &[1]), part(20_010_000, 67, &[0])];
+        assert_eq!(found.parts[..2], weapons);
+        assert_eq!(found.parts.len(), 6, "the hidden one is left out");
+        assert!(found.to_take_off().eq(&weapons));
+        assert!(found.to_remove().eq(weapons.iter().rev()), "JAILBREAK stays");
+        assert!(found.to_equip().is_empty());
 
-        let wrong = Weapons::read(&with_ac(&slots[..6], &entries), BASE).unwrap_err();
+        let wrong = Parts::read(&with_ac(&slots[..6], &entries), BASE).unwrap_err();
         assert_eq!(wrong.to_string(), "slot 0x15 of the AC holds nothing");
-        let wrong = Weapons::read(&with_ac(&[(0x12, 65)], &entries), BASE).unwrap_err();
+        let wrong = Parts::read(&with_ac(&[(0x12, 65)], &entries), BASE).unwrap_err();
         assert!(wrong.to_string().contains("TURNER"));
-        assert!(Weapons::read(&FakeMemory::new(0x20), BASE).is_err());
+        assert!(Parts::read(&FakeMemory::new(0x20), BASE).is_err());
+    }
+
+    #[test]
+    fn knows_where_the_kit_goes() {
+        let other = [50_010_000, 51_010_000, 52_010_000, 53_010_000].map(|p| ItemId::from_lot(1, p).0);
+        let others = other
+            .into_iter()
+            .chain([(6, 60_010_000), (5, 65_010_200), (7, 70_010_300)].map(|p| {
+                let item = ItemId::from_lot(p.0, p.1);
+                item.0
+            }));
+        let entries: Vec<_> = others.chain(gear().map(|p| p.0)).collect();
+        let on_ac = |slots: &[usize]| {
+            let slots: Vec<_> = slots.iter().copied().zip(64..).collect();
+            Parts::read(&with_ac(&slots, &entries), BASE).unwrap()
+        };
+        let slots = |parts: &Parts| {
+            let slots = parts
+                .to_equip()
+                .into_iter()
+                .map(|(p, slot)| (p.item.category(), slot.ok()));
+            slots.collect::<Vec<_>>()
+        };
+        let parts = on_ac(&[0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19]);
+        let frame = [0x12, 0x13, 0x14, 0x15].map(|s| (Category::Protector, Some(s)));
+        let internals = [
+            (Category::Booster, Some(0x17)),
+            (Category::Fcs, Some(0x19)),
+            (Category::Generator, Some(0x18)),
+        ];
+        assert_eq!(slots(&parts), [&frame[..], &internals].concat());
+        assert!(parts.missing().is_empty() && parts.to_take_off().next().is_none());
+        let removed: Vec<_> = parts.to_remove().map(|p| p.index).collect();
+        assert_eq!(removed, [70, 69, 68, 67, 66, 65, 64]);
+
+        // A tank: its booster is in the inventory only.
+        let mut m = with_ac(
+            &[(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67), (0x18, 69), (0x19, 70)],
+            &entries,
+        );
+        assert_eq!(slots(&Parts::read(&m, BASE).unwrap())[4..], internals);
+        m.put_i32(0x100 + 0x24C + 4 * 0x17, 40);
+        assert_eq!(slots(&Parts::read(&m, BASE).unwrap())[4], (Category::Booster, None));
+
+        let few = with_ac(&[(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67)], &entries[..8]);
+        let few = Parts::read(&few, BASE).unwrap();
+        assert_eq!(few.missing(), gear().skip(1).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn notices_when_the_needle_is_due() {
+        let due = |old: &[u32], now: &[u32]| needle_due(&Snapshot::of(old), &Snapshot::of(now));
+        assert!(due(&[3122], &[3122, 3466]));
+        assert!(!due(&[], &[3122, 3466]), "a save was loaded");
+        assert!(!due(&[3122, 3466], &[3122, 3466]));
     }
 }

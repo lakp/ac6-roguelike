@@ -25,6 +25,11 @@ impl<K: Eq + Hash> Muter<K> {
         }
     }
 
+    /// Lets every value be logged again.
+    pub fn reset(&mut self) {
+        self.seen.clear();
+    }
+
     pub fn check(&mut self, key: K) -> Verdict {
         let n = self.seen.entry(key).or_default();
         *n = n.saturating_add(1);

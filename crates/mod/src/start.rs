@@ -1,13 +1,14 @@
-//! Starts a new game with the JAILBREAK frame, and swaps the weapons for a random one on the first
-//! visit to the garage.
+//! Starts a new game with the JAILBREAK frame, and resets the player's parts in the garage: to the
+//! starter kit, with one random weapon. That happens on the first visit and after an ending.
 
 use crate::debug::{Award, random};
 use crate::log;
+use crate::reset;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{Change, Tables};
 use ac6rl_core::pool;
-use ac6rl_core::start::{self, Weapon, Weapons};
+use ac6rl_core::start::{self, Part, Parts};
 use ac6rl_game::locate;
 use ac6rl_game::popup::Job;
 use ac6rl_game::process::Process;
@@ -59,15 +60,26 @@ pub fn apply(why: &str, changes: &[Change]) -> Result<usize, String> {
     Ok(changes.len())
 }
 
-/// How far the swap of weapons is.
+/// What a reset consists of. The game gets a moment between these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Add what is missing of the kit.
+    Complete,
+    /// Put the kit on the AC, and take the weapons off it.
+    Equip,
+    /// Remove everything else and give a random weapon.
+    Remove,
+}
+
+/// How far the reset is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     /// Not needed so far.
     Idle,
-    Due,
-    /// The game's thread is to take the weapons off the AC, or has done so at this time.
-    Emptying,
-    Emptied(Instant),
+    /// This step is next, a moment after the one before it ended.
+    Next(Step, Option<Instant>),
+    /// The game's thread is to do it.
+    Running(Step),
     Done,
 }
 
@@ -78,12 +90,22 @@ fn stage() -> MutexGuard<'static, Stage> {
 }
 
 /// The first mission of a new game was won.
-pub fn swap_weapons() {
+pub fn first_visit() {
     let mut stage = stage();
     if *stage == Stage::Idle {
-        *stage = Stage::Due;
+        *stage = Stage::Next(Step::Complete, None);
         log!("START: the weapons are to be swapped for a random one in the garage");
     }
+}
+
+/// Resets the parts on this visit to the garage. Returns whether that is new.
+pub fn reset_parts() -> bool {
+    let mut stage = stage();
+    let new = matches!(*stage, Stage::Idle | Stage::Done);
+    if new {
+        *stage = Stage::Next(Step::Complete, None);
+    }
+    new
 }
 
 /// The player is at the title screen, and may load another save.
@@ -91,93 +113,129 @@ pub fn forget_save() {
     *stage() = Stage::Idle;
 }
 
-/// What the swap takes.
+/// What a reset takes.
 #[derive(Clone, Copy, Debug)]
-pub struct Swap {
+pub struct Reset {
     pub award: Award,
     /// Address of `GameDataMan`.
     pub game_data: u64,
     pub functions: Option<Functions>,
 }
 
-impl Swap {
+impl Reset {
     /// Does the next step if there is one, with `run`, which has to run it on the game's thread. Only
     /// while the player is in the garage. Returns whether other parts have to wait.
     pub fn step(self, run: impl FnOnce(Job) -> Result<(), Job>) -> bool {
-        /// Lets the game finish with the AC before the weapons disappear.
+        /// Lets the game finish with the AC before the parts disappear.
         const PAUSE: Duration = Duration::from_millis(500);
         let mut stage = stage();
-        let job: Job = match *stage {
+        let step = match *stage {
             Stage::Idle | Stage::Done => return false,
-            Stage::Due => Box::new(move || {
-                *self::stage() = Stage::Emptied(Instant::now());
-                self.empty_slots();
-            }),
-            Stage::Emptied(at) if at.elapsed() >= PAUSE => Box::new(move || {
-                self.remove_weapons();
-                self.give_weapon();
-            }),
-            Stage::Emptying | Stage::Emptied(_) => return true,
+            Stage::Next(step, since) if since.is_none_or(|s| s.elapsed() >= PAUSE) => step,
+            Stage::Next(..) | Stage::Running(_) => return true,
         };
-        *stage = match *stage {
-            Stage::Due => Stage::Emptying,
-            // What is given after this goes through the game's thread as well, and so comes later.
-            _ => Stage::Done,
-        };
+        *stage = Stage::Running(step);
         // A job may have to run right here, and changes the stage.
         drop(stage);
-        if run(job).is_err() {
-            log!("ERROR: the weapons stay, the game's thread cannot be used");
+        let job = move || {
+            // Not if the player has left since.
+            if *self::stage() == Stage::Running(step) {
+                let next = self.run(step);
+                *self::stage() = next.map_or(Stage::Done, |s| Stage::Next(s, Some(Instant::now())));
+            }
+        };
+        if run(Box::new(job)).is_err() {
+            log!("ERROR: the parts stay, the game's thread cannot be used");
+            self.finish();
             *self::stage() = Stage::Done;
-            self.give_weapon();
         }
         true
     }
 
-    /// The weapons, and the functions to work on them.
-    fn read(&self) -> Option<(Functions, Weapons)> {
-        let Some(functions) = self.functions else {
-            log!("ERROR: the weapons stay, what removing them takes was not found with certainty");
+    /// Returns the step that follows.
+    fn run(&self, step: Step) -> Option<Step> {
+        // The random weapon comes in any case.
+        let Some((functions, all)) = self.read() else {
+            self.finish();
             return None;
         };
-        match Weapons::read(&Process, self.game_data) {
-            Ok(weapons) => Some((functions, weapons)),
-            Err(e) => {
-                log!("ERROR: the weapons stay, {e}");
+        match step {
+            Step::Complete => {
+                for part in all.missing() {
+                    self.award.add("START", part);
+                }
+                Some(Step::Equip)
+            }
+            Step::Equip => {
+                self.equip(functions, &all);
+                Some(Step::Remove)
+            }
+            Step::Remove => {
+                self.remove(functions, &all);
+                self.finish();
                 None
             }
         }
     }
 
-    fn empty_slots(&self) {
-        let Some((functions, all)) = self.read() else { return };
-        log!("START: {} weapon(s) to remove", all.weapons.len());
-        for Weapon { item, index, slots } in &all.weapons {
+    /// The parts, and the functions to work on them.
+    fn read(&self) -> Option<(Functions, Parts)> {
+        let Some(functions) = self.functions else {
+            log!("ERROR: the parts stay, what removing them takes was not found with certainty");
+            return None;
+        };
+        match Parts::read(&Process, self.game_data) {
+            Ok(parts) => Some((functions, parts)),
+            Err(e) => {
+                log!("ERROR: the parts stay, {e}");
+                None
+            }
+        }
+    }
+
+    fn equip(&self, functions: Functions, all: &Parts) {
+        for part in all.missing() {
+            log!("ERROR: {part} could not be added, the AC keeps what it has in its place");
+        }
+        for (Part { item, index, entry, .. }, slot) in all.to_equip() {
+            match slot {
+                Ok(slot) => {
+                    log!("START: putting {item} from {index} in slot {slot:#x}");
+                    // SAFETY: the pattern identified the function. This is the game's thread, the
+                    // part was just read, and the slot is for its kind.
+                    unsafe { functions.equip(all.equipment, slot, *entry, *index) };
+                }
+                Err(e) => log!("ERROR: {item} stays off the AC, {e}"),
+            }
+        }
+        for Part { item, index, slots, .. } in all.to_take_off() {
             log!("START: {item} is at {index}, in slots {slots:x?}");
             for slot in slots {
                 log!("START: emptying slot {slot:#x}");
-                // SAFETY: the pattern identified the function. This is the game's thread, and the
-                // frame was found where it has to be in what was read.
+                // SAFETY: as above, and a slot for weapons may be empty.
                 unsafe { functions.empty(all.equipment, *slot) };
             }
         }
-        let left = Weapons::read(&Process, self.game_data).map(|now| {
-            let on_ac = now.weapons.into_iter().filter(|w| !w.slots.is_empty());
-            on_ac.map(|w| w.item.to_string()).collect::<Vec<_>>()
+        let on_ac = Parts::read(&Process, self.game_data).map(|now| {
+            let on_ac = now.parts.into_iter().filter(|p| !p.slots.is_empty());
+            on_ac
+                .map(|p| format!("{:x?} {}", p.slots, p.item))
+                .collect::<Vec<_>>()
+                .join(", ")
         });
-        log!("START: slots emptied, still on the AC: {left:?}");
+        log!("START: now on the AC: {on_ac:?}");
     }
 
-    fn remove_weapons(&self) {
-        let Some((functions, all)) = self.read() else { return };
-        // The last one first, which does not move the others.
-        for Weapon { item, index, slots } in all.weapons.iter().rev() {
+    fn remove(&self, functions: Functions, all: &Parts) {
+        let count = all.to_remove().count();
+        log!("START: {count} part(s) to remove");
+        for Part { item, index, slots, .. } in all.to_remove() {
             if !slots.is_empty() {
                 log!("ERROR: {item} stays, it is still on the AC in slots {slots:x?}");
                 continue;
             }
-            let there = || match Weapons::read(&Process, self.game_data) {
-                Ok(now) => now.weapons.iter().any(|w| (w.item, w.index) == (*item, *index)),
+            let there = || match Parts::read(&Process, self.game_data) {
+                Ok(now) => now.parts.iter().any(|p| (p.item, p.index) == (*item, *index)),
                 Err(_) => false,
             };
             if !there() {
@@ -185,22 +243,24 @@ impl Swap {
                 continue;
             }
             log!("START: removing {item} at {index}");
-            // SAFETY: as above, and the weapon was still there.
+            // SAFETY: as above, and the part was still there.
             unsafe { functions.remove(all.inventory, *index) };
             if there() {
                 log!("ERROR: {item} is still there");
             }
         }
-        let left = Weapons::read(&Process, self.game_data).map(|now| now.weapons.len());
-        log!("START: weapons removed, {left:?} left");
+        let left = Parts::read(&Process, self.game_data).map(|now| now.parts.len());
+        log!("START: parts removed, {left:?} left");
     }
 
-    fn give_weapon(&self) {
+    /// Gives the random weapon.
+    fn finish(&self) {
         let inventory = Inventory::read(&Process, self.game_data).unwrap_or_default();
         match pool::draw_start(|p| inventory.items.contains_key(&p), random()) {
             Some(weapon) => self.award.give_part("START", weapon),
             None => log!("START: no weapon left that the player does not own"),
         }
+        reset::finished();
     }
 }
 
@@ -210,7 +270,7 @@ mod tests {
     use ac6rl_core::item::ItemId;
 
     const FIRST: usize = 64;
-    const ENTRIES: usize = 12;
+    const ENTRIES: usize = 24;
 
     /// A player with an AC and an inventory, where the game's functions have them.
     #[repr(C)]
@@ -227,6 +287,9 @@ mod tests {
             self.data[at / 4] = to as u32;
             self.data[at / 4 + 1] = (to >> 32) as u32;
         }
+        fn slots(&mut self) -> Vec<u32> {
+            (0..0x34).map(|slot| *self.slot(slot)).collect()
+        }
         fn items(&self) -> Vec<u32> {
             self.entries.iter().filter(|e| e[0] != 0).map(|e| e[1]).collect()
         }
@@ -240,12 +303,18 @@ mod tests {
         unsafe { &mut *(*PLAYER.lock().unwrap() as *mut Player) }
     }
 
-    unsafe extern "system" fn equip(at: u64, slot: u32, entry: *const [i32; 4], index: i32, last: i32) -> u64 {
+    unsafe extern "system" fn equip(at: u64, slot: u32, entry: *const (u64, i32, i32), index: i32, last: i32) -> u64 {
+        let p = player();
         assert_eq!(at, *PLAYER.lock().unwrap() + 0x230);
         // SAFETY: the caller passes an entry of this size.
-        assert_eq!(unsafe { entry.cast::<[i32; 3]>().read() }, [0, 0, -1]);
-        assert_eq!((index, last), (-1, 0));
-        *player().slot(slot as usize) = u32::MAX;
+        let entry = unsafe { entry.read() };
+        let expected = match usize::try_from(index) {
+            Ok(index) => p.entries[index - FIRST].as_ptr() as u64,
+            Err(_) => 0,
+        };
+        assert_eq!(entry, (expected, index, 0));
+        assert_eq!(last, 0);
+        *p.slot(slot as usize) = index as u32;
         0
     }
 
@@ -264,30 +333,43 @@ mod tests {
         true
     }
 
+    /// Runs all steps, with the breaks between them.
+    fn run(reset: Reset) {
+        let now = |job: Job| {
+            job();
+            Ok(())
+        };
+        for step in 0..3 {
+            let (before, slots) = (player().items(), player().slots());
+            assert!(reset.step(now), "step {step}");
+            if step < 2 {
+                let (after, same) = (player().items(), slots == player().slots());
+                assert!(reset.step(now), "waits");
+                assert_eq!((player().items(), same), (after.clone(), same));
+                assert!(before.iter().all(|i| after.contains(i)), "nothing is removed yet");
+                std::thread::sleep(Duration::from_millis(600));
+            }
+        }
+        assert!(!reset.step(now), "done");
+    }
+
     #[test]
-    fn swaps_all_weapons_for_a_random_one() {
+    fn leaves_the_kit_and_a_random_weapon() {
         let mut new = Box::new(Player {
             data: [0; 0x800 / 4],
             entries: [[0; 4]; ENTRIES],
         });
-        let frame = [50, 51, 52, 53].map(|n| ItemId::from_lot(1, n * 1_000_000 + 900_000).0);
+        let gear: Vec<_> = start::gear().map(|p| p.0).collect();
         let weapons = [10_010_100, 20_010_000, 30_020_100];
         let hidden = 299_100;
-        let items = weapons.into_iter().chain([hidden]).chain(frame);
+        let items = weapons.into_iter().chain([hidden]).chain(gear.iter().copied());
         for (entry, item) in new.entries.iter_mut().zip(items) {
             *entry = [1, item, 1, 0];
         }
         (0..0x34).for_each(|slot| *new.slot(slot) = u32::MAX);
-        for (slot, index) in [
-            (0, 1),
-            (1, 0),
-            (3, 2),
-            (6, 3),
-            (0x12, 4),
-            (0x13, 5),
-            (0x14, 6),
-            (0x15, 7),
-        ] {
+        const GEAR_SLOTS: [usize; 7] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x19, 0x18];
+        let gear_slots = GEAR_SLOTS.into_iter().zip(4..);
+        for (slot, index) in [(0, 1), (1, 0), (3, 2), (6, 3)].into_iter().chain(gear_slots) {
             *new.slot(slot) = (FIRST + index) as u32;
         }
         let list = new.entries.as_ptr() as u64;
@@ -298,8 +380,8 @@ mod tests {
         new.data[0x670 / 4] = (FIRST + ENTRIES - 1) as u32;
         let manager = [0, Box::into_raw(new) as u64];
         *PLAYER.lock().unwrap() = manager[1];
-        type Equip = unsafe extern "system" fn(u64, u32, *const [i32; 4], i32, i32) -> u64;
-        let swap = Swap {
+        type Equip = unsafe extern "system" fn(u64, u32, *const (u64, i32, i32), i32, i32) -> u64;
+        let reset = Reset {
             award: Award(add as unsafe extern "system" fn(*const u32, i32) -> bool as *const () as u64),
             game_data: manager.as_ptr() as u64,
             functions: Some(Functions {
@@ -307,39 +389,61 @@ mod tests {
                 remove: remove as unsafe extern "system" fn(u64, u32, i32) -> u64 as *const () as u64,
             }),
         };
-        let now = |job: Job| {
-            job();
-            Ok(())
+        let weapon = || {
+            let mut items = player().items();
+            items.retain(|i| *i != hidden && !gear.contains(i));
+            assert_eq!(items.len(), 1, "one weapon");
+            assert_eq!(player().items().len(), 9, "the kit and hidden parts stay");
+            assert!(pool::draw_start(|p| p.0 != items[0], 0).is_some(), "of the right kind");
+            items[0]
+        };
+        let on_ac = |slot: usize| {
+            let index = *player().slot(slot) as usize;
+            player().entries[index - FIRST][1]
         };
 
-        assert!(!swap.step(now), "nothing to do yet");
-        swap_weapons();
-        assert!(swap.step(now), "takes them off the AC");
-        let left: Vec<_> = (0..0x34).filter(|s| *player().slot(*s) != u32::MAX).collect();
-        assert_eq!(left, [6, 0x12, 0x13, 0x14, 0x15], "hidden parts and the frame stay");
-        assert_eq!(player().items().len(), 8, "nothing is removed yet");
-        assert!(swap.step(now), "waits");
-        assert_eq!(player().items().len(), 8);
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(swap.step(now));
-        assert!(!swap.step(now), "done");
-        swap_weapons();
-        assert!(!swap.step(now), "only once");
+        // The first visit: only the weapons change.
+        assert!(!reset.step(Err), "nothing to do yet");
+        first_visit();
+        run(reset);
+        let used: Vec<_> = (0..0x34).filter(|s| *player().slot(*s) != u32::MAX).collect();
+        assert_eq!(used, [6, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19]);
+        let first = weapon();
+        first_visit();
+        assert!(!reset.step(Err), "only once");
 
-        let mut items = player().items();
-        items.retain(|i| *i != hidden && !frame.contains(i));
-        assert_eq!((items.len(), player().items().len()), (1, 6), "one weapon: {items:?}");
-        assert!(pool::draw_start(|p| p.0 != items[0], 0).is_some(), "of the right kind");
+        // Later: other parts on the AC, without a booster, and some of the kit is missing.
+        let p = player();
+        let others = [50_010_000, 51_010_000, 52_010_000, 53_010_000].map(|p| ItemId::from_lot(1, p).0);
+        let others = others
+            .into_iter()
+            .chain([ItemId::from_lot(5, 65_010_200).0, ItemId::from_lot(7, 70_010_300).0]);
+        let others: Vec<_> = others.chain([30_270_000]).collect();
+        for (i, item) in others.iter().enumerate() {
+            p.entries[12 + i] = [1, *item, 1, 0];
+        }
+        for (slot, i) in [0x12, 0x13, 0x14, 0x15, 0x18, 0x19, 2].into_iter().zip(12..) {
+            *p.slot(slot) = (FIRST + i) as u32;
+        }
+        *p.slot(0x17) = u32::MAX;
+        p.entries.iter_mut().find(|e| e[1] == gear[0]).unwrap().fill(0);
+        assert!(reset_parts());
+        assert!(!reset_parts(), "only one at a time");
+        run(reset);
+        assert!(GEAR_SLOTS.into_iter().map(on_ac).eq(gear.iter().copied()));
+        assert_eq!(*player().slot(2), u32::MAX);
+        assert_ne!(weapon(), 30_270_000);
+        assert!(player().items().iter().filter(|i| **i == first).count() <= 1);
 
-        // Without the functions, no weapon is touched. The new one still comes.
+        // Without the functions, no part is touched. The new weapon still comes.
         forget_save();
-        swap_weapons();
-        let broken = Swap {
+        first_visit();
+        let broken = Reset {
             functions: None,
-            ..swap
+            ..reset
         };
         assert!(broken.step(Err));
         assert!(!broken.step(Err));
-        assert_eq!(player().items().len(), 7);
+        assert_eq!(player().items().len(), 10);
     }
 }

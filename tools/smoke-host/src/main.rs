@@ -731,7 +731,9 @@ mod host {
         // F1 does nothing between missions.
         press(0x70);
         sleep(Duration::from_millis(200));
-        assert_eq!(granted(), (chest_item, 1), "F1 must wait for the garage");
+        press(0x73);
+        sleep(Duration::from_millis(200));
+        assert_eq!(granted(), (chest_item, 1), "F1 and F4 must wait for the garage");
         // The DLL notices this when the player comes to the garage.
         undo_hook(chest_function, &chest_code);
         blocks.put(125 + 11 / 8, 0x10u8); // 5011

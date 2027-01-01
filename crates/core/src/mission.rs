@@ -58,6 +58,11 @@ pub fn results(flags: &Snapshot) -> bool {
     any(flags, SUCCESS_SCREEN, &[])
 }
 
+/// Whether a mission is won, as long as its flags stay on.
+pub fn won(flags: &Snapshot) -> bool {
+    any(flags, WON, &[]) || any(flags, SUCCESS_OVER, &[])
+}
+
 /// Counts the story missions won. Each earns a reward, except the first: after that one the player
 /// gets a random weapon instead.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +127,13 @@ mod tests {
         assert!(undecided(&[2_108_905_401, 2_108_905_402]));
         assert!(!undecided(&[2_108_905_402, 2_108_905_403]));
         assert!(!undecided(&[2_108_905_402, 2_108_905_413]));
+    }
+
+    #[test]
+    fn a_win_stays_known_to_the_end() {
+        let won = |events: &[u32]| won(&Snapshot::of(events));
+        assert!(won(&[2_107_505_403]) && won(&[2_107_505_405]));
+        assert!(!won(&[2_107_505_401, 2_107_505_402]) && !won(&[2_107_505_413]));
     }
 
     #[test]

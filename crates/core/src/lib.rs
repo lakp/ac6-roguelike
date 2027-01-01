@@ -17,6 +17,7 @@ pub mod mission;
 pub mod params;
 pub mod pattern;
 pub mod pool;
+pub mod reset;
 pub mod script;
 pub mod start;
 pub mod watch;

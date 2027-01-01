@@ -66,18 +66,32 @@ impl Functions {
     /// The addresses must be right, as must `equipment` and `slot`. Must be called on the game's
     /// thread.
     pub unsafe fn empty(self, equipment: u64, slot: u32) {
+        // SAFETY: the caller vouches for the rest. The game empties slots in the same way when it
+        // loads an AC design.
+        unsafe { self.fill(equipment, slot, 0, -1) }
+    }
+
+    /// Puts a part on the AC, in place of what is there.
+    ///
+    /// # Safety
+    /// As above. `entry` must be the address of an entry of the inventory, and `index` its place.
+    /// The slot must be one for that kind of part.
+    pub unsafe fn equip(self, equipment: u64, slot: u32, entry: u64, index: u32) {
+        // SAFETY: the caller vouches for everything.
+        unsafe { self.fill(equipment, slot, entry, index as i32) }
+    }
+
+    unsafe fn fill(self, equipment: u64, slot: u32, entry: u64, index: i32) {
         type Equip = unsafe extern "system" fn(u64, u32, *const Entry, i32, i32) -> u64;
-        const NOTHING: i32 = -1;
-        let nothing = Entry {
-            entry: 0,
-            index: NOTHING,
+        let part = Entry {
+            entry,
+            index,
             unused: 0,
         };
-        // SAFETY: the caller vouches for the function. The game empties slots in the same way when
-        // it loads an AC design.
+        // SAFETY: the callers vouch for the function and what it gets.
         unsafe {
             let equip = std::mem::transmute::<*const (), Equip>(self.equip as _);
-            equip(equipment, slot, &nothing, NOTHING, 0);
+            equip(equipment, slot, &part, index, 0);
         }
     }
 

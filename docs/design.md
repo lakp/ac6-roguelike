@@ -18,12 +18,15 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   The command that gives them is blocked. Parts are not taken away again afterwards.
 - **Only the starting mission's loadout is edited.** Another mission (row 4200) puts the player in an AC of its own. It
   stays as it is, and so do its hidden parts.
-- **VE-60SNA, left and right:** never drawn at random. The game grants them as usual.
+- **VE-60SNA, left and right:** never drawn at random. The game grants them as usual. After a reset the mod gives the
+  right one where the game would have, see below.
 - **Left and right versions** of a weapon are separate parts.
 - **Random starting weapon:** anything but a shield. EULE/60D counts as a weapon. A weapon the starter
   kit cannot power is redrawn (VE-60LCA on the numbers seen so far).
-- **Ending:** parts reset to the starter kit plus a random weapon. Everything else is kept.
-- **Death:** any mission failure or arena loss. Parts reset as above, and the story restarts:
+- **Ending** (built in 0.14.0)**:** parts reset to the starter kit plus a random weapon. Everything else is kept.
+- **Death:** any mission failure or arena loss. Abandoning a mission or restarting it, from a checkpoint too, counts as
+  well. There is no failure menu: the player returns to the garage at once. Parts reset as above, and the story restarts
+  in the garage after Illegal Entry, where the game's own next playthrough starts too:
 
   | `wipe_ng_plus_progress` | `false` (default) | `true` |
   |---|---|---|
@@ -31,9 +34,9 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   | Playthrough count | Kept | Wiped |
   | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
 
-- **Debug keys:** F1 awards a random part; F2 completes the current mission.
+- **Debug keys:** F1 awards a random part; F2 completes the current mission; F3 makes enemies weak; F4 resets the parts.
 
-Assumed, not confirmed: abandoning a mission is a failure; failing the opening mission restarts it.
+Assumed, not confirmed: failing the opening mission restarts it.
 
 ## Approach
 
@@ -300,7 +303,36 @@ From a new game played through the first six missions, one failure and one aband
   does this, which a full wipe could use.
 - The inventory holds two hidden weapons, 299100 and 299300, from the start. Resets must leave them alone.
 
+## Resetting the parts (built in 0.14.0)
+
+The first visit to the garage, an ending and F4 all do the same, in three steps with half a second between them. Each
+runs on the game's thread, in the garage:
+
+1. Add what is missing of the kit (JAILBREAK frame, BST-G1/P10, FCS-G1/P01, AG-J-098 JOSO), without popups.
+2. Put the kit on the AC with the game's function for that (+0x46e9f0), and empty the weapon slots.
+3. Remove every other part, VE-60SNA included, and give a random weapon with the large popup. A part that is still on the
+   AC stays. So do hidden weapons and everything that is not a part.
+
+**Slots.** Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are where the AC has one now. Only tanks
+have no booster; the game numbers the three one after another, so its slot is the one before the generator's.
+
+**Noticing an ending.** `GameDataMan`+0x170 counts playthroughs from 0. It goes up by one while the won mission is still
+the current one, or a moment later. Loading a save sets it as well, but only from the title screen, where it is 0. So
+it counts as an ending if a won story mission was running less than 3 seconds before.
+
+**Quitting halfway.** At the ending the mod writes `ac6-roguelike.reset.txt`, with the playthrough and the parts the
+player has. The garage's menu opens about 15 seconds later, and the reset removes the file. In a later session the file
+only counts for a save in that playthrough with exactly those parts, with or without the kit added.
+
+**VE-60SNA (R).** The garage's state machine gives it when flag 3466 comes on, but in later playthroughs it skips that step
+(`f322() > 1`), because the player should still have it. If the flag comes on there and the player does not have it, the
+mod gives it, with the large popup.
+
 ## Open questions
+
+- Can the pause menu's options to abandon or restart a mission be disabled? They are not in `UnlockParam_MenuCommand`, which
+  only has the garage's. The window is `01_MainMenu`. 0.14.0 records its code.
+- How does abandoning or restarting a mission look? 0.14.0 logs the state machines' commands and when AP reaches 0.
 
 - How does the game tell an arena win from a loss? `ArenaParam` has COAM for the first win and for rematches, but none for
   losing. Two fights were recorded, and both paid and set the same flags. If a loss pays nothing, that is the sign of it.

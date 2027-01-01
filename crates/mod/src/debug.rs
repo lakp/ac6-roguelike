@@ -50,10 +50,15 @@ impl Award {
 
     /// Adds this part, with a popup in the garage.
     pub fn give_part(self, why: &str, part: ItemId) {
+        self.add(why, part);
+        popup::announce(part);
+    }
+
+    /// Adds this part without a popup.
+    pub fn add(self, why: &str, part: ItemId) {
         log!("{why}: adding {part}");
         // SAFETY: the caller found it by its code, and the player is where it works.
         unsafe { grants::give(self.0, part) };
-        popup::announce(part);
     }
 
     /// The same as `give_random` without popups. Returns the parts.
@@ -65,9 +70,7 @@ impl Award {
                 log!("{why}: no part left that the player does not own");
                 break;
             };
-            log!("{why}: adding {part}");
-            // SAFETY: the caller found it by its code, and the player is where it works.
-            unsafe { grants::give(self.0, part) };
+            self.add(why, part);
             added.push(part);
         }
         added

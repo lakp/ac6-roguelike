@@ -20,7 +20,12 @@ pub fn open(dir: &Path) {
 
 /// Creates a separate, empty file next to the log.
 pub fn side_file(name: &str) -> std::io::Result<File> {
-    File::create(DIR.get().ok_or(std::io::ErrorKind::NotFound)?.join(name))
+    File::create(path(name).ok_or(std::io::ErrorKind::NotFound)?)
+}
+
+/// Where a file next to the log is, or is to be.
+pub fn path(name: &str) -> Option<PathBuf> {
+    Some(DIR.get()?.join(name))
 }
 
 /// Writes one line straight to disk, so nothing is lost if the game crashes.

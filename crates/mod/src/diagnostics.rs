@@ -3,8 +3,9 @@
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
+use crate::reset;
 use crate::rewards::{self, Giver};
-use crate::start::{self, Swap};
+use crate::start::{self, Reset};
 use ac6rl_core::catalogue;
 use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::esd;
@@ -17,7 +18,8 @@ use ac6rl_core::menus;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
-use ac6rl_core::start::{FIRST_MISSION, first_visit, has_frame, is_cleared, is_kit, playthrough};
+use ac6rl_core::reset::Endings;
+use ac6rl_core::start::{FIRST_MISSION, NEEDLE, first_visit, has_frame, is_cleared, is_kit, needle_due, playthrough};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
 use ac6rl_game::commands;
@@ -46,7 +48,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F9};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F4, VK_F9};
 
 const INPUT_INTERVAL: Duration = Duration::from_millis(30);
 const SINGLETON_INTERVAL: Duration = Duration::from_secs(5);
@@ -95,8 +97,14 @@ const CODE_WANTED: [(&str, u32); 9] = [
 ];
 /// The window with the garage's menu. It opens when the player can start to use it.
 const GARAGE_MENU: &str = "01_GarageTopMenu";
-/// Set when that window opens.
+/// The window with the menu that pauses a mission. It is not known yet how it offers to restart.
+const MAIN_MENU: &str = "01_MainMenu";
+/// Set when the garage's window opens.
 static GARAGE_MENU_OPENED: AtomicBool = AtomicBool::new(false);
+/// Set by F9: what was muted gets logged again.
+static UNMUTE: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
+/// Row of the garage in `MissionParam`.
+const GARAGE: i32 = 9001;
 /// Time for a mission's scripts to load after it becomes the current one.
 const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
@@ -144,17 +152,19 @@ pub fn run(config: &Config) {
         install_hooks(&module, &found, code);
     }
 
+    reset::load();
     let mut watcher = Watcher::new(config, module, found);
     let mut award = Hotkey::new(VK_F1);
     let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
+    let mut reset = Hotkey::new(VK_F4);
     let mut marker = Hotkey::new(VK_F9);
     let mut dismisser = Dismisser::default();
     let mut marks = 0;
     let mut next_poll = Instant::now();
     log!("--- watching. Press F9 in game to add a numbered marker.");
     if config.debug_keys {
-        log!("--- testing keys: F1 awards a part, F2 wins the mission, F3 toggles weak enemies");
+        log!("--- testing keys: F1 awards a part, F2 wins the mission, F3 toggles weak enemies, F4 resets the parts");
     }
     loop {
         std::thread::sleep(INPUT_INTERVAL);
@@ -175,6 +185,7 @@ pub fn run(config: &Config) {
             (&mut award, Watcher::award_part as fn(&mut Watcher)),
             (&mut win, Watcher::win_mission),
             (&mut weak, Watcher::toggle_weak_enemies),
+            (&mut reset, Watcher::reset_parts),
         ] {
             if key.pressed() && config.debug_keys {
                 let _ = catch_unwind(AssertUnwindSafe(|| action(&mut watcher)));
@@ -183,6 +194,9 @@ pub fn run(config: &Config) {
         if marked {
             marks += 1;
             log!("===== MARKER {marks} =====");
+            UNMUTE.iter().for_each(|u| u.store(true, Relaxed));
+            watcher.flag_muter.reset();
+            watcher.word_muter.reset();
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.log_state()));
             watcher.save_scripts("marker");
         }
@@ -231,7 +245,7 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
         allowed
     };
     // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match unsafe { commands::filter_items(module, function, Box::new(allow)) } {
+    match unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(command_logger())) } {
         Ok(at) => {
             log!(
                 "fixed parts are blocked, in the table at +{:#x} for +{:#x}",
@@ -251,6 +265,27 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
     match unsafe { grants::filter_fixed(function, Box::new(allow)) } {
         Ok(()) => log!("{GIVE_FIXED} hook: installed, fixed parts are blocked"),
         Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, {e}"),
+    }
+}
+
+/// Logs the first few uses of each command of the state machines.
+fn command_logger() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync {
+    const LOGGED: u32 = 12;
+    let muter = Mutex::new(Muter::new(LOGGED));
+    move |number, values| {
+        let mut muter = muter.lock().unwrap_or_else(PoisonError::into_inner);
+        if UNMUTE[0].swap(false, Relaxed) {
+            muter.reset();
+        }
+        let last = match muter.check(number) {
+            Verdict::Skip => return,
+            Verdict::Log => "",
+            Verdict::LogLast => " (muted from now on)",
+        };
+        drop(muter);
+        let text = |v: Option<i32>| v.map_or("?".into(), |v| v.to_string());
+        let values: Vec<_> = values().into_iter().map(text).collect();
+        log!("COMMAND {number} [{}]{last}", values.join(", "));
     }
 }
 
@@ -460,8 +495,13 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
             if name == GARAGE_MENU {
                 GARAGE_MENU_OPENED.store(true, Relaxed);
             }
-            let kind = Process.ptr(window).unwrap_or_default();
-            let verdict = muter.lock().map(|mut m| m.check(kind));
+            let verdict = muter.lock().map(|mut m| {
+                if UNMUTE[1].swap(false, Relaxed) {
+                    m.reset();
+                }
+                // Different windows can be of the same class.
+                m.check(name.clone())
+            });
             if !matches!(verdict, Ok(Verdict::Skip)) {
                 log!(
                     "WINDOW {name} opened by step {step:x}: {}, parent {}",
@@ -469,6 +509,14 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
                     describe(&game, parent)
                 );
                 let _ = [window, parent].map(|o| Process.ptr(o).map(|table| classes.send(table)));
+                if name == MAIN_MENU {
+                    let held = (1..0x40).filter_map(|i| Process.ptr(window + 8 * i));
+                    let tables: BTreeSet<_> = held.filter_map(|o| Process.ptr(o)).collect();
+                    for table in tables.into_iter().filter(|t| game.contains(*t)) {
+                        log!("  holds an object of +{:#x}", game.rva(table));
+                        let _ = classes.send(table);
+                    }
+                }
             }
         }
         popup::Event::Opened { item, parent } => log!("POPUP opened for {item} in {}", describe(&game, parent)),
@@ -622,6 +670,9 @@ fn observe_steps(module: &GameModule, function: u64, code: &Arc<Mutex<CodeSaver>
     std::thread::spawn(move || {
         let mut muter = Muter::new(LOGGED);
         for s in new_steps {
+            if UNMUTE[2].swap(false, Relaxed) {
+                muter.reset();
+            }
             let verdict = muter.check(s.creator);
             if verdict == Verdict::Skip {
                 continue;
@@ -692,6 +743,11 @@ struct Watcher {
     owed: Vec<Reward>,
     rewards: Rewards,
     lock_menus: bool,
+    endings: Endings,
+    /// Whether VE-60SNA is to be given in the garage.
+    needle: bool,
+    /// Whether the player's AC has no AP left.
+    destroyed: bool,
     machines: Option<MachineSaver>,
 }
 
@@ -722,6 +778,9 @@ impl Watcher {
             owed: Vec::new(),
             rewards: config.rewards,
             lock_menus: config.lock_menus,
+            endings: Endings::default(),
+            needle: false,
+            destroyed: false,
             machines: cfg.save_scripts.then(MachineSaver::default),
         }
     }
@@ -730,6 +789,8 @@ impl Watcher {
         self.poll_singletons();
         self.poll_flags();
         self.poll_wins();
+        self.poll_ending();
+        self.poll_health();
         self.poll_garage();
         self.poll_inventory();
         self.poll_words();
@@ -761,8 +822,17 @@ impl Watcher {
         Process.ptr(self.game_data_man()? + 8)
     }
 
+    fn playthrough(&self) -> Option<i32> {
+        playthrough(&Process, self.game_data_man()?)
+    }
+
     fn is_first_playthrough(&self) -> bool {
-        self.game_data_man().and_then(|g| playthrough(&Process, g)) == Some(0)
+        self.playthrough() == Some(0)
+    }
+
+    /// The count of playthroughs goes back to 0 there. An ending passes through the same row.
+    fn at_title(&self) -> bool {
+        self.current_mission().is_some_and(|row| row < 0) && self.playthrough().is_none_or(|p| p == 0)
     }
 
     fn current_mission(&self) -> Option<i32> {
@@ -771,11 +841,13 @@ impl Watcher {
 
     /// Notes when a mission is won that earns a part.
     fn poll_wins(&mut self) {
-        if self.current_mission().is_some_and(|row| row < 0) {
-            // At the title screen. What another save gave does not matter any more.
+        if self.at_title() {
+            // What another save gave does not matter any more.
             rewards::forget_save();
             start::forget_save();
+            reset::forget_save();
             self.owed.clear();
+            self.needle = false;
         }
         let first = self.is_first_playthrough();
         if let Some((row, flags)) = self.current_mission().zip(self.flags.as_ref())
@@ -788,38 +860,87 @@ impl Watcher {
             );
             // Not when it is played again.
             if first && row == FIRST_MISSION && !is_cleared(flags) {
-                start::swap_weapons();
+                start::first_visit();
             }
+        }
+    }
+
+    /// Has the parts reset in the garage once the next playthrough has begun.
+    fn poll_ending(&mut self) {
+        let Some((row, playthrough)) = self.current_mission().zip(self.playthrough()) else {
+            return;
+        };
+        let won = self.flags.as_ref().is_some_and(mission::won);
+        let Some(new) = self.endings.update(row, playthrough, won, Instant::now()) else {
+            return;
+        };
+        log!(
+            "RESET: an ending was reached, playthrough {} begins, the parts are to be reset",
+            new + 1
+        );
+        // The last mission's own rewards would not survive it.
+        self.earned.rewards = 0;
+        self.owed.clear();
+        rewards::take_unshown();
+        match self.game_data_man().and_then(|g| Inventory::read(&Process, g)) {
+            Some(inventory) => reset::note(new, &inventory),
+            None => log!("ERROR: the parts are not reset, the inventory cannot be read"),
+        }
+    }
+
+    /// Logs when the player's AC is destroyed, which is one way to lose.
+    fn poll_health(&mut self) {
+        const AP: u64 = 0x10;
+        let fighting = self.current_mission().is_some_and(|row| row > 0 && row != GARAGE);
+        let ap = self.player_game_data().and_then(|p| Process.i32(p + AP));
+        let destroyed = fighting && ap == Some(0);
+        if destroyed != self.destroyed {
+            log!("PLAYER: AP is 0: {destroyed}, mission row {:?}", self.current_mission());
+            self.destroyed = destroyed;
         }
     }
 
     /// Whether the weapons are still to be swapped after quitting between the first mission and the
     /// garage.
     fn missed_swap(&self, data: u64) -> bool {
-        const GARAGE: i32 = 9001;
         self.current_mission() == Some(GARAGE)
             && self.is_first_playthrough()
             && Inventory::read(&Process, data).is_some_and(|i| is_kit(&i))
     }
 
-    /// Swaps the weapons of a new game. Returns whether other parts have to wait for that.
-    fn swap_weapons(&self) -> bool {
+    /// Resets the parts of a new game or playthrough. Returns whether other parts have to wait for that.
+    fn run_reset(&self) -> bool {
         let Some((award, game_data)) = self.award().zip(self.game_data_man()) else {
             return false;
         };
         if self.missed_swap(game_data) {
-            start::swap_weapons();
+            start::first_visit();
+        }
+        let inventory = Inventory::read(&Process, game_data);
+        let due = |(playthrough, inventory)| reset::is_due(playthrough, &inventory);
+        if self.playthrough().zip(inventory).is_some_and(due) && start::reset_parts() {
+            log!("RESET: the parts go back to the starter kit");
         }
         let functions = self
             .function(EQUIP, EQUIP_AT)
             .zip(self.function(REMOVE_ITEM, REMOVE_ITEM_AT));
         let functions = functions.map(|(equip, remove)| StartFunctions { equip, remove });
-        let swap = Swap {
+        let reset = Reset {
             award,
             game_data,
             functions,
         };
-        swap.step(popup::on_game_thread)
+        reset.step(popup::on_game_thread)
+    }
+
+    fn reset_parts(&mut self) {
+        if !self.flags.as_ref().is_some_and(debug::in_garage) {
+            log!("F4: ignored, only works in the garage");
+        } else if start::reset_parts() {
+            log!("F4: the parts go back to the starter kit");
+        } else {
+            log!("F4: ignored, a reset is running");
+        }
     }
 
     /// One of the game's functions. `known` is where it is on 1.09.1, in case others look the same.
@@ -832,7 +953,7 @@ impl Watcher {
 
     /// Hands out the parts for a mission won, if there is one to reward.
     fn give_reward(&mut self) {
-        if self.swap_weapons() {
+        if self.run_reset() {
             return;
         }
         for part in rewards::take_unshown() {
@@ -842,9 +963,12 @@ impl Watcher {
         let Some((award, data)) = self.award().zip(self.game_data_man()) else {
             return;
         };
-        if (self.earned.rewards == 0 && self.owed.is_empty()) || Inventory::read(&Process, data).is_none() {
+        if (self.earned.rewards == 0 && self.owed.is_empty() && !self.needle)
+            || Inventory::read(&Process, data).is_none()
+        {
             return;
         }
+        let needle = std::mem::take(&mut self.needle);
         let mut gifts = rewards::parts_for(&self.rewards, &std::mem::take(&mut self.owed));
         if self.earned.rewards > 0 {
             self.earned.rewards -= 1;
@@ -852,6 +976,9 @@ impl Watcher {
         }
         let odds = self.rewards.odds;
         let give = move || {
+            if needle && Inventory::read(&Process, data).is_some_and(|i| !i.items.contains_key(&NEEDLE)) {
+                award.give_part("NEEDLE", NEEDLE);
+            }
             for (why, parts) in gifts {
                 match Inventory::read(&Process, data) {
                     Some(inventory) => award.give_random(why, &inventory, &odds, parts),
@@ -872,7 +999,10 @@ impl Watcher {
         if self.mission != Some(now) {
             self.mission = Some(now);
             check_hooks(&self.module, &format!("when row {now} began"));
-            self.lock_menus();
+            // The tables are gone at the title screen.
+            if now >= 0 {
+                self.lock_menus();
+            }
             self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
             if now == FIRST_MISSION {
                 self.check_start();
@@ -1037,7 +1167,11 @@ impl Watcher {
         if let Some(old) = &self.flags {
             self.owed.extend(rewards::without_results(old, &now));
             if self.is_first_playthrough() && first_visit(old, &now) {
-                start::swap_weapons();
+                start::first_visit();
+            }
+            // The game gives it itself in the first one.
+            if !self.is_first_playthrough() && needle_due(old, &now) {
+                self.needle = true;
             }
         }
         self.flags = Some(now);

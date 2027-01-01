@@ -1,4 +1,4 @@
-//! Filters what the game's state machines tell it to do.
+//! Filters what the game's state machines tell it to do, and shows it to an observer.
 //!
 //! A state machine's command goes to a handler object, whose function for commands is the second in
 //! its class's table. That entry is replaced here, not the function's code.
@@ -29,9 +29,14 @@ const START: [u8; 14] = [
 /// Gives the player an item. Its values are the item's category, row and quantity.
 const GIVE_ITEM: i32 = 250;
 
+/// Gets a command's number and, if it asks for them, its values. `None` is one that is no number.
+/// Called on the game's thread.
+pub type Observer = Box<dyn Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync>;
+
 struct Filter {
     original: Handler,
     allow: Allow,
+    observer: Observer,
 }
 
 static FILTER: OnceLock<Filter> = OnceLock::new();
@@ -47,11 +52,16 @@ pub struct Installed {
 }
 
 /// Lets state machines give the player an item only if `allow`, called on the game's thread, agrees.
-/// `give` is the function that the command leads to.
+/// `give` is the function that the command leads to. `observer` sees all commands of the same kind.
 ///
 /// # Safety
 /// `give` must be that function.
-pub unsafe fn filter_items(module: &GameModule, give: u64, allow: Allow) -> Result<Installed, String> {
+pub unsafe fn filter_items(
+    module: &GameModule,
+    give: u64,
+    allow: Allow,
+    observer: Observer,
+) -> Result<Installed, String> {
     let callers = locate::callers(module, give);
     let handlers: Vec<_> = callers.iter().copied().filter(|f| is_handler(*f)).collect();
     let [handler] = handlers[..] else {
@@ -69,7 +79,12 @@ pub unsafe fn filter_items(module: &GameModule, give: u64, allow: Allow) -> Resu
     };
     // SAFETY: the function starts like a handler, and calls the one the caller vouches for.
     let original = unsafe { std::mem::transmute::<*const (), Handler>(handler as _) };
-    if FILTER.set(Filter { original, allow }).is_err() {
+    let filter = Filter {
+        original,
+        allow,
+        observer,
+    };
+    if FILTER.set(filter).is_err() {
         return Err("already replaced".into());
     }
     // SAFETY: the entry holds the handler, which the replacement hands everything on to.
@@ -91,7 +106,14 @@ unsafe extern "system" fn filtered(handler: u64, command: u64, context: u64, a4:
     let Some(filter) = FILTER.get() else { return 0 };
     let allowed = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the game passes a command.
-        unsafe { given(command) }.is_none_or(|item| (filter.allow)(item))
+        let Some(number) = (unsafe { call(command, NUMBER, 0) }) else {
+            return true;
+        };
+        let number = number as i32;
+        // SAFETY: as above.
+        let values = || unsafe { values(command) };
+        (filter.observer)(number, &values);
+        number != GIVE_ITEM || given(&values()).is_none_or(|item| (filter.allow)(item))
     }));
     if !allowed.unwrap_or(true) {
         return 0;
@@ -100,24 +122,39 @@ unsafe extern "system" fn filtered(handler: u64, command: u64, context: u64, a4:
     unsafe { (filter.original)(handler, command, context, a4) }
 }
 
-/// The item that a command gives, if it is one that does.
+/// Calls one of a command's own functions, none of which changes anything.
+///
+/// # Safety
+/// `command` must be a command, and `at` one of the three places above.
+unsafe fn call(command: u64, at: u64, index: u32) -> Option<u64> {
+    let function = Process.ptr(Process.ptr(command)? + at)?;
+    // SAFETY: the caller vouches for the function.
+    unsafe {
+        let function = std::mem::transmute::<*const (), unsafe extern "system" fn(u64, u32) -> u64>(function as _);
+        Some(function(command, index))
+    }
+}
+
+/// The values that follow a command's number.
 ///
 /// # Safety
 /// `command` must be a command.
-unsafe fn given(command: u64) -> Option<ItemId> {
-    let table = Process.ptr(command)?;
-    // SAFETY: only used for the three functions above, none of which changes anything.
-    let call = |at: u64, index: u32| unsafe {
-        let function = Process.ptr(table + at)?;
-        let function = std::mem::transmute::<*const (), unsafe extern "system" fn(u64, u32) -> u64>(function as _);
-        Some(function(command, index))
-    };
-    if call(NUMBER, 0)? as i32 != GIVE_ITEM || (call(COUNT, 0)? as i32) < 4 {
-        return None;
+unsafe fn values(command: u64) -> Vec<Option<i32>> {
+    const MOST: u32 = 16;
+    // SAFETY: the caller vouches for the command.
+    unsafe {
+        let count = call(command, COUNT, 0).unwrap_or(0) as u32;
+        let value = |index| call(command, VALUE, index).and_then(value);
+        (1..count.min(MOST)).map(value).collect()
     }
-    let category = u8::try_from(value(call(VALUE, 1)?)?).ok()?;
-    let row = value(call(VALUE, 2)?)?;
-    Some(ItemId::from_lot(category, row as u32))
+}
+
+/// The item that the command for it gives.
+fn given(values: &[Option<i32>]) -> Option<ItemId> {
+    let &[Some(category), Some(row), _, ..] = values else {
+        return None;
+    };
+    Some(ItemId::from_lot(u8::try_from(category).ok()?, row as u32))
 }
 
 /// A number, followed by its type: 1 for `f32`, 2 for `i32`.

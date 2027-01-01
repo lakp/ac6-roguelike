@@ -5,7 +5,7 @@ use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// Enables the testing keys F1, F2 and F3.
+    /// Enables the testing keys F1 to F4.
     pub debug_keys: bool,
     /// Keeps the shop, training and mission replay locked.
     pub lock_menus: bool,

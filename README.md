@@ -10,6 +10,8 @@ A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
   odds for weapons, frame parts and internals are set under `[rewards]` in `ac6-roguelike.ini`.
 - Chests, Loghunt rewards and arena rewards that hold a part give random parts instead. How many is set in the same
   place.
+- After an ending, when the next playthrough begins, all parts go back to the starter kit and one random weapon.
+  Everything else is kept. If you quit before that is done, it happens when you next load that save.
 - The shop, training missions and mission replay stay locked, unless `lock_menus` is off under `[debug]`.
 - The game no longer gives parts for free at fixed points (ALBA, MELANDER C3 and so on), except VE-60SNA.
 
@@ -40,10 +42,14 @@ disable_arxan = true
 | **F1** | Awards a random part you do not own, in the garage or during a mission. Its popup shows in the garage |
 | **F2** | Wins the current mission, once you have control of your AC |
 | **F3** | Toggles enemies that die in one hit. Allies die in one hit too |
+| **F4** | Resets your parts in the garage, as an ending does |
 | **F9** | Adds a numbered marker to the log, along with everything currently known |
 
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
+
+`ac6-roguelike.reset.txt` only exists while a reset is due. It lists the parts you had at the ending, to recognise the
+save. Leave it there.
 
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups need that setting.
 
