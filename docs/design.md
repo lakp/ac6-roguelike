@@ -33,7 +33,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   |---|---|---|
   | Story | Start of the current playthrough | Start of the first playthrough |
   | Playthrough count | Kept | Wiped |
-  | COAM, Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
+  | Loghunt, arena, OST chips, OS tuning | Kept | Wiped |
+  | COAM | Kept | Kept: with the shop locked, there is nothing to spend it on |
   | Chests | Stay open, as in the game's own next playthrough | Closed again |
 
 - **Pause menu** (built in 0.15.0)**:** does not open during missions and arena fights, unless `block_pause_menu` is off. It
@@ -413,7 +414,7 @@ mod gives it, with the large popup.
   tests and missions. The story's restart leaves them on. Seen so far: 4470 to 4473 (parts), 4166 and 4196 (archive data).
 - **Flags that also stay on:** arena 6050 to 6056, Loghunt 6401 to 6403, arena rewards 6447. 2040, 6200 to 6260, 6462, 65xx and
   66xx stay too; what they are for is not known.
-- **COAM:** `PlayerGameData` +0x74, and +0x78 for all earned. **Playthroughs:** `GameDataMan` +0x170.
+- **Playthroughs:** `GameDataMan` +0x170. **COAM** is left alone.
 - **OST chips:** `UnlockParam_OsPoint` ties them to opponents by row of `ArenaParam`, and `OsReinforcePoint` says how many each
   gives. So they seem to follow from the arena record instead of being saved as a number. Not confirmed.
   After a wipe there are 0 chips, OS tuning is undone, and the arena is as if no opponent was ever beaten, so that all chips
