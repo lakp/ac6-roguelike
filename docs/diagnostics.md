@@ -12,7 +12,8 @@ out how the game works, for example after an update.
 tools/package.sh --diagnostics
 ```
 
-This writes `target/ac6-roguelike-<version>-dev.zip`. Its `.ini` has the testing keys on, and this section, which comes from
+This writes `target/ac6-roguelike-<version>-dev.zip`. Its `.ini` is set up for testing: `pause_button = pause_menu`,
+`log = true`, `keys = true`, `lock_menus = false` and `unlock_arena = true`. It also has this section, which comes from
 [`dist/diagnostics.ini`](../dist/diagnostics.ini):
 
 | `[diagnostics]` | Default | Meaning |

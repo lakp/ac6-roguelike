@@ -26,8 +26,17 @@ name = sys.argv[1]
 version = re.search(r'^version = "(.+)"', open("Cargo.toml").read(), re.M)[1]
 ini = open("dist/ac6-roguelike.ini").read()
 if name.endswith("-dev"):
-    ini, changed = re.subn(r"^keys = false$", "keys = true", ini, flags=re.M)
-    assert changed == 1, "the setting for the keys has moved"
+    # What the developer build sets for testing. The rest is as in the public one.
+    settings = {
+        "pause_button": "pause_menu",
+        "log": "true",
+        "keys": "true",
+        "lock_menus": "false",
+        "unlock_arena": "true",
+    }
+    for key, value in settings.items():
+        ini, found = re.subn(rf"^{key} = .*$", f"{key} = {value}", ini, flags=re.M)
+        assert found == 1, f"{key} is not in the .ini once"
     ini += open("dist/diagnostics.ini").read()
 path = f"target/ac6-roguelike-{version}{name.removeprefix('ac6-roguelike')}.zip"
 with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
