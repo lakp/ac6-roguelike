@@ -17,7 +17,7 @@ use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
     self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
-    GIVE_LOGHUNT, GROW_LIST, LOGHUNT_GROW, LOGHUNT_STATE, MISSION_WINDOW, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP,
+    GIVE_LOGHUNT, GROW_LIST, LOGHUNT_GROW, LOGHUNT_STATE, MISSION_MENU, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP,
     RUN_WINDOW, SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
@@ -351,13 +351,17 @@ fn open_arena_list(game: &Game) {
 
 /// Lets the player replay any mission, once the rules know them all.
 fn open_replay_list(game: &Game) {
+    /// Where the function is on 1.09.1, in case others look the same.
+    const MISSION_MENU_AT: u64 = 0x102_8B10;
     let open = || {
-        let (make_window, grow) = (needed(game, MISSION_WINDOW)?, needed(game, GROW_LIST)?);
+        let menu = game.known(MISSION_MENU, MISSION_MENU_AT);
+        let menu = menu.ok_or(format!("{MISSION_MENU} was not found with certainty"))?;
+        let grow = needed(game, GROW_LIST)?;
         // SAFETY: each pattern identified exactly one place, inside the game's code.
-        unsafe { replay::open_list(make_window, grow) }
+        unsafe { replay::open_list(menu, grow) }
     };
     match open() {
-        Ok(()) => detail!("{MISSION_WINDOW} hook: installed, every mission can be replayed"),
+        Ok(()) => detail!("{MISSION_MENU} hook: installed, every mission can be replayed"),
         Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
     }
 }

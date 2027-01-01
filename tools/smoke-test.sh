@@ -96,7 +96,7 @@ ERROR: the pause menu opens as usual, the failure menu's function was not found
 ERROR: photo mode does not open instead of the pause menu, its flag was not found
 ERROR: a death is no full wipe, only the parts are reset, ClearProgress
 ERROR: the arena's opponents still have to be beaten in order, ShowOpponent
-ERROR: only missions that were cleared can be replayed, MissionWindow
+ERROR: only missions that were cleared can be replayed, MissionMenu
 WANT
 done
 

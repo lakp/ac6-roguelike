@@ -71,8 +71,8 @@ pub const GET_UNLOCKS: &str = "GetUnlocks";
 pub const SHOW_OPPONENT: &str = "ShowOpponent";
 pub const SELECTED_OPPONENT: &str = "SelectedOpponent";
 pub const OPPONENT_LOOK: &str = "OpponentLook";
-/// Makes a window with a list of missions, and makes room in such a list, see `replay`.
-pub const MISSION_WINDOW: &str = "MissionWindow";
+/// Opens the menu with a list of missions, and makes room in such a list, see `replay`.
+pub const MISSION_MENU: &str = "MissionMenu";
 pub const GROW_LIST: &str = "GrowList";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
@@ -129,9 +129,10 @@ const SITES: &[Site] = &[
         resolve: Resolve::At(-0x2A),
     },
     Site {
-        name: MISSION_WINDOW,
-        pattern: "48 89 8F A0 1D 00 00 48 85 C9 74 0A 48 83 C1 08 E8",
-        resolve: Resolve::At(-0x62),
+        name: MISSION_MENU,
+        pattern: "44 89 7C 24 58 49 8B 38 48 8B 47 28 48 39 47 20 0F 85 ?? ?? ?? ?? 45 33 C0 41 8D 57 03 48 8D 4C 24 38 \
+                  E8",
+        resolve: Resolve::At(-0x5F),
     },
     // A call in the function that lists the missions for training.
     Site {

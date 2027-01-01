@@ -1,15 +1,15 @@
 //! Adds missions to the list of those to replay, for testing.
 //!
-//! The game lists the missions that have a rank in the save. The others are added as the list's window is made, so the
-//! save stays as it is.
+//! The game lists the missions that have a rank in the save. The others are added just before the menu makes its rows,
+//! so the save stays as it is.
 
 use crate::hook;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use std::sync::OnceLock;
 
-/// `Window* (Window*, void*, void*, Model** model)`. Makes a window with a list of missions.
-type MakeWindow = unsafe extern "system" fn(u64, u64, u64, *const u64) -> u64;
+/// `void* (void*, void*, Model** model)`. Opens the menu with a list of missions.
+type OpenMenu = unsafe extern "system" fn(u64, u64, *const u64) -> u64;
 /// `void (List*, u64 more)`. Makes room for more items in a list of numbers with four bytes each.
 type Grow = unsafe extern "system" fn(*mut List, u64);
 
@@ -22,23 +22,23 @@ struct List {
     room: *mut i32,
 }
 
-static FUNCTIONS: OnceLock<(MakeWindow, Grow)> = OnceLock::new();
+static FUNCTIONS: OnceLock<(OpenMenu, Grow)> = OnceLock::new();
 static MISSIONS: OnceLock<Vec<i32>> = OnceLock::new();
 
 /// Has the list show what `show` is given, once it is.
 ///
 /// # Safety
 /// The addresses must be those of the functions described above.
-pub unsafe fn open_list(make_window: u64, grow: u64) -> Result<(), String> {
+pub unsafe fn open_list(open_menu: u64, grow: u64) -> Result<(), String> {
     // SAFETY: the caller vouches for the address.
     let grow = unsafe { std::mem::transmute::<*const (), Grow>(grow as _) };
     let prepare = |original| {
         // SAFETY: the original has this signature.
-        let original = unsafe { std::mem::transmute::<*const (), MakeWindow>(original) };
+        let original = unsafe { std::mem::transmute::<*const (), OpenMenu>(original) };
         let _ = FUNCTIONS.set((original, grow));
     };
     // SAFETY: the caller vouches for the address.
-    unsafe { hook::install(make_window, replacement as *const (), prepare) }
+    unsafe { hook::install(open_menu, replacement as *const (), prepare) }
 }
 
 /// Sets the missions to show, in this order. They are to include every one that can have a rank.
@@ -46,23 +46,23 @@ pub fn show(rows: Vec<i32>) {
     let _ = MISSIONS.set(rows);
 }
 
-unsafe extern "system" fn replacement(window: u64, a: u64, b: u64, model: *const u64) -> u64 {
-    let Some((make_window, grow)) = FUNCTIONS.get() else {
+unsafe extern "system" fn replacement(a: u64, b: u64, model: *const u64) -> u64 {
+    let Some((open_menu, grow)) = FUNCTIONS.get() else {
         return 0;
     };
-    // SAFETY: forwards the game's own arguments. The model is the window's, which does not exist yet.
+    // SAFETY: forwards the game's own arguments. The model is the menu's, which has no rows yet.
     unsafe {
         if let Some(missions) = MISSIONS.get() {
             fill(*model, missions, *grow);
         }
-        make_window(window, a, b, model)
+        open_menu(a, b, model)
     }
 }
 
 /// Makes the model's list hold these missions. Lists of other kinds stay.
 ///
 /// # Safety
-/// `model` must be that of such a window, on the game's thread.
+/// `model` must be that of such a menu, on the game's thread.
 unsafe fn fill(model: u64, missions: &[i32], grow: Grow) {
     /// In the model: its list, and whether that is of missions to replay, to play next, or for training.
     const LIST: u64 = 0x18;

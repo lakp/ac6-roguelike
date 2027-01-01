@@ -223,8 +223,8 @@ the mod puts that opponent there, and it has the list show all of them as open (
 change, so first wins still earn their parts.
 
 The replay menu keeps its own flag, 3134. Its window `02_FreeMission_Top` shows the missions that have a rank in the save
-(`GameDataMan` +0x50), which outlasts new playthroughs and the full wipe. The mod adds the others to the window's list just
-before the window is made (+0x1027870). The list is at +0x18 of its model, and +0x48 is 1 if it is for replays. The save
+(`GameDataMan` +0x50), which outlasts new playthroughs and the full wipe. The mod adds the others to the list just
+before the menu makes its rows from it (+0x1028b10). The list is at +0x18 of its model, and +0x48 is 1 if it is for replays. The save
 does not change until a mission is won, which gives it a rank as usual.
 
 `CSMissionFlagMan` is what decides the missions on offer. It has a byte of marks for each row of `MissionParam`: bit 0 is
