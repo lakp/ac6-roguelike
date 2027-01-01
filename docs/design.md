@@ -10,7 +10,6 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
 - [Open questions](#open-questions)
 
 Addresses such as +0xb159b0 are offsets from the start of the game's module. Rows such as 9001 are rows of `MissionParam`.
-**(0.16.1)** marks what was built in 0.16.1 and has not been tried in the game yet.
 
 ## Rules
 
@@ -34,14 +33,14 @@ Addresses such as +0xb159b0 are offsets from the start of the game's module. Row
 | Start of a run | One weapon | Large, in the garage |
 
 - Chests that hold anything else are untouched, and other arena wins give no part.
-- **The game itself gives no parts.** ALBA, MELANDER C3, VE-60SNA **(0.16.1)** and every other part that is free in the
+- **The game itself gives no parts.** ALBA, MELANDER C3, VE-60SNA and every other part that is free in the
   story, for training or with a DLC only come from the sources above. C3 is in the pool whether or not the player owns the
   DLC. The function that gives these parts is blocked; nothing is taken away again afterwards.
 - **The left and right versions** of a weapon are separate parts.
 - **The random starting weapon** is anything but a shield. EULE/60D counts as a weapon. VE-60LCA is left out, because the
   starter kit cannot power it.
 
-### VE-60SNA before the Ice Worm (0.16.1)
+### VE-60SNA before the Ice Worm
 
 VE-60SNA, left and right, is a random part like any other. The mission Destroy the Ice Worm needs one, so:
 
@@ -54,7 +53,7 @@ VE-60SNA, left and right, is a random part like any other. The mission Destroy t
 
 A death is any mission failure, whether or not the AC was destroyed, or an arena loss.
 
-- No failure menu, no results screen and no COAM **(0.16.1)**: the player returns to the garage at once.
+- No failure menu, no results screen and no COAM: the player returns to the garage at once.
 - Failing Illegal Entry is not a death. The game's own menu opens.
 - Restarting or quitting a mission or a fight costs nothing. It is only possible with `block_pause_menu = false`.
 - Forcing the game to close is ignored: no death is written to a file.
@@ -65,8 +64,8 @@ A death is any mission failure, whether or not the AC was destroyed, or an arena
 | Story | Start of the current playthrough | Start of the first playthrough |
 | Playthrough count, endings seen | Kept | Cleared |
 | Chests that hold parts | Stay open, as in the game's own next playthrough | Closed again |
-| Arena record, Loghunt, OS Tuning | Kept | Cleared, without a refund **(0.16.1)** |
-| OST chips | Kept | 0 **(0.16.1)** |
+| Arena record, Loghunt, OS Tuning | Kept | Cleared, without a refund |
+| OST chips | Kept | 0 |
 | COAM | Kept | Kept: with the shop locked, there is nothing to spend it on |
 | Archive data and its pickups, paint, emblems, AC designs | Kept | Kept |
 
@@ -115,12 +114,12 @@ F9 adds a marker to the log.
 | Arena rewards, JAILBREAK start, random starting weapon | 0.12.0, 0.12.1 | Yes, but only Freud of the five opponents |
 | Menu locks | 0.13.0 | Yes |
 | Parts reset after an ending, F4 | 0.14.0 | Yes |
-| Death in a mission | 0.14.1 | Yes, when destroyed; not yet when failing in another way |
+| Death in a mission | 0.14.1 | Yes, when destroyed and when failing in another way |
 | Parts of DLCs blocked | 0.14.2 | Yes |
 | Pause menu blocked, death in the arena | 0.15.0 | Yes |
 | Photo mode on the pause button | 0.15.1 | Yes |
 | Full wipe: playthrough count, chests, progress flags | 0.16.0 | Yes |
-| No results or COAM after a death, rest of the full wipe, VE-60SNA at random | 0.16.1 | Not yet |
+| No results or COAM after a death, rest of the full wipe, VE-60SNA at random | 0.16.1 | Yes, VE-60SNA in NG+. The player had no OST chips left to take |
 
 Shelved: random parts for every first arena win (`parts_per_arena_win`).
 Dropped: skipping the voice messages and popups about the shop and training, renaming or hiding options of the pause menu.
@@ -167,7 +166,7 @@ in the choices per slot at the end:
 
 Both use the same rule: no parts, anything else is allowed. Up to 0.16.0, VE-60SNA was let through.
 
-### VE-60SNA before the Ice Worm (0.16.1)
+### VE-60SNA before the Ice Worm
 
 The garage's state machine turns flag 3466 on when Destroy the Ice Worm (row 3230, flag 3430 once won) becomes the next
 mission. This is the script, in the recorded machine `t001000000`, group 0x7ffffff4:
@@ -179,9 +178,9 @@ mission. This is the script, in the recorded machine `t001000000`, group 0x7ffff
 | 15 | Gives VE-60SNA (R), command 1:250. Goes to 14 |
 | 14 | Turns 3466 on |
 
-So by the script the flag comes on in every playthrough, and only the gift is skipped. That has not been
-recorded in a later playthrough yet. Both happen before the garage's menu opens, and in the one recording with both, the
-flag came 3 s before the reward.
+So the flag comes on in every playthrough, and only the gift is skipped. Both happen before the garage's menu opens.
+The flag came 3 s before the reward in a recording of the first playthrough. In NG+ it was logged 0.06 s after the reward,
+but the mod had already read it as on: the log looks at flags only now and then.
 
 Right before handing out a reward, the mod checks: 3466 on, 3430 off, and neither 30270000 (R) nor 35270000 (L) in the
 inventory. If so, the first part is one of the two at random, whatever the odds say. The game's gift in state 15 is blocked
@@ -284,7 +283,7 @@ the command handler's code.
 - **If the story did not start again** by the time the garage's menu opens, as the old playthrough count shows, the mod
   calls the function once more from there.
 
-**No results screen (0.16.1).** The object goes through these states: 1 shows the results (`02_MissionResult`), 3 starts
+**No results screen.** The object goes through these states: 1 shows the results (`02_MissionResult`), 3 starts
 the story again, 0 is idle. COAM is added about 0.9 s after that window opens, by the window itself.
 
 - After an arena loss, the window never opens and no COAM is added, and the story still starts again.
@@ -304,11 +303,11 @@ Runs on arrival in the garage, when the playthrough count is set.
 | Playthrough count | `GameDataMan` +0x170 is set to 0 |
 | Endings seen | Flags 6000 to 6002 are turned off |
 | Arena ranks, Loghunt ranks, arena rewards | Flags 6050 to 6056, 6401 to 6415 and 6447 to 6451 are turned off |
-| Chests | The flags of `ItemLotParam` rows whose item is a part are turned off **(0.16.1)**. 0.16.0 turned off those of archive pickups too |
-| Arena record **(0.16.1)** | +0x4464b0 on the object at `GameDataMan` +0x58 |
-| Loghunt count and rank **(0.16.1)** | +0x1198300 on the object at `GameDataMan` +0x68 |
-| OS Tuning **(0.16.1)** | +0x4420e0 on the object at `GameDataMan` +0x70 |
-| OST chips **(0.16.1)** | `PlayerGameData` +0x138 is set to 0 |
+| Chests | The flags of `ItemLotParam` rows whose item is a part are turned off. 0.16.0 turned off those of archive pickups too |
+| Arena record | +0x4464b0 on the object at `GameDataMan` +0x58 |
+| Loghunt count and rank | +0x1198300 on the object at `GameDataMan` +0x68 |
+| OS Tuning | +0x4420e0 on the object at `GameDataMan` +0x70 |
+| OST chips | `PlayerGameData` +0x138 is set to 0 |
 
 - **Chest flags** are at row +0x4c (one for each of eight items) and +0x6c (for all). Those of parts are 4444, 4445, 4447,
   4450, 4460, 4470 to 4479, 4481 to 4483, 4485 to 4487, 2102403010, 2102403020, 2102403030, 2102403040 and 2102403200.
@@ -433,9 +432,6 @@ weapons, 299100 and 299300, from the start.
 
 ## Open questions
 
-- Does flag 3466 come on in a later playthrough, as the script says?
-- Does a mission failed without being destroyed go through command 1:225 as well? Expected, not seen yet.
-- Does the game go on to the garage when `02_MissionResult` is refused?
 - Does a Loghunt rank reached in a failed mission still count? If so, with `wipe_ng_plus_progress = false` its parts would
   be given in the garage, after the reset.
 - Do the arena rewards of NIGHTFALL, STEEL HAZE ORTUS, HAL 826 and Ayre work like Freud's?
