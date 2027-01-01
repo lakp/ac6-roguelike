@@ -199,10 +199,3 @@ is different when something goes wrong:
 - Missions give no parts and parts are not reset if the game's windows cannot be followed, which can only happen with
   another version of the game. Before, parts were then given in a way that could disturb the game.
 - F1 gives its part on the game's own thread. F4 starts over if a reset is under way.
-
-## Open questions
-
-- Do the arena rewards of NIGHTFALL, STEEL HAZE ORTUS, HAL 826 and Ayre work like Freud's?
-- Does a full wipe take OST chips that were not spent?
-- Does a Loghunt rank reached in a failed mission still count? If so, without a full wipe, its parts would be given in the
-  garage after the reset.
