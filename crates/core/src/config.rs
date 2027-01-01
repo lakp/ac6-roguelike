@@ -10,6 +10,8 @@ pub struct Config {
     /// A death also resets chests and the progress that outlasts the story.
     pub wipe_ng_plus_progress: bool,
     pub rewards: Rewards,
+    /// Writes `ac6-roguelike.log`. The developer build does in any case.
+    pub log: bool,
     /// Turns on the testing keys, F1 to F4 and F9.
     pub debug_keys: bool,
     /// Keeps the shop, training and mission replay locked.
@@ -61,6 +63,7 @@ impl Default for Config {
             pause_button: PauseButton::default(),
             wipe_ng_plus_progress: false,
             rewards: Rewards::default(),
+            log: true,
             debug_keys: false,
             lock_menus: true,
             #[cfg(feature = "diagnostics")]
@@ -117,6 +120,7 @@ impl Config {
             ("diagnostics", "save_code") => self.diagnostics.save_code = boolean(value)?,
             #[cfg(feature = "diagnostics")]
             ("diagnostics", "save_scripts") => self.diagnostics.save_scripts = boolean(value)?,
+            ("debug", "log") => self.log = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
             ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
             ("gameplay", "pause_button") => self.pause_button = pause_button(value)?,
@@ -184,9 +188,9 @@ mod tests {
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLock_Menus = off ; comment\r\nkeys=1\n[other]\na=1",
+            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLock_Menus = off ; comment\r\nkeys=1\nlog=No\n[other]\na=1",
         );
-        assert!(!cfg.lock_menus && cfg.wipe_ng_plus_progress && cfg.debug_keys);
+        assert!(!cfg.log && !cfg.lock_menus && cfg.wipe_ng_plus_progress && cfg.debug_keys);
         assert_eq!(warnings.len(), 2);
     }
 

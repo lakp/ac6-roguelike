@@ -58,7 +58,8 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | | `parts_per_arena_reward` | 1 | Parts for each of the five arena opponents that give one |
 | | `weapon_odds`, `frame_odds`, `internal_odds` | 40, 35, 25 | How likely each kind of part is, compared to the others |
 | | `balance_slots` | `true` | Favors the slots you own the fewest parts for |
-| `[debug]` | `keys` | `false` | Turns on the keys below |
+| `[debug]` | `log` | `true` | Writes a log next to the DLL, anew with each start of the game |
+| | `keys` | `false` | Turns on the keys below |
 | | `lock_menus` | `true` | Keeps the shop, training and mission replay locked |
 
 | Key for testing | Does |
@@ -71,8 +72,9 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 
 ## If something goes wrong
 
-Look into `ac6-roguelike.log`, next to the DLL, for lines with `WARNING` or `ERROR`. The log of the session before is
-`ac6-roguelike.previous.log`. Both tell about your settings, rewards and resets, and contain no account details or file paths.
+Look into `ac6-roguelike.log`, next to the DLL, for lines with `WARNING` or `ERROR`. Each start of the game
+starts it anew, so copy it before you play again. It tells about your settings, rewards and resets, and contains no account
+details or file paths. With `log = false`, there is none.
 
 With another version of the game, the log says that it was not tested. What the mod cannot find with certainty then stays off.
 

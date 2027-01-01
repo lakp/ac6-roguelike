@@ -36,7 +36,15 @@ fn start() {
     let Some(dir) = ac6rl_game::module::own_directory() else {
         return;
     };
-    log::open(&dir);
+    // The settings say whether there is a log, so what is wrong with them has to wait for it.
+    let (config, warnings) = match std::fs::read(dir.join(INI)) {
+        Ok(bytes) => Config::parse(&String::from_utf8_lossy(&bytes)),
+        Err(e) => {
+            let warning = format!("using default settings, could not read {INI}: {}", e.kind());
+            (Config::default(), vec![warning])
+        }
+    };
+    log::open(&dir, config.log);
     std::panic::set_hook(Box::new(|p| log!("PANIC: {p}")));
 
     let build = if cfg!(feature = "diagnostics") {
@@ -45,19 +53,9 @@ fn start() {
         ""
     };
     log!("ac6-roguelike {}{build}", env!("CARGO_PKG_VERSION"));
-    let config = match std::fs::read(dir.join(INI)) {
-        Ok(bytes) => {
-            let (config, warnings) = Config::parse(&String::from_utf8_lossy(&bytes));
-            for w in warnings {
-                log!("WARNING: {w}");
-            }
-            config
-        }
-        Err(e) => {
-            log!("WARNING: using default settings, could not read {INI}: {}", e.kind());
-            Config::default()
-        }
-    };
+    for warning in warnings {
+        log!("WARNING: {warning}");
+    }
     log!("{config:?}");
     rules::run(&config);
 }

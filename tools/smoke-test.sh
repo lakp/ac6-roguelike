@@ -9,7 +9,7 @@ out="target/$target/release"
 dir=$(mktemp -d)
 # A minimal environment: some variables make Wine 9.0 abort before running anything.
 clean=(env -i HOME="$HOME" PATH="$PATH" WINEDEBUG=-all)
-prefixes=("$dir/wine-public" "$dir/wine-dev" "$dir/wine-tests")
+prefixes=("$dir/wine-public" "$dir/wine-dev" "$dir/wine-tests" "$dir/wine-quiet")
 stop() {
     for prefix in "${prefixes[@]}"; do "${clean[@]}" WINEPREFIX="$prefix" wineserver -k 2>/dev/null || true; done
     rm -rf "$dir"
@@ -17,9 +17,10 @@ stop() {
 trap stop EXIT
 
 cargo build --release -p smoke-host --target "$target"
-mkdir "$dir/public" "$dir/dev"
+mkdir "$dir/public" "$dir/dev" "$dir/quiet"
 cargo dll
 cp "$out/"{ac6_roguelike.dll,smoke-host.exe} "$dir/public"
+cp "$out/"{ac6_roguelike.dll,smoke-host.exe} "$dir/quiet"
 cargo dll --features diagnostics
 cp "$out/"{ac6_roguelike.dll,smoke-host.exe} "$dir/dev"
 jobs=()
@@ -42,6 +43,10 @@ INI
     (cd "$dir/$build" && "${clean[@]}" WINEPREFIX="$dir/wine-$build" timeout 120 xvfb-run -a wine smoke-host.exe) &
     jobs+=($!)
 done
+# The public build again, with nothing but the log turned off.
+printf '[debug]\nlog = false\n' > "$dir/quiet/ac6-roguelike.ini"
+(cd "$dir/quiet" && "${clean[@]}" WINEPREFIX="$dir/wine-quiet" timeout 120 xvfb-run -a wine smoke-host.exe without-log) &
+jobs+=($!)
 
 for features in "" "ac6-roguelike/diagnostics"; do
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="${clean[*]} WINEPREFIX=$dir/wine-tests wine" \
@@ -69,7 +74,6 @@ for build in public dev; do
 WARNING: this version of the game was not tested
 WARNING: copy protection is active
 ERROR: a new game starts as in the unmodded game, the tables are not loaded
-MELANDER C3" (0x12faf1ac): BLOCKED
 JAILBREAK" (0x1308ac20): BLOCKED
 "VE-60SNA (R)" (0x01cde230): BLOCKED
 was undone by the game, seen in the garage, installed again
@@ -104,6 +108,8 @@ for text in code.txt scripts.txt machines.txt menus.txt "FAILURE MENU" "first ga
 done
 files=$(cd "$dir/public" && echo ac6-roguelike*)
 [ "$files" = "ac6-roguelike.ini ac6-roguelike.log" ] || fail "WRONG: files next to the public DLL: $files"
+files=$(cd "$dir/quiet" && echo ac6-roguelike*)
+[ "$files" = ac6-roguelike.ini ] || fail "WRONG: files next to the DLL without a log: $files"
 
 expect dev <<'WANT'
 , developer build
@@ -125,7 +131,7 @@ DATA GameDataMan+0x40: 0 -> 1
 AddFromChest hook: installed
 Checks { intact: 1, disabled: 0 }
 fixed parts are blocked, in the table at +
-GiveFixedPart hook: installed, the parts of DLCs are blocked
+DlcParts hook: installed
 CALL AddFromChest 
 EmptyChest hook: installed
 GiveLoghuntRewards hook: installed

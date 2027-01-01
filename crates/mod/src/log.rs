@@ -1,4 +1,4 @@
-//! `ac6-roguelike.log`, next to the DLL. The previous session's log is kept once.
+//! `ac6-roguelike.log`, next to the DLL. Each session starts it anew.
 
 use std::fs::File;
 use std::io::Write;
@@ -10,12 +10,14 @@ static LOG: OnceLock<(Instant, Mutex<File>)> = OnceLock::new();
 #[cfg(feature = "diagnostics")]
 static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
 
-pub fn open(dir: &Path) {
+/// Starts the log, unless it is not `wanted`: nothing is written then. The developer build always has one.
+pub fn open(dir: &Path, wanted: bool) {
     #[cfg(feature = "diagnostics")]
     let _ = DIR.set(dir.into());
-    let path = dir.join("ac6-roguelike.log");
-    let _ = std::fs::rename(&path, dir.join("ac6-roguelike.previous.log"));
-    if let Ok(file) = File::create(path) {
+    if !wanted && !cfg!(feature = "diagnostics") {
+        return;
+    }
+    if let Ok(file) = File::create(dir.join("ac6-roguelike.log")) {
         let _ = LOG.set((Instant::now(), Mutex::new(file)));
     }
 }

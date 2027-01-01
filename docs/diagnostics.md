@@ -23,11 +23,11 @@ This writes `target/ac6-roguelike-<version>-dev.zip`. Its `.ini` has the testing
 
 ## Files
 
-All are next to the DLL. Apart from the log, they start anew with each session, so copy what you want to keep.
+All are next to the DLL. They start anew with each session, so copy what you want to keep.
 
 | File | One line for each | Contents |
 |---|---|---|
-| `ac6-roguelike.log` | Event | See below. The one before it is kept as `ac6-roguelike.previous.log` |
+| `ac6-roguelike.log` | Event | See below. Written even with `log = false` |
 | `ac6-roguelike.code.txt` | Function | Offset from the start of the game's module, and the bytes, both in hex. Any x86-64 disassembler reads them |
 | `ac6-roguelike.scripts.txt` | Event script (EMEVD) | What prompted the search (mission row or `marker`), address, bytes |
 | `ac6-roguelike.machines.txt` | State machine (ESD) | Name, address, bytes as the game holds them in memory |

@@ -38,7 +38,8 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 | Start of a run | One weapon | Large, in the garage |
 
 - **Nothing else gives parts.** ALBA, MELANDER C3, VE-60SNA and every other part that the unmodded game gives for free, in the
-  story, for training or with a DLC, only come from these sources. The mod blocks the game's function that gives them.
+  story, for training or with a DLC, only come from these sources. The mod blocks the game's ways of
+  giving them.
 - **Everyone can get C3 parts,** with or without the DLC.
 - **Left and right versions** of a weapon are separate parts.
 - Chests that hold anything else are unchanged, and other arena wins give no part.
@@ -125,10 +126,12 @@ parts, and failing it is a death.
 | | `frame_odds` | 35 | The same |
 | | `internal_odds` | 25 | The same |
 | | `balance_slots` | `true` | Favors the slots with the fewest owned parts |
-| `[debug]` | `keys` | `false` | Turns on the keys below |
+| `[debug]` | `log` | `true` | Writes `ac6-roguelike.log`, one file that starts anew with each session. The developer build always does |
+| | `keys` | `false` | Turns on the keys below |
 | | `lock_menus` | `true` | Keeps the shop, training and mission replay locked, see [Locked menus](#locked-menus) |
 
 A value that makes no sense is reported in the log, and the default is used instead. So are odds that are all 0.
+With `log = false`, nothing is reported anywhere.
 
 | Debug key | Does |
 |---|---|
@@ -142,11 +145,11 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 
 ## Status
 
-0.17.1 is 0.17.0 with `lock_menus` back under `[debug]`. 0.17.0 was tried in the game with `pause_button = nothing`.
+1.0.0 has not been tried in the game yet. 0.17.0 and 0.17.1 were, between them with all values of `pause_button`.
 
 | Feature | Since | Tried in the game |
 |---|---|---|
-| Random parts for missions, free parts blocked | 0.9.0 | Over a whole playthrough. Parts of DLCs are blocked since 0.14.2 |
+| Random parts for missions, free parts blocked | 0.9.0 | Over a whole playthrough. Parts of DLCs are blocked since 0.14.2, in a new way since 1.0.0 |
 | Number of parts, odds, `balance_slots` | 0.10.0 | Yes |
 | Random parts from chests and Loghunt | 0.11.1 | With 0 to 8 parts |
 | Arena rewards | 0.12.0 | Only Freud of the five opponents |
@@ -157,8 +160,9 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Photo mode on the pause button | 0.15.1 | Yes |
 | Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take |
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
-| `pause_button` with three values | 0.17.0 | Only `nothing`. The other two worked in an earlier version |
+| `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
+| Log that can be turned off | 1.0.0 | Not yet |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
@@ -180,7 +184,11 @@ The first version meant for players. What is different from 0.16.1:
 
 Settings from an older `.ini` that no longer exist are reported in the log and ignored.
 
-The next version is to be 1.0.0.
+## Version 1.0.0
+
+- The game no longer tries to give the MELANDER C3 parts on each visit to the garage: the mod empties its list of them.
+- The new setting `log` under `[debug]` turns the log off.
+- There is one log. The one before it is no longer kept.
 
 ## Open questions
 
@@ -188,6 +196,5 @@ The next version is to be 1.0.0.
 - Does a full wipe take OST chips that were not spent?
 - Does a Loghunt rank reached in a failed mission still count? If so, without a full wipe, its parts would be given in the
   garage after the reset.
-- Does the game remove C3 parts from players without the DLC?
 - Do replayed missions give parts and count as deaths, as described for `lock_menus = false`? The code does not treat them
   differently, but that has not been tested on purpose.

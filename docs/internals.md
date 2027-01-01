@@ -36,9 +36,11 @@ The pool has 314 parts: 194 weapons, 84 frame parts and 36 internals.
 - **In the story and for training:** command 1:250 of the garage's state machine, through +0xaf40d0. State machines reach
   the handler for their commands (+0x179f7d0) through a table, and the mod replaces that entry. This changes no code.
 - **With a DLC:** +0xd4c710 gives the parts of each DLC the player owns, on any visit to the garage and without a command.
-  So the mod also hooks +0xaf40d0 itself.
+  The list of them comes from +0xb8a680, which the mod hooks to make it empty. Only +0xd4aad0 uses the list as well, which
+  seems to take the same parts from players without the DLC. The check for a DLC (+0x16b0b20) stays as it is, because other
+  unlocks use it too.
 
-Both use the same rule: no parts, anything else is allowed.
+Command 1:250 still gives what is not a part.
 
 ### VE-60SNA before the Ice Worm
 

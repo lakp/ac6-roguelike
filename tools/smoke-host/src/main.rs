@@ -107,6 +107,38 @@ mod host {
         "pop rbp",
         "ret",
         ".seh_endproc",
+        // extern "system" fn(out: &mut List, dlc: *const i32) -> out: lists the parts of a DLC. This one only
+        // lists the first, and only the instructions that the pattern has are the game's.
+        ".p2align 4",
+        ".globl dlc_parts",
+        ".seh_proc dlc_parts",
+        "dlc_parts:",
+        ".byte 0x40, 0x57", // push rdi
+        ".seh_pushreg rdi",
+        "sub rsp, 0x50",
+        ".seh_stackalloc 0x50",
+        ".seh_endprologue",
+        "mov qword ptr [rsp + 0x28], -2",
+        "mov [rsp + 0x68], rbx",
+        "mov [rsp + 0x70], rsi",
+        ".byte 0x48, 0x8B, 0x05", // mov rax, [rip + GAME_DATA_MAN]
+        ".long {data} - . - 4",
+        ".byte 0x48, 0x8B, 0xFA, 0x48, 0x8B, 0xD9", // mov rdi, rdx; mov rbx, rcx
+        ".fill 83, 1, 0x90",
+        "mov dword ptr [rsp + 0x20], 1",
+        "cmp dword ptr [rdi], 0",
+        "jne 2f",
+        "mov edx, 0x2FAF1AC",
+        "mov rcx, rbx",
+        "call {on_dlc_part}",
+        "2:",
+        "mov rax, rbx",
+        "mov rbx, [rsp + 0x68]",
+        "mov rsi, [rsp + 0x70]",
+        "add rsp, 0x50",
+        "pop rdi",
+        "ret",
+        ".seh_endproc",
         // extern "system" fn(handler, command, context): runs a state machine's command.
         ".globl handle_command",
         ".seh_proc handle_command",
@@ -328,6 +360,7 @@ mod host {
         add_item = sym on_add_item,
         announced = sym on_announced,
         command_item = sym command_item,
+        on_dlc_part = sym on_dlc_part,
         on_lot = sym on_lot,
         on_reset = sym on_reset,
         on_rewards = sym on_rewards,
@@ -341,7 +374,7 @@ mod host {
         fn grant_site(item: *const i32, quantity: i32);
         fn handle_command(handler: *const Handler, command: *const Command, context: *const u8);
         fn check_site();
-        fn give_fixed(item: *const i32, announce: bool) -> bool;
+        fn dlc_parts(out: &mut List, dlc: *const i32) -> *mut List;
         fn new_entry(inventory: *mut u8, handle: *const u32, quantity: i32) -> i32;
         fn reset_player(mode: i32, player: *const u8, row: i32);
         fn chest_site();
@@ -408,6 +441,17 @@ mod host {
         for _ in 0..300 {
             sleep(Duration::from_millis(100));
             if std::fs::read_to_string("ac6-roguelike.log").is_ok_and(|log| log.contains("--- ready")) {
+                return sleep(NOTICED);
+            }
+        }
+        panic!("the DLL did not start");
+    }
+
+    /// The same without a log: waits until the DLL has changed the game.
+    fn wait_until_hidden() {
+        for _ in 0..300 {
+            sleep(Duration::from_millis(100));
+            if parts_of_dlc().is_empty() {
                 return sleep(NOTICED);
             }
         }
@@ -485,6 +529,15 @@ mod host {
     }
 
     impl List {
+        fn empty() -> Self {
+            let null = std::ptr::null_mut();
+            Self {
+                allocator: 0,
+                begin: null,
+                end: null,
+                capacity: null,
+            }
+        }
         fn items(&self) -> &[i32] {
             match self.begin.is_null() {
                 true => &[],
@@ -523,14 +576,20 @@ mod host {
     }
 
     fn results(items: &[i32; 2]) -> Vec<i32> {
-        let null = std::ptr::null_mut();
-        let mut list = List {
-            allocator: 0,
-            begin: null,
-            end: null,
-            capacity: null,
-        };
-        unsafe { (*loghunt_rewards(items, &mut list)).items().to_vec() }
+        unsafe { (*loghunt_rewards(items, &mut List::empty())).items().to_vec() }
+    }
+
+    extern "system" fn on_dlc_part(list: &mut List, item: i32) {
+        on_grow(list, 1);
+        unsafe {
+            list.end.write(item);
+            list.end = list.end.add(1);
+        }
+    }
+
+    /// The parts that the garage gives to a player who has the DLC.
+    fn parts_of_dlc() -> Vec<i32> {
+        unsafe { (*dlc_parts(&mut List::empty(), &0)).items().to_vec() }
     }
 
     #[repr(C)]
@@ -683,6 +742,7 @@ mod host {
         list.put(0x08, 1i32);
 
         open_window();
+        assert_eq!(parts_of_dlc(), [0x2FA_F1AC], "the stand-in has a part to hide");
         unsafe {
             EVENT_FLAG_MAN = man.0;
             GAME_DATA_MAN = gdm.0;
@@ -690,6 +750,10 @@ mod host {
                 !LoadLibraryA(c"ac6_roguelike.dll".as_ptr().cast()).is_null(),
                 "DLL did not load"
             );
+        }
+        if std::env::args().nth(1).as_deref() == Some("without-log") {
+            wait_until_hidden();
+            return println!("host finished");
         }
         wait_until_ready();
         unsafe {
@@ -720,14 +784,14 @@ mod host {
         assert_eq!(granted(), other, "JAILBREAK is blocked");
 
         // The garage gives a DLC's parts without a command.
-        let (c3, log) = (1 << 28 | 50_000_300, 0x40C6_B308);
-        assert!(!unsafe { give_fixed(&c3, true) }, "the C3 parts are blocked");
-        assert_eq!(granted(), other, "nothing was added");
-        assert!(
-            unsafe { give_fixed(&log, true) },
+        assert_eq!(parts_of_dlc(), [], "the C3 parts are hidden");
+        let log = (4, 13_021_960);
+        run_command(250, log.0, log.1);
+        assert_eq!(
+            granted(),
+            (log.0 << 28 | log.1, 1),
             "what is not a part is given as usual"
         );
-        assert_eq!(granted(), (log, 1));
 
         // There is no mission here, so the failure menu stays.
         run_command(225, 1, 0);

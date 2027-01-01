@@ -14,8 +14,8 @@ use ac6rl_core::pool;
 use ac6rl_game::commands;
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
-    self, ANNOUNCE_ITEM, CLEAR_PROGRESS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED, GIVE_LOGHUNT,
-    LOGHUNT_GROW, LOGHUNT_STATE, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, START_PHOTO,
+    self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
+    GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::module::{GameModule, game_version};
@@ -85,6 +85,7 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Rec
     if checks.active() {
         log!("WARNING: copy protection is active. Set disable_arxan = true in the .me3 file");
     }
+    hide_dlc_parts(&game);
     let handler = block_fixed_parts(&game, recorder);
     let story = handler.and_then(|h| prepare_deaths(&game, h));
     recorder.deaths(handler, story);
@@ -132,6 +133,19 @@ fn replace_start(module: &GameModule, recorder: &mut Recorder, delay: Duration) 
     found
 }
 
+/// Keeps the game from giving the parts of DLCs in the garage.
+fn hide_dlc_parts(game: &Game) {
+    let Some(function) = game.function(DLC_PARTS) else {
+        log!("ERROR: the parts of DLCs are not blocked, {DLC_PARTS} was not found with certainty");
+        return;
+    };
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    match unsafe { grants::hide_dlc_parts(function) } {
+        Ok(()) => detail!("{DLC_PARTS} hook: installed"),
+        Err(e) => log!("ERROR: {DLC_PARTS} hook: failed, the parts of DLCs are not blocked, {e}"),
+    }
+}
+
 /// Stops the game from giving parts at fixed points in the story. Returns the function that handles
 /// the state machines' commands, if those are filtered now.
 fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
@@ -148,20 +162,13 @@ fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
         }
         allowed
     };
-    // The game also gives the parts of each DLC the player owns, on any visit to the garage, without a
-    // command. The function itself has to refuse those.
-    // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match unsafe { grants::filter_fixed(function, Box::new(allow)) } {
-        Ok(()) => detail!("{GIVE_FIXED} hook: installed, the parts of DLCs are blocked"),
-        Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, the parts of DLCs are not blocked, {e}"),
-    }
     let record = recorder.commands();
     let observer = move |number, values: &dyn Fn() -> Vec<Option<i32>>| {
         record(number, values);
         death::check_command(number, values, current_row)
     };
     // This changes no code, so the game cannot undo it.
-    // SAFETY: as above.
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
     let filtered = unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(observer)) };
     match &filtered {
         Ok(at) => {
