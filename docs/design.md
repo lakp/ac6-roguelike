@@ -25,7 +25,8 @@ Target: App Ver. 90, Regulation Ver. 1.09.1.
   kit cannot power is redrawn (VE-60LCA on the numbers seen so far).
 - **Ending** (built in 0.14.0)**:** parts reset to the starter kit plus a random weapon. Everything else is kept.
 - **Death:** any mission failure or arena loss. Abandoning a mission or restarting it, from a checkpoint too, counts as
-  well. There is no failure menu: the player returns to the garage at once. Parts reset as above, and the story restarts
+  well, but if the pause menu's options for it can be disabled, nothing checks for them: the player can't trigger them.
+  There is no failure menu: the player returns to the garage at once. Parts reset as above, and the story restarts
   in the garage after Illegal Entry, where the game's own next playthrough starts too:
 
   | `wipe_ng_plus_progress` | `false` (default) | `true` |
