@@ -20,6 +20,7 @@ pub mod pause;
 pub mod photo;
 pub mod pool;
 pub mod reset;
+#[cfg(feature = "diagnostics")]
 pub mod script;
 pub mod start;
 pub mod watch;

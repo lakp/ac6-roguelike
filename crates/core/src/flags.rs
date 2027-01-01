@@ -155,6 +155,7 @@ pub fn locate(mem: &impl Memory, manager: u64, flag: u32) -> Option<(u64, u8)> {
 }
 
 /// What a flag is believed to mean, for readable logs.
+#[cfg(feature = "diagnostics")]
 pub fn label(flag: u32) -> Option<&'static str> {
     let known = LABELS.binary_search_by_key(&flag, |l| l.0).ok().map(|i| LABELS[i].1);
     known.or_else(|| crate::mission::label(flag))
@@ -162,6 +163,7 @@ pub fn label(flag: u32) -> Option<&'static str> {
 
 /// Story and rank flags come from the Archipelago mod's in-game scans; 31xx from
 /// `UnlockParam_MenuCommand`.
+#[cfg(feature = "diagnostics")]
 #[rustfmt::skip]
 const LABELS: &[(u32, &str)] = &[
     (3122, "menu unlock: Mission"), (3123, "menu unlock: Assemble"), (3124, "menu unlock: Paint"),
@@ -288,6 +290,7 @@ mod tests {
         assert_eq!(locate(&FakeMemory::new(0x100), BASE, 7), None);
     }
 
+    #[cfg(feature = "diagnostics")]
     #[test]
     fn labels_are_sorted() {
         assert!(LABELS.windows(2).all(|w| w[0].0 < w[1].0));

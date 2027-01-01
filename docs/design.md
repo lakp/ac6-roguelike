@@ -1,15 +1,13 @@
 # Design
 
-What the mod does, for App Ver. 90, Regulation Ver. 1.09.1. How it does it is in [internals.md](internals.md).
+What the mod does, for App Ver. 90, Regulation Ver. 1.09.1. How it does it is in [internals.md](internals.md),
+and the build for developers in [diagnostics.md](diagnostics.md).
 
 - [Rules](#rules)
 - [Settings](#settings)
 - [Status](#status)
-- [Next version: 0.17.0](#next-version-0170)
+- [Version 0.17.0](#version-0170)
 - [Open questions](#open-questions)
-
-The rules and settings are those of 0.17.0. What differs in the current version, 0.16.1, is listed under
-[Next version](#next-version-0170).
 
 ## Rules
 
@@ -140,9 +138,11 @@ A value that makes no sense is reported in the log, and the default is used inst
 | F4 | Resets the parts in the garage, as an ending does |
 | F9 | Adds a numbered marker to the log |
 
+The developer build has a further section, `[diagnostics]`, see [diagnostics.md](diagnostics.md).
+
 ## Status
 
-Everything up to 0.16.1 is built and tried in the game.
+0.17.0 is built, but not tried in the game yet. Everything up to 0.16.1 is.
 
 | Feature | Since | Tried in the game |
 |---|---|---|
@@ -157,22 +157,24 @@ Everything up to 0.16.1 is built and tried in the game.
 | Photo mode on the pause button | 0.15.1 | Yes |
 | Full wipe | 0.16.1 | Yes, but the player had no OST chips left to take |
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
+| `pause_button` with three values | 0.17.0 | Not yet. Each worked in an earlier version |
+| Public build without diagnostics | 0.17.0 | Not yet |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
 **Dropped:** skipping the voice messages and popups about locked menus, and renaming or hiding options of the pause menu.
 
-## Next version: 0.17.0
+## Version 0.17.0
 
-The first version meant for players. Planned, not built yet:
+The first version meant for players. What is different from 0.16.1:
 
 | | 0.16.1 | 0.17.0 |
 |---|---|---|
-| Pause button | `block_pause_menu`, `true` or `false`. `true` opens photo mode | `pause_button`, with three values. `nothing` is new and the default |
+| Pause button | `block_pause_menu`, `true` or `false`. `true` opens photo mode | `pause_button`, with three values. `nothing` is the default |
 | `lock_menus` | Under `[debug]` | Under `[gameplay]` |
-| Debug keys | On by default. F9 always works | F1 to F4 and F9 stay, all off by default |
-| Diagnostics | Saves the game's code, scripts and state machines, and logs changes to flags and memory | Removed, along with their code |
-| `[diagnostics]` | Holds technical settings, such as waiting times | Gone. Its defaults are built in, and popups are always on |
+| Debug keys | On by default. F9 always works | F1 to F4 and F9, all off by default |
+| Diagnostics | Saves the game's code, scripts and state machines, and logs changes to flags and memory | Only in the developer build, which is not published. The public DLL does not contain them |
+| `[diagnostics]` | Also holds technical settings, such as waiting times | Only in the developer build, with three settings left. The others are built in, and popups are always on |
 | Log | Everything | Versions, settings, rewards, resets, warnings and errors |
 | Other game versions | No warning | The log warns that the version is not tested. What cannot be found with certainty stays off |
 | README | For testers | For players |

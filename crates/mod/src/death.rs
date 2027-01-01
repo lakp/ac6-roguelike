@@ -29,6 +29,7 @@ pub fn prepare(story: Story, game_data: u64) {
 }
 
 /// The object that decides what follows a mission.
+#[cfg(feature = "diagnostics")]
 pub fn flow() -> Option<u64> {
     STORY.get()?.0.flow()
 }

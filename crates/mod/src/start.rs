@@ -1,8 +1,8 @@
 //! Starts a new game with the JAILBREAK frame, and resets the player's parts in the garage: to the
 //! starter kit, with one random weapon. That happens on the first visit and after an ending.
 
-use crate::debug::{Award, random};
-use crate::log;
+use crate::award::{Award, random};
+use crate::{detail, log};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{Change, Tables};
@@ -23,7 +23,7 @@ pub unsafe fn replace_start(address: u64) -> Result<(), String> {
     let before = |mode, row| {
         /// Does something else, and does not use the row.
         const OTHER: u32 = 1;
-        log!("START: the game resets the player, mode {mode}, row {row}");
+        detail!("START: the game resets the player, mode {mode}, row {row}");
         if mode == OTHER {
             return;
         }
@@ -54,7 +54,7 @@ pub fn apply(why: &str, changes: &[Change]) -> Result<usize, String> {
         if !unsafe { Process.write(c.address, &c.new.to_le_bytes()) } {
             return Err(format!("{} cannot be changed", c.place));
         }
-        log!("{why}: {}: {} -> {}", c.place, c.old, c.new);
+        detail!("{why}: {}: {} -> {}", c.place, c.old, c.new);
     }
     Ok(changes.len())
 }
@@ -199,7 +199,7 @@ impl Reset {
         for (Part { item, index, entry, .. }, slot) in all.to_equip() {
             match slot {
                 Ok(slot) => {
-                    log!("START: putting {item} from {index} in slot {slot:#x}");
+                    detail!("START: putting {item} from {index} in slot {slot:#x}");
                     // SAFETY: the pattern identified the function. This is the game's thread, the
                     // part was just read, and the slot is for its kind.
                     unsafe { functions.equip(all.equipment, slot, *entry, *index) };
@@ -208,9 +208,9 @@ impl Reset {
             }
         }
         for Part { item, index, slots, .. } in all.to_take_off() {
-            log!("START: {item} is at {index}, in slots {slots:x?}");
+            detail!("START: {item} is at {index}, in slots {slots:x?}");
             for slot in slots {
-                log!("START: emptying slot {slot:#x}");
+                detail!("START: emptying slot {slot:#x}");
                 // SAFETY: as above, and a slot for weapons may be empty.
                 unsafe { functions.empty(all.equipment, *slot) };
             }
@@ -222,7 +222,7 @@ impl Reset {
                 .collect::<Vec<_>>()
                 .join(", ")
         });
-        log!("START: now on the AC: {on_ac:?}");
+        detail!("START: now on the AC: {on_ac:?}");
     }
 
     fn remove(&self, functions: Functions, all: &Parts) {
@@ -241,7 +241,7 @@ impl Reset {
                 log!("ERROR: {item} is no longer at {index}, nothing removed");
                 continue;
             }
-            log!("START: removing {item} at {index}");
+            detail!("START: removing {item} at {index}");
             // SAFETY: as above, and the part was still there.
             unsafe { functions.remove(all.inventory, *index) };
             if there() {

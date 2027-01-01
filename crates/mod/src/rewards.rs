@@ -1,7 +1,7 @@
 //! Replaces the parts in chests and those for Loghunt and the arena with random ones.
 
-use crate::debug::{Award, random};
-use crate::log;
+use crate::award::{Award, random};
+use crate::{detail, log};
 use ac6rl_core::config::Rewards;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
@@ -51,7 +51,7 @@ impl Giver {
     pub unsafe fn replace_chests(self, address: u64) -> Result<(), String> {
         let change = move |lot: &ac6rl_core::chest::Lot| {
             let items: Vec<_> = lot.entries().iter().map(|e| ItemId(e.item).to_string()).collect();
-            log!("CHEST holds [{}]", items.join(", "));
+            detail!("CHEST holds [{}]", items.join(", "));
             let inventory = self.inventory();
             let owned = |p, drawn: &[ItemId]| inventory.items.contains_key(&p) || drawn.contains(&p);
             let new = lot.replace(self.rewards.parts_per_chest, |drawn| {
@@ -91,7 +91,7 @@ impl Giver {
             let sources = SOURCES.get().unwrap_or(&none);
             let due = given().during_results(sources, reached, is_set);
             let names: Vec<_> = reached.iter().map(|r| r.part.to_string()).collect();
-            log!(
+            detail!(
                 "LOGHUNT results: {} reward(s) due, reached: [{}]",
                 due.len(),
                 names.join(", ")

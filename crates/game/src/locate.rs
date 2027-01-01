@@ -1,6 +1,6 @@
 //! Finds the game's functions and global objects.
 
-use crate::capture::bounds;
+use crate::extent::bounds;
 use crate::module::GameModule;
 use ac6rl_core::pattern::{Pattern, relative_target};
 use ac6rl_core::photo;
@@ -22,6 +22,7 @@ struct Site {
 
 pub const ADD_ITEM: &str = "AddItem";
 pub const ANNOUNCE_ITEM: &str = "AddItemAnnounced";
+#[cfg(feature = "diagnostics")]
 pub const ADD_FROM_CHEST: &str = "AddFromChest";
 /// Hands out what a chest holds.
 pub const EMPTY_CHEST: &str = "EmptyChest";
@@ -35,14 +36,17 @@ pub const LOGHUNT_GROW: &str = "GrowLoghuntList";
 pub const GIVE_FIXED: &str = "GiveFixedPart";
 /// Makes the menu step that shows large popups for new parts.
 pub const REWARD_POPUP: &str = "RewardPopup";
+#[cfg(feature = "diagnostics")]
 pub const CREATE_STEP: &str = "CreateMenuStep";
 /// Runs a menu step that consists of an open window.
 pub const RUN_WINDOW: &str = "RunWindow";
 /// Puts a menu in line to be opened.
+#[cfg(feature = "diagnostics")]
 pub const REQUEST_MENU: &str = "RequestMenu";
 /// Where the game looks at the flag that asks for photo mode.
 pub const START_PHOTO: &str = "StartPhotoMode";
 pub const SET_HEALTH: &str = "SetHealth";
+#[cfg(feature = "diagnostics")]
 pub const NEW_GAME: &str = "NewGame";
 /// Clears everything a save holds besides the player: arena, Loghunt and so on.
 pub const CLEAR_PROGRESS: &str = "ClearProgress";
@@ -50,11 +54,12 @@ pub const RESET_PLAYER: &str = "ResetPlayer";
 /// Puts a part in a slot of the AC, or nothing.
 pub const EQUIP: &str = "EquipPart";
 pub const REMOVE_ITEM: &str = "RemoveItem";
+#[cfg(feature = "diagnostics")]
 pub const NEW_ENTRY: &str = "NewInventoryEntry";
 pub const EVENT_FLAG_MAN: &str = "EventFlagMan";
 pub const GAME_DATA_MAN: &str = "GameDataMan";
 
-/// The first five patterns were published by the Archipelago mod and The Grand Archives' table.
+/// What the mod needs. The first patterns were published by the Archipelago mod and The Grand Archives' table.
 const SITES: &[Site] = &[
     Site {
         name: EVENT_FLAG_MAN,
@@ -77,22 +82,11 @@ const SITES: &[Site] = &[
         pattern: "?? 83 EC ?? 8B F2 ?? 8B E9 ?? 85 C0 74",
         resolve: Resolve::At(-8),
     },
-    Site {
-        name: "AddCOAM",
-        pattern: "?? 8B ?? ?? ?? 8D 0C 10 ?? 89 4C ?? 10",
-        resolve: Resolve::At(0),
-    },
     // The two callers that pass an add-item function on: the shop's, and the one for rewards.
     Site {
         name: ANNOUNCE_ITEM,
         pattern: "4C 8D 05 ?? ?? ?? ?? 8B D3 48 8D 4C 24 48 E8 ?? ?? ?? ?? 84 C0 74",
         resolve: Resolve::Relative(3, 7),
-    },
-    // Two calls in the function that empties a chest.
-    Site {
-        name: ADD_FROM_CHEST,
-        pattern: "89 75 6F 8B D3 48 8D 4D 6F E8 ?? ?? ?? ?? 85 C0 74",
-        resolve: Resolve::Relative(10, 14),
     },
     Site {
         name: EMPTY_CHEST,
@@ -134,20 +128,9 @@ const SITES: &[Site] = &[
         resolve: Resolve::Relative(26, 30),
     },
     Site {
-        name: CREATE_STEP,
-        pattern: "48 83 C1 10 48 8D 54 24 60 E8 ?? ?? ?? ?? 4C 8B F0 48 8B 7B 50 48 3B 38",
-        resolve: Resolve::Relative(10, 14),
-    },
-    Site {
         name: RUN_WINDOW,
         pattern: "4C 89 44 24 18 55 53 56 57 41 54 41 56 41 57 48 8B EC 48 83 EC 50 48 C7 45 D0 FE FF FF FF \
                   49 8B F0 4C 8B E2 48 8B F9 48 83 B9 30 01 00 00 00 0F 85 ?? ?? ?? ?? 48 83 B9 A8 00 00 00 00",
-        resolve: Resolve::At(0),
-    },
-    Site {
-        name: REQUEST_MENU,
-        pattern: "4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 56 41 57 48 81 EC A0 00 00 00 48 C7 44 24 40 FE FF FF FF \
-                  48 89 9C 24 D0 00 00 00 4D 8B F1 49 8B D8 48 8B F2 48 8B E9 45 33 FF 44 89 7C 24 30 48 8B 0D",
         resolve: Resolve::At(0),
     },
     Site {
@@ -160,13 +143,6 @@ const SITES: &[Site] = &[
         name: SET_HEALTH,
         pattern: "48 8B CB 8D 14 37 E8",
         resolve: Resolve::Relative(7, 11),
-    },
-    Site {
-        name: NEW_GAME,
-        pattern: "48 83 EC 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C9 75 2E \
-                  48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C8 4C 8D 05 ?? ?? ?? ?? BA B4 00 00 00 \
-                  48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 74 3F",
-        resolve: Resolve::At(0),
     },
     Site {
         name: CLEAR_PROGRESS,
@@ -187,6 +163,35 @@ const SITES: &[Site] = &[
                   89 44 24 20 E8",
         resolve: Resolve::At(0),
     },
+];
+
+/// The ones that only tell developers more about the game.
+#[cfg(feature = "diagnostics")]
+const MORE_SITES: &[Site] = &[
+    // Two calls in the function that empties a chest.
+    Site {
+        name: ADD_FROM_CHEST,
+        pattern: "89 75 6F 8B D3 48 8D 4D 6F E8 ?? ?? ?? ?? 85 C0 74",
+        resolve: Resolve::Relative(10, 14),
+    },
+    Site {
+        name: CREATE_STEP,
+        pattern: "48 83 C1 10 48 8D 54 24 60 E8 ?? ?? ?? ?? 4C 8B F0 48 8B 7B 50 48 3B 38",
+        resolve: Resolve::Relative(10, 14),
+    },
+    Site {
+        name: REQUEST_MENU,
+        pattern: "4C 89 4C 24 20 48 89 54 24 10 55 56 57 41 56 41 57 48 81 EC A0 00 00 00 48 C7 44 24 40 FE FF FF FF \
+                  48 89 9C 24 D0 00 00 00 4D 8B F1 49 8B D8 48 8B F2 48 8B E9 45 33 FF 44 89 7C 24 30 48 8B 0D",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: NEW_GAME,
+        pattern: "48 83 EC 28 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C9 75 2E \
+                  48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C8 4C 8D 05 ?? ?? ?? ?? BA B4 00 00 00 \
+                  48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 74 3F",
+        resolve: Resolve::At(0),
+    },
     Site {
         name: NEW_ENTRY,
         pattern: "48 8B C4 41 54 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 10 \
@@ -195,6 +200,8 @@ const SITES: &[Site] = &[
         resolve: Resolve::At(0),
     },
 ];
+#[cfg(not(feature = "diagnostics"))]
+const MORE_SITES: &[Site] = &[];
 
 #[derive(Clone, Debug, Default)]
 pub struct Found {
@@ -226,7 +233,7 @@ pub fn find(module: &GameModule, name: &str) -> Found {
 }
 
 fn search(module: &GameModule, wanted: impl Fn(&str) -> bool) -> BTreeMap<&'static str, Found> {
-    let sites: Vec<_> = SITES.iter().filter(|s| wanted(s.name)).collect();
+    let sites: Vec<_> = SITES.iter().chain(MORE_SITES).filter(|s| wanted(s.name)).collect();
     let mut found: BTreeMap<_, _> = sites.iter().map(|s| (s.name, Found::default())).collect();
     for range in &module.code {
         let code = GameModule::copy(range);
@@ -279,6 +286,7 @@ pub fn callers(module: &GameModule, target: u64) -> BTreeSet<u64> {
 }
 
 /// Starts of the functions whose code refers to one of these addresses in the game's data.
+#[cfg(feature = "diagnostics")]
 pub fn users(module: &GameModule, addresses: &[u64]) -> BTreeSet<u64> {
     let mut places = Vec::new();
     for range in &module.code {
@@ -299,6 +307,7 @@ pub fn users(module: &GameModule, addresses: &[u64]) -> BTreeSet<u64> {
 }
 
 /// Places in the game's data with this text, as the game's menus have it.
+#[cfg(feature = "diagnostics")]
 pub fn texts(module: &GameModule, text: &str) -> Vec<u64> {
     let wanted: Vec<_> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
     let find = |range: &std::ops::Range<u64>| {

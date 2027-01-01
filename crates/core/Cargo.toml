@@ -4,5 +4,9 @@ description = "Platform-independent logic: config, part catalogue, game data dec
 version.workspace = true
 edition.workspace = true
 
+[features]
+# What developers need to study the game. See docs/diagnostics.md.
+diagnostics = []
+
 [dependencies]
 memchr.workspace = true

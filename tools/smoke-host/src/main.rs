@@ -400,6 +400,20 @@ mod host {
         }
     }
 
+    /// The DLL looks for changes four times a second.
+    const NOTICED: Duration = Duration::from_millis(800);
+
+    /// Waits until the DLL says that it has started, and has looked around once.
+    fn wait_until_ready() {
+        for _ in 0..300 {
+            sleep(Duration::from_millis(100));
+            if std::fs::read_to_string("ac6-roguelike.log").is_ok_and(|log| log.contains("--- ready")) {
+                return sleep(NOTICED);
+            }
+        }
+        panic!("the DLL did not start");
+    }
+
     fn press(key: u8) {
         const UP: u32 = 2;
         unsafe {
@@ -633,7 +647,7 @@ mod host {
             results_site as *const (),
             check_site as *const (),
         ));
-        let chest_function = add_from_chest as *mut u8;
+        let chest_function = empty_chest as *mut u8;
         let chest_code = unsafe { chest_function.cast::<[u8; 8]>().read() };
 
         // Global flag groups 3 and 5, and one from the mission with mstID 140. Group 5 is the root.
@@ -677,7 +691,7 @@ mod host {
                 "DLL did not load"
             );
         }
-        sleep(Duration::from_millis(2500));
+        wait_until_ready();
         unsafe {
             reset_player(2, player.0, 800);
             let reset = std::ptr::addr_of!(RESET).read_volatile();
@@ -694,7 +708,7 @@ mod host {
             grant_site(&item, 1);
             assert_eq!(granted(), (item, 1), "hook must pass the grant through");
         }
-        sleep(Duration::from_millis(800));
+        sleep(NOTICED);
 
         let (jailbreak, sna) = ((1, 50_900_000), (0, 30_270_000));
         run_command(251, jailbreak.0, jailbreak.1);
@@ -759,10 +773,10 @@ mod host {
         sleep(Duration::from_millis(200));
         assert_eq!(blocks.get(win), 0x30, "F2 must turn on 5051 only");
         blocks.put(progress, 0x60u8);
-        sleep(Duration::from_millis(300));
+        sleep(NOTICED);
         assert_eq!(blocks.get(win), 0x20, "5051 must go off again");
         blocks.put(progress, 0x70u8);
-        sleep(Duration::from_millis(300));
+        sleep(NOTICED);
 
         // F1 does nothing between missions.
         press(0x70);
@@ -791,7 +805,7 @@ mod host {
         // The game tearing its data down must not take the DLL with it.
         man.put(0x38, 0xDEAD_0000u64);
         gdm.put(0x08, 0xDEAD_0000u64);
-        sleep(Duration::from_millis(500));
+        sleep(NOTICED);
         println!("host finished");
         std::process::exit(0);
     }

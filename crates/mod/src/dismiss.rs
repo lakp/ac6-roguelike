@@ -1,6 +1,6 @@
 //! Closes a popup that does not react to the player.
 
-use crate::log;
+use crate::{detail, log};
 use ac6rl_game::popup;
 use ac6rl_game::window::AnyButton;
 use std::time::{Duration, Instant};
@@ -29,7 +29,7 @@ impl Dismisser {
             other => other.insert((number, Instant::now(), None)),
         };
         if pressed && press.is_none() && since.elapsed() > SETTLE {
-            log!("popup: a button was pressed");
+            detail!("popup: a button was pressed");
             *press = Some(Instant::now());
         }
         if press.take_if(|p| p.elapsed() > GRACE).is_some() {

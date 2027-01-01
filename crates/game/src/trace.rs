@@ -1,9 +1,9 @@
 //! Observes calls to some of the game's functions.
 
-use crate::grants::callers;
 use crate::hook;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
+use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
 /// A function with up to six parameters, none of which is a fraction. The last two are on the stack, where
 /// reading them does no harm if the function has fewer.
@@ -41,6 +41,15 @@ unsafe extern "system" fn called<const SLOT: usize>(a1: u64, a2: u64, a3: u64, a
     let _ = catch_unwind(AssertUnwindSafe(|| observer([a1, a2, a3, a4], callers())));
     // SAFETY: forwards the game's own arguments.
     unsafe { original(a1, a2, a3, a4, a5, a6) }
+}
+
+/// Return addresses, innermost first.
+#[inline(never)]
+pub fn callers() -> Vec<u64> {
+    let mut frames = [std::ptr::null_mut(); 24];
+    // SAFETY: `frames` has room for the requested number of entries.
+    let n = unsafe { RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut()) };
+    frames[..usize::from(n)].iter().map(|f| *f as u64).collect()
 }
 
 #[cfg(test)]

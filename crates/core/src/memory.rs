@@ -31,6 +31,7 @@ pub trait Memory {
 }
 
 /// Two numbers of 32 bits for a log, or `None` if there is nothing to show: both are 0, or may be text.
+#[cfg(feature = "diagnostics")]
 pub fn graph_word(word: u64) -> Option<String> {
     let bytes = word.to_le_bytes();
     let printable = |b: &u8| (0x20..0x7F).contains(b);
@@ -54,7 +55,7 @@ pub(crate) fn u64_at(b: &[u8], off: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(off..off + 8)?.try_into().ok()?))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "diagnostics"))]
 mod tests {
     use super::graph_word;
 

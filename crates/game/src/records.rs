@@ -3,7 +3,7 @@
 //! For a new game, one function of the game clears everything a save holds, one object after another. That
 //! would be too much here, so only the functions for these three objects are read from its code.
 
-use crate::capture::bounds;
+use crate::extent::bounds;
 use crate::module::GameModule;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;

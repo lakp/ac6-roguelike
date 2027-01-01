@@ -19,6 +19,7 @@ const SUCCESS_OVER: u32 = 5405;
 const SUCCESS_SCREEN: u32 = 5424;
 
 /// Name of a flag from the shared range.
+#[cfg(feature = "diagnostics")]
 pub fn label(flag: u32) -> Option<&'static str> {
     if flag < FIRST {
         return None;
@@ -105,6 +106,7 @@ fn any(flags: &Snapshot, on: u32, off: &[u32]) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "diagnostics")]
     #[test]
     fn labels_only_mission_flags() {
         assert_eq!(label(2_102_605_414), Some("mission: FAILED"));

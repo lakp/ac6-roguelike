@@ -1,96 +1,103 @@
 # ac6-roguelike
 
-A roguelike mode for Armored Core VI: Fires of Rubicon, as a DLL loaded by
-[me3](https://github.com/garyttierney/me3). Built on Linux, for use under Proton or Windows.
+A roguelike mode for Armored Core VI: Fires of Rubicon. You start with little, every mission you win gives a random part, and a death takes
+them all away.
 
-**Current state: testing build.** These rules of [docs/design.md](docs/design.md) work:
+Made for App Ver. 90, Regulation Ver. 1.09.1. It is a DLL loaded by [me3](https://github.com/garyttierney/me3), for Windows or for Proton on
+Linux.
 
-- A new game starts with the JAILBREAK frame. The first visit to the garage swaps all weapons for a random one.
-- Winning a story mission, other than the first, gives a random part you do not own, with a popup in the garage. The number of parts and the
-  odds for weapons, frame parts and internals are set under `[rewards]` in `ac6-roguelike.ini`.
-- Chests, Loghunt rewards and arena rewards that hold a part give random parts instead. How many is set in the same
-  place.
-- After an ending, when the next playthrough begins, all parts go back to the starter kit and one random weapon.
-  Everything else is kept. If you quit before that is done, it happens when you next load that save.
-- The shop, training missions and mission replay stay locked, unless `lock_menus` is off under `[debug]`.
-- The game no longer gives parts for free (ALBA, MELANDER C3, VE-60SNA and so on). That includes the parts of DLCs.
-- If the next mission is Destroy the Ice Worm and you own no VE-60SNA, the reward before it is one, left or right.
+## The rules
 
-The build also records what the game does, for the rules still to come, and has keys that speed up testing.
+- **Start:** a new game begins with the JAILBREAK frame. On your first visit to the garage, after Illegal Entry, all your weapons are swapped for
+  a random one.
+- **Winning a mission** gives a random part that you do not own. So do chests, Loghunt rewards and arena rewards that hold a part
+  in the unmodded game.
+- **Nothing else gives parts.** The shop, training and mission replay are locked, and the game no longer gives parts for free.
+- **Death:** if you fail a mission or lose an arena fight, you lose your parts, and the story starts over in the garage after Illegal
+  Entry. Failing Illegal Entry itself is not a death.
+- **Reaching an ending** also resets your parts. Everything else carries over to the next playthrough.
+- **The Ice Worm:** if that mission is next and you own no VE-60SNA, your next part is one.
 
-## Running it
+COAM, archive data, paint, emblems and AC designs are always kept. [docs/design.md](docs/design.md) has the rules in full.
 
-1. Back up your save folder.
-2. Unzip `ac6-roguelike.zip` anywhere and keep its files together.
-3. Launch the profile from that folder:
+## Installing
+
+1. Install [me3](https://github.com/garyttierney/me3).
+2. **Back up your save.** Copy this folder somewhere safe:
+   - Windows: `%APPDATA%\ArmoredCore6`
+   - Proton: `steamapps/compatdata/1888160/pfx/drive_c/users/steamuser/AppData/Roaming/ArmoredCore6` in your Steam library
+3. Unzip the mod anywhere and keep its files together.
+4. Launch the profile from that folder:
 
    ```bash
    me3 launch -p ac6-roguelike.me3
    ```
 
-me3 copies your save to `AC6Roguelike.sl2` the first time and uses only the copy afterwards.
-The profile keeps the game offline.
+5. Start a new game.
 
-If you use a profile of your own, it needs this line. Without it the game's copy protection, Arxan, keeps running and
-undoes the mod's changes to the game's functions after a while. The log warns about it.
+The first time, me3 copies your save to `AC6Roguelike.sl2`, and the mod only uses that copy. Your normal save stays as it is for playing
+without the mod. The profile keeps the game offline.
+
+If you use a profile of your own, it needs this line. Without it, the game undoes the mod's changes after a while:
 
 ```toml
 disable_arxan = true
 ```
 
-| Key | Does |
+## Settings
+
+They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start of the game.
+
+| Section | Setting | Default | Meaning |
+|---|---|---|---|
+| `[gameplay]` | `pause_button` | `nothing` | What the pause button does in missions and arena fights: `nothing`, `photo_mode` or `pause_menu`. With `nothing`, there is no way to pause. Illegal Entry always has its pause menu |
+| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked. With `false`, replayed missions count like any other: a win gives parts, a failure is a death |
+| | `wipe_ng_plus_progress` | `false` | With `true`, a death also takes you back to the first playthrough and resets the endings seen, arena, Loghunt, OS Tuning, OST chips and the chests that hold parts. This cannot be undone |
+| `[rewards]` | `parts_per_mission` | 1 | Parts for each mission won |
+| | `parts_per_chest` | 1 | Parts for each chest that holds one |
+| | `parts_per_loghunt_reward` | 1 | Parts for each Loghunt reward that is one |
+| | `parts_per_arena_reward` | 1 | Parts for each of the five arena opponents that give one |
+| | `weapon_odds`, `frame_odds`, `internal_odds` | 40, 35, 25 | How likely each kind of part is, compared to the others |
+| | `balance_slots` | `true` | Favors the slots you own the fewest parts for |
+| `[debug]` | `keys` | `false` | Turns on the keys below |
+
+| Key for testing | Does |
 |---|---|
-| **F1** | Awards a random part you do not own, in the garage or during a mission. Its popup shows in the garage |
-| **F2** | Wins the current mission, once you have control of your AC |
-| **F3** | Toggles enemies that die in one hit. Allies die in one hit too |
-| **F4** | Resets your parts in the garage, as an ending does |
-| **F9** | Adds a numbered marker to the log, along with everything currently known |
+| F1 | Gives a random part, in the garage or during a mission. Its popup shows in the garage |
+| F2 | Wins the current mission |
+| F3 | Makes enemies and allies die in one hit, or stops that |
+| F4 | Resets your parts in the garage, as an ending does |
+| F9 | Adds a numbered marker to the log |
 
-The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
-`ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
+## If something goes wrong
 
-During missions and arena fights, the pause button opens photo mode instead of the pause menu, except in Illegal Entry. Set `block_pause_menu = false`
-to have it. Quitting or restarting then costs nothing.
+Look into `ac6-roguelike.log`, next to the DLL, for lines with `WARNING` or `ERROR`. The log of the session before is
+`ac6-roguelike.previous.log`. Both tell about your settings, rewards and resets, and contain no account details or file paths.
 
-Failing a mission or losing an arena fight starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
-failure menu, no results screen and no COAM. Back up your save before you try it.
+With another version of the game, the log says that it was not tested. What the mod cannot find with certainty then stays off.
 
-With `wipe_ng_plus_progress = true`, this also goes back to the first playthrough, clears the endings seen, the arena, Loghunt and OS Tuning,
-takes all OST chips, and closes the chests that hold parts again. It cannot be undone. COAM, archive data, paint, emblems and AC designs are
-always kept.
+To remove the mod, start the game without the profile.
 
-If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups, photo mode instead of the pause menu, and the reset after a
-lost arena fight need that setting.
+## For developers
 
-The build also saves these files next to the log. All contain parts of the game, so do not commit or publish them:
-
-- `ac6-roguelike.scripts.txt`: the scripts of each mission you play, saved 10 seconds after it loads.
-- `ac6-roguelike.machines.txt`: the state machines that run each mission you play.
-- `ac6-roguelike.code.txt`: the machine code of functions that add items, show menus, or reset what a save holds.
-- `ac6-roguelike.menus.txt`: how the failure menu is put together, and the pause menu if it is not blocked.
-
-## Building
-
-Needs a stable Rust toolchain and mingw-w64 (`gcc-mingw-w64-x86-64` on Debian and Ubuntu).
+Building needs a stable Rust toolchain and mingw-w64 (`gcc-mingw-w64-x86-64` on Debian and Ubuntu).
 
 ```bash
 rustup target add x86_64-pc-windows-gnu
-tools/package.sh
 ```
 
 | Command | Does |
 |---|---|
-| `cargo test` | Tests the platform-independent logic |
-| `cargo dll` | Builds just the DLL |
-| `tools/smoke-test.sh` | Needs `wine` and `xvfb`. Loads the DLL into a stand-in for the game under Wine and checks its log |
-
-## Layout
+| `tools/package.sh` | Builds the public version and zips it into `target/` |
+| `tools/package.sh --diagnostics` | The same for the developer build, which also records what the game does. Do not publish it, see [docs/diagnostics.md](docs/diagnostics.md) |
+| `cargo test -p ac6rl-core` | Tests the platform-independent logic |
+| `tools/smoke-test.sh` | Needs `wine` and `xvfb`. Loads both builds into a stand-in for the game and checks their logs |
 
 | Path | Contents |
 |---|---|
-| `crates/core` | Config, part catalogue, decoding of game data. No platform code |
+| `crates/core` | Settings, part catalogue, rules, decoding of game data. No platform code |
 | `crates/game` | Memory access, function lookup and hooks for the running game |
-| `crates/mod` | The DLL |
-| `dist` | Settings file and me3 profile |
-| `docs` | [design.md](docs/design.md): rules, settings and plans. [internals.md](docs/internals.md): how it works |
+| `crates/mod` | The DLL. `src/diagnostics` is only in the developer build |
+| `dist` | Settings files and me3 profile |
+| `docs` | [design.md](docs/design.md): rules, settings and plans. [internals.md](docs/internals.md): how it works. [diagnostics.md](docs/diagnostics.md): the developer build |
 | `tools` | Packaging and the Wine smoke test |

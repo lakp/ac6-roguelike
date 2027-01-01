@@ -1,13 +1,19 @@
 //! The DLL me3 loads.
 #![cfg(windows)]
 
+mod award;
 mod death;
 mod debug;
+/// Records what the game does. The public build has an empty version of it, so that the rest works the same.
+#[cfg_attr(not(feature = "diagnostics"), path = "no_diagnostics.rs")]
 mod diagnostics;
 mod dismiss;
+mod game;
 mod log;
 mod photo;
 mod rewards;
+mod rules;
+mod setup;
 mod start;
 mod wipe;
 
@@ -33,7 +39,12 @@ fn start() {
     log::open(&dir);
     std::panic::set_hook(Box::new(|p| log!("PANIC: {p}")));
 
-    log!("ac6-roguelike {} testing build", env!("CARGO_PKG_VERSION"));
+    let build = if cfg!(feature = "diagnostics") {
+        ", developer build"
+    } else {
+        ""
+    };
+    log!("ac6-roguelike {}{build}", env!("CARGO_PKG_VERSION"));
     let config = match std::fs::read(dir.join(INI)) {
         Ok(bytes) => {
             let (config, warnings) = Config::parse(&String::from_utf8_lossy(&bytes));
@@ -48,5 +59,5 @@ fn start() {
         }
     };
     log!("{config:?}");
-    diagnostics::run(&config);
+    rules::run(&config);
 }

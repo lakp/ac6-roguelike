@@ -4,6 +4,10 @@ description = "Bindings to the running Armored Core 6 process"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# What developers need to study the game. See docs/diagnostics.md.
+diagnostics = ["ac6rl-core/diagnostics"]
+
 [target.'cfg(windows)'.dependencies]
 ac6rl-core.workspace = true
 from-singleton.workspace = true

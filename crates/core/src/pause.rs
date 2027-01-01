@@ -30,19 +30,26 @@ struct Failure {
     hidden: bool,
 }
 
+/// What the button for the pause menu does during missions and arena fights.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PauseButton {
+    #[default]
+    Nothing,
+    PhotoMode,
+    /// As in the unmodded game.
+    PauseMenu,
+}
+
 /// Decides about each window when it is about to open.
 #[derive(Clone, Copy, Debug)]
 pub struct Gate {
-    block_pause: bool,
+    button: PauseButton,
     failure: Option<Failure>,
 }
 
 impl Gate {
-    pub const fn new(block_pause: bool) -> Self {
-        Self {
-            block_pause,
-            failure: None,
-        }
+    pub const fn new(button: PauseButton) -> Self {
+        Self { button, failure: None }
     }
 
     /// The game has asked for the failure menu. It is `hidden` if the story is about to begin anew.
@@ -77,7 +84,11 @@ impl Gate {
             }
         }
         match row {
-            Some(row) if self.block_pause && blocked(row) => Opening::Photo,
+            Some(row) if blocked(row) => match self.button {
+                PauseButton::Nothing => Opening::Refuse,
+                PauseButton::PhotoMode => Opening::Photo,
+                PauseButton::PauseMenu => Opening::Allow,
+            },
             _ => Opening::Allow,
         }
     }
@@ -95,11 +106,16 @@ mod tests {
 
     const MISSION: Option<i32> = Some(5020);
     const FIGHT: Option<i32> = Some(9410);
+    /// What the button does where the pause menu is blocked.
+    const BUTTONS: [(PauseButton, Opening); 3] = [
+        (PauseButton::Nothing, Refuse),
+        (PauseButton::PhotoMode, Photo),
+        (PauseButton::PauseMenu, Allow),
+    ];
 
     #[test]
     fn blocks_the_pause_menu_where_it_matters() {
         let now = Instant::now();
-        let mut gate = Gate::new(true);
         let rows = [
             MISSION,
             FIGHT,
@@ -109,16 +125,17 @@ mod tests {
             Some(-1),
             None,
         ];
-        let expected = [Photo, Photo, Allow, Allow, Allow, Allow, Allow];
-        assert_eq!(rows.map(|row| gate.open(row, now)), expected);
-        let mut gate = Gate::new(false);
-        assert_eq!(rows.map(|row| gate.open(row, now)), [Allow; 7]);
+        for (button, there) in BUTTONS {
+            let mut gate = Gate::new(button);
+            let expected = [there, there, Allow, Allow, Allow, Allow, Allow];
+            assert_eq!(rows.map(|row| gate.open(row, now)), expected, "{button:?}");
+        }
     }
 
     #[test]
     fn lets_the_failure_menu_open_once() {
         let now = Instant::now();
-        let mut gate = Gate::new(true);
+        let mut gate = Gate::new(PauseButton::PhotoMode);
         gate.failure_menu(MISSION, false, now);
         assert_eq!(gate.open(MISSION, now), Allow);
         assert_eq!(gate.open(MISSION, now), Photo, "that is the pause menu");
@@ -131,18 +148,18 @@ mod tests {
     #[test]
     fn hides_the_failure_menu_on_the_way_to_a_new_start() {
         let now = Instant::now();
-        for block_pause in [true, false] {
-            let mut gate = Gate::new(block_pause);
+        for (button, there) in BUTTONS {
+            let mut gate = Gate::new(button);
             gate.failure_menu(FIGHT, true, now);
             assert_eq!(gate.open(FIGHT, now), Wait);
             assert_eq!(gate.open(FIGHT, now + Duration::from_secs(4)), Wait);
             let mut left = gate;
             assert_eq!(left.open(Some(9001), now + Duration::from_secs(5)), Refuse);
             let next = left.open(MISSION, now + Duration::from_secs(6));
-            assert_eq!(next, if block_pause { Photo } else { Allow }, "that is the pause menu");
+            assert_eq!(next, there, "that is the pause menu");
             let mut unseen = gate;
             let next = unseen.open(MISSION, now + Duration::from_secs(60));
-            assert_eq!(next, if block_pause { Photo } else { Allow }, "it went with the fight");
+            assert_eq!(next, there, "it went with the fight");
             assert_eq!(
                 gate.open(FIGHT, now + Duration::from_secs(9)),
                 Allow,

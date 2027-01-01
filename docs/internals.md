@@ -207,7 +207,7 @@ locked, and removing the mod brings the menus back.
 ### Pause menu and photo mode
 
 - The pause menu and the failure menu share the window `01_MainMenu`, but only the failure menu is made by +0xdc1e40. So the
-  mod refuses a window of this name unless that function was called just before.
+  mod refuses a window of this name unless that function was called just before. With `pause_button = nothing`, that is all.
 - For photo mode, it also sets the flag at `CSPhotoModeMan` +0x418. The game looks at it once per frame (+0xa54230),
   asks +0xa54dc0 whether photo mode can open, and opens it with +0xa53da0. Both offsets are read from that code.
 - If photo mode is not open after 150 ms, the mod asks again, up to 600 ms after the button. Then it gives up and clears

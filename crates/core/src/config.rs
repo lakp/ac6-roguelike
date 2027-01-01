@@ -1,19 +1,20 @@
 //! `ac6-roguelike.ini`.
 
+use crate::pause::PauseButton;
 use crate::pool::Odds;
-use std::time::Duration;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
-    /// Enables the testing keys F1 to F4.
-    pub debug_keys: bool,
+    /// What the pause button does during missions and arena fights.
+    pub pause_button: PauseButton,
     /// Keeps the shop, training and mission replay locked.
     pub lock_menus: bool,
-    /// Keeps the pause menu from opening during missions and arena fights.
-    pub block_pause_menu: bool,
     /// A death also resets chests and the progress that outlasts the story.
     pub wipe_ng_plus_progress: bool,
     pub rewards: Rewards,
+    /// Turns on the testing keys, F1 to F4 and F9.
+    pub debug_keys: bool,
+    #[cfg(feature = "diagnostics")]
     pub diagnostics: Diagnostics,
 }
 
@@ -42,42 +43,31 @@ impl Default for Rewards {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What to record, for developers.
+#[cfg(feature = "diagnostics")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Diagnostics {
-    /// Hook the game's add-item function to log where each grant comes from.
+    /// Hook more of the game's functions, to log where items and menus come from.
     pub hook_grants: bool,
-    /// Save the machine code of functions that add items next to the log.
+    /// Save the machine code of functions next to the log.
     pub save_code: bool,
     /// Save the scripts and state machines of each mission visited next to the log.
     pub save_scripts: bool,
-    pub poll_interval: Duration,
-    /// How long to wait after the game window appears before touching anything.
-    pub startup_delay: Duration,
-    /// Give up waiting for the game window after this long and carry on.
-    pub window_timeout: Duration,
-    /// Event flags at or above this ID are ignored.
-    pub max_flag: u32,
-    /// Stop logging a value after it has changed this many times.
-    pub mute_after: u32,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            debug_keys: true,
+            pause_button: PauseButton::default(),
             lock_menus: true,
-            block_pause_menu: true,
             wipe_ng_plus_progress: false,
             rewards: Rewards::default(),
+            debug_keys: false,
+            #[cfg(feature = "diagnostics")]
             diagnostics: Diagnostics {
                 hook_grants: true,
                 save_code: true,
                 save_scripts: true,
-                poll_interval: Duration::from_millis(250),
-                startup_delay: Duration::from_millis(5000),
-                window_timeout: Duration::from_millis(120_000),
-                max_flag: u32::MAX,
-                mute_after: 20,
             },
         }
     }
@@ -119,15 +109,17 @@ impl Config {
     }
 
     fn set(&mut self, section: &str, key: &str, value: &str) -> Result<(), String> {
-        let d = &mut self.diagnostics;
         let r = &mut self.rewards;
         match (section, key) {
-            ("diagnostics", "hook_grants") => d.hook_grants = boolean(value)?,
-            ("diagnostics", "save_code") => d.save_code = boolean(value)?,
-            ("diagnostics", "save_scripts") => d.save_scripts = boolean(value)?,
+            #[cfg(feature = "diagnostics")]
+            ("diagnostics", "hook_grants") => self.diagnostics.hook_grants = boolean(value)?,
+            #[cfg(feature = "diagnostics")]
+            ("diagnostics", "save_code") => self.diagnostics.save_code = boolean(value)?,
+            #[cfg(feature = "diagnostics")]
+            ("diagnostics", "save_scripts") => self.diagnostics.save_scripts = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
-            ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
-            ("gameplay", "block_pause_menu") => self.block_pause_menu = boolean(value)?,
+            ("gameplay", "lock_menus") => self.lock_menus = boolean(value)?,
+            ("gameplay", "pause_button") => self.pause_button = pause_button(value)?,
             ("gameplay", "wipe_ng_plus_progress") => self.wipe_ng_plus_progress = boolean(value)?,
             ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
             ("rewards", "parts_per_chest") => r.parts_per_chest = number(value)?,
@@ -137,11 +129,6 @@ impl Config {
             ("rewards", "frame_odds") => r.odds.frame = number(value)?,
             ("rewards", "internal_odds") => r.odds.internal = number(value)?,
             ("rewards", "balance_slots") => r.odds.balance_slots = boolean(value)?,
-            ("diagnostics", "poll_interval_ms") => d.poll_interval = millis(value, 50)?,
-            ("diagnostics", "startup_delay_ms") => d.startup_delay = millis(value, 0)?,
-            ("diagnostics", "window_timeout_ms") => d.window_timeout = millis(value, 0)?,
-            ("diagnostics", "max_flag") => d.max_flag = number(value)?,
-            ("diagnostics", "mute_after") => d.mute_after = number(value)?,
             _ => return Err(format!("unknown setting [{section}] {key}")),
         }
         Ok(())
@@ -160,31 +147,70 @@ fn number(v: &str) -> Result<u32, String> {
     v.parse().map_err(|_| format!("\"{v}\" is not a whole number"))
 }
 
-fn millis(v: &str, min: u32) -> Result<Duration, String> {
-    Ok(Duration::from_millis(number(v)?.max(min).into()))
+fn pause_button(v: &str) -> Result<PauseButton, String> {
+    match v.to_ascii_lowercase().as_str() {
+        "nothing" => Ok(PauseButton::Nothing),
+        "photo_mode" => Ok(PauseButton::PhotoMode),
+        "pause_menu" => Ok(PauseButton::PauseMenu),
+        _ => Err(format!("\"{v}\" is not nothing, photo_mode or pause_menu")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const SHIPPED: &str = include_str!("../../../dist/ac6-roguelike.ini");
+
     #[test]
     fn shipped_ini_is_the_defaults() {
-        let (cfg, warnings) = Config::parse(include_str!("../../../dist/ac6-roguelike.ini"));
+        let (cfg, warnings) = Config::parse(SHIPPED);
         assert_eq!(warnings, Vec::<String>::new());
         assert_eq!(cfg, Config::default());
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn so_are_the_settings_for_developers() {
+        let ini = format!("{SHIPPED}{}", include_str!("../../../dist/diagnostics.ini"));
+        let (cfg, warnings) = Config::parse(&ini);
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(cfg, Config::default());
+        let (cfg, warnings) = Config::parse("[Diagnostics]\nHook_Grants = off ; comment\nsave_code=0");
+        assert_eq!(warnings, Vec::<String>::new());
+        assert!(!cfg.diagnostics.hook_grants && !cfg.diagnostics.save_code && cfg.diagnostics.save_scripts);
     }
 
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Diagnostics]\r\nHook_Grants = off ; comment\r\npoll_interval_ms=1\nmax_flag=x\nnope\n[debug]\nlock_menus=false\n[gameplay]\nblock_pause_menu=no\nwipe_ng_plus_progress = yes\n[other]\na=1",
+            "\u{feff}[Gameplay]\r\nLock_Menus = off ; comment\r\nwipe_ng_plus_progress=Yes\nnope\n[debug]\nkeys=1\n[other]\na=1",
         );
-        assert!(cfg.wipe_ng_plus_progress);
-        assert!(!cfg.diagnostics.hook_grants && !cfg.lock_menus && !cfg.block_pause_menu);
-        assert_eq!(cfg.diagnostics.poll_interval, Duration::from_millis(50));
-        assert_eq!(cfg.diagnostics.max_flag, Config::default().diagnostics.max_flag);
-        assert_eq!(warnings.len(), 3);
+        assert!(!cfg.lock_menus && cfg.wipe_ng_plus_progress && cfg.debug_keys);
+        assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn the_pause_button_has_three_uses() {
+        let read = |value: &str| Config::parse(&format!("[gameplay]\npause_button = {value}"));
+        for (value, expected) in [
+            ("nothing", PauseButton::Nothing),
+            ("Photo_Mode", PauseButton::PhotoMode),
+            ("pause_menu", PauseButton::PauseMenu),
+        ] {
+            let (cfg, warnings) = read(value);
+            assert_eq!((cfg.pause_button, warnings.len()), (expected, 0), "{value}");
+        }
+        let (cfg, warnings) = read("true");
+        assert_eq!((cfg.pause_button, warnings.len()), (PauseButton::Nothing, 1));
+    }
+
+    #[test]
+    fn settings_of_older_versions_are_reported() {
+        let old =
+            "[gameplay]\nblock_pause_menu = false\n[debug]\nlock_menus = false\n[diagnostics]\npoll_interval_ms = 50";
+        let (cfg, warnings) = Config::parse(old);
+        assert_eq!((cfg, warnings.len()), (Config::default(), 3));
     }
 
     #[test]

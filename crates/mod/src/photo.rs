@@ -1,6 +1,6 @@
 //! Opens photo mode when the pause menu was kept from opening.
 
-use crate::log;
+use crate::{detail, log};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::photo::{Flags, PhotoMode, Step};
 use ac6rl_game::locate;
@@ -55,8 +55,8 @@ fn step(flags: Flags, slot: u64) {
                 log!("ERROR: photo mode cannot be asked for");
             }
         }
-        Step::Opened(after) => log!("PHOTO MODE: open, {} ms after the button", after.as_millis()),
-        Step::Closed(after) => return log!("PHOTO MODE: closed after {} ms", after.as_millis()),
+        Step::Opened(after) => detail!("PHOTO MODE: open, {} ms after the button", after.as_millis()),
+        Step::Closed(after) => return detail!("PHOTO MODE: closed after {} ms", after.as_millis()),
         Step::Refused => {
             // It must not open later, out of nowhere.
             let ignored = is_set(flags.wanted) && set(0);

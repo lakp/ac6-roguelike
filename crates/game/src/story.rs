@@ -3,7 +3,7 @@
 //! After an ending, a command of the state machines calls a function that shows the results, clears the
 //! story's progress and goes to the garage. That function is found through the code for the command.
 
-use crate::capture::bounds;
+use crate::extent::bounds;
 use crate::module::GameModule;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;

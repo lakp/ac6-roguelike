@@ -1,6 +1,6 @@
 //! Resets what outlasts a new start of the story: chests, and the flags for arena and Loghunt progress.
 
-use crate::debug::set_flag;
+use crate::game::set_flag;
 use crate::log;
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::watch::ranges;
