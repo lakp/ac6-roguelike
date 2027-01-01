@@ -367,11 +367,13 @@ What came of it:
 
 - `CSPhotoModeMan` is updated once per frame by +0xa54230. If photo mode is not open (+0x10) and the flag at +0x418 is set, that
   asks +0xa54dc0 whether it can open, and calls +0xa53da0 to open it. Then it clears the flag. Both offsets are read from this code.
-- The window (`02_PhotoMode`) has the same parent as the pause menu and not the pause menu itself, so it should not need that menu.
-- Each time the pause menu is refused, the mod sets the flag to 1. What the game itself sets it to is not recorded, and +0xa54dc0
-  gets that value. So 0.15.1 saves the code that uses `CSPhotoModeMan`.
+- The window (`02_PhotoMode`) has the same parent as the pause menu and not the pause menu itself, so it does not need that menu.
+- Each time the pause menu is refused, the mod sets the flag to 1. +0xa54dc0 gets the value, and only looks at whether it is 0.
+- In the test of 0.15.1 it opened 6 to 9 ms after the button, in a mission and in arena fights, and closed without trouble. Winning
+  and losing worked as usual afterwards.
 - If photo mode is not open after 150 ms, the mod asks again, up to 600 ms after the button. Then it gives up and clears the flag.
-  For 400 ms after photo mode closes the mod does not open it again, in case the same press reaches the pause menu.
+  For 400 ms after photo mode closes the mod does not open it again, in case the same press reaches the pause menu. No press
+  did so within 150 ms in the test, but four came in the rest of that time and were ignored, so this can be shorter.
 
 ## Losing in the arena (0.15.0)
 
@@ -407,7 +409,6 @@ mod gives it, with the large popup.
 
 ## Open questions
 
-- Does photo mode open and close without the pause menu, and in arena fights?
 - Can the results be skipped on the way to a new start?
 - What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?
