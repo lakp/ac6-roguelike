@@ -104,8 +104,7 @@ Illegal Entry always has its pause menu. The pause menu itself is never changed.
 With `lock_menus = true`, the shop, training and mission replay stay locked, and their entries are hidden. The game still
 announces them with its voice messages and popups.
 
-With `false`, they open as in the unmodded game. A mission that is replayed then counts like any other: winning it gives
-parts, and failing it is a death.
+`false` is only for testing: they open as in the unmodded game.
 
 ### What the mod leaves alone
 
@@ -207,5 +206,3 @@ is different when something goes wrong:
 - Does a full wipe take OST chips that were not spent?
 - Does a Loghunt rank reached in a failed mission still count? If so, without a full wipe, its parts would be given in the
   garage after the reset.
-- Do replayed missions give parts and count as deaths, as described for `lock_menus = false`? The code does not treat them
-  differently, but that has not been tested on purpose.
