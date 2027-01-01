@@ -145,7 +145,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 
 ## Status
 
-1.0.0 has not been tried in the game yet. 0.17.0 and 0.17.1 were, between them with all values of `pause_button`.
+1.0.0 was tried in the game: missions, an ending, a chest, Loghunt, C3 parts as rewards, and the log turned off.
 
 | Feature | Since | Tried in the game |
 |---|---|---|
@@ -162,7 +162,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | VE-60SNA at random, and before the Ice Worm | 0.16.1 | Yes, in NG+ |
 | `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
-| Log that can be turned off | 1.0.0 | Not yet |
+| Log that can be turned off | 1.0.0 | Yes |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
