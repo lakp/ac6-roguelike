@@ -61,6 +61,9 @@ pub const NEW_ENTRY: &str = "NewInventoryEntry";
 /// `bool (int opponent)`. Whether the player has beaten this arena opponent.
 #[cfg(feature = "diagnostics")]
 pub const IS_BEATEN: &str = "IsOpponentBeaten";
+/// `bool (u8 kind, int row)`. Whether the condition in this row is met, of one of the `UnlockParam_…` tables.
+#[cfg(feature = "diagnostics")]
+pub const IS_UNLOCKED: &str = "IsUnlocked";
 /// `(u8 kind)`. Gets what decides which entries of a menu or list are unlocked, for one of the `UnlockParam_…` tables.
 #[cfg(feature = "diagnostics")]
 pub const GET_UNLOCKS: &str = "GetUnlocks";
@@ -220,6 +223,12 @@ const MORE_SITES: &[Site] = &[
     Site {
         name: IS_BEATEN,
         pattern: "48 83 EC 28 48 8B 05 ?? ?? ?? ?? 8B D1 48 8B 48 58 48 85 C9 74 ?? E8 ?? ?? ?? ?? 84 C0",
+        resolve: Resolve::At(0),
+    },
+    Site {
+        name: IS_UNLOCKED,
+        pattern: "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 8B F2 0F B6 D9 E8 ?? ?? ?? ?? 48 8B F8 48 85 C0 75 ?? \
+                  44 0F B6 CB",
         resolve: Resolve::At(0),
     },
     Site {

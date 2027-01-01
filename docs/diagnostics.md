@@ -54,7 +54,7 @@ Each line starts with the seconds since the DLL was loaded. `+0x…` is an offse
 | `WINDOW`, `MENU` | A menu opened, or is about to, and what made it |
 | `KEPT` | What a death changed, before the parts are reset |
 | `PLAYER: AP is 0` | The player's AC was destroyed |
-| `ARENA` | A fight ended, and whether its results were shown |
+| `ARENA` | A fight ended, and whether its results were shown. Or the list of opponents opened, and what locks each |
 | `FAULT` | The game's code accessed memory it should not have. Often harmless, unless the log ends there |
 
 What changes often is muted after a number of lines. **F9** adds a marker, logs all known values, and lets the log show

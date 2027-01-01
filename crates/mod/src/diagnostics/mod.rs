@@ -1,6 +1,7 @@
 //! Records what the game does, for developers. The rules do not depend on any of this: the public build has
 //! `no_diagnostics.rs` in its place. docs/diagnostics.md tells what gets recorded.
 
+mod arena;
 mod code;
 mod files;
 mod hooks;
@@ -102,7 +103,11 @@ impl Recorder {
             }
         }
         let arena = [IS_BEATEN, GET_UNLOCKS].map(|name| Some((name, game.found.get(name)?.unique()?)));
-        code::save_users(&game.module, &self.code, arena.into_iter().flatten().collect());
+        let mut arena: Vec<_> = arena.into_iter().flatten().collect();
+        arena.push(("SetOpponent", game.module.base + arena::SET_OPPONENT));
+        code::save_users(&game.module, &self.code, arena);
+        code::save_list(&game.module, &self.code, &arena::CODE);
+        arena::prepare(game);
     }
 
     /// `handler` is the function that handles the state machines' commands.
@@ -181,6 +186,11 @@ impl Recorder {
                 describe(&game, parent)
             );
             let _ = [window, parent].map(|o| Process.ptr(o).map(|table| classes.send(table)));
+            if name == arena::LIST {
+                for class in arena::opened(&game, window) {
+                    let _ = makers.send(class);
+                }
+            }
             if name.contains(ARENA_LIST) {
                 let _ = Process.ptr(window).map(|table| makers.send(table));
             }
@@ -206,6 +216,7 @@ impl Recorder {
     }
 
     pub fn poll(&mut self, game: &Game, flags: Option<&Snapshot>) {
+        arena::poll(game);
         if let Some(slot) = game.slot("CSEventState")
             && let Some((handler, story)) = self.menu_code.take()
         {
@@ -240,8 +251,9 @@ impl Recorder {
     }
 
     /// F9 was pressed.
-    pub fn marker(&mut self, _: &Game) {
+    pub fn marker(&mut self, game: &Game) {
         UNMUTE.iter().for_each(|u| u.store(true, Relaxed));
+        arena::log_list(&game.module);
         self.state.marker();
         if self.settings.save_scripts {
             self.save_scripts("marker");
