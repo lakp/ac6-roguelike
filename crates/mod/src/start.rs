@@ -3,7 +3,6 @@
 
 use crate::debug::{Award, random};
 use crate::log;
-use crate::reset;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{Change, Tables};
@@ -260,7 +259,6 @@ impl Reset {
             Some(weapon) => self.award.give_part("START", weapon),
             None => log!("START: no weapon left that the player does not own"),
         }
-        reset::finished();
     }
 }
 

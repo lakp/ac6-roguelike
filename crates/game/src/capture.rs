@@ -7,7 +7,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_RUNTIME_FUNCTION_ENTRY, RtlLookupFunctionEntry};
 
-const MAX_BYTES: usize = 0x60_0000;
+const MAX_BYTES: usize = 0xC0_0000;
+/// Functions to follow from one, at most.
+const MAX_TREE: usize = 1500;
 /// Functions of a class to save, at most: of one that code refers to, and of one asked for.
 const MAX_METHODS: u64 = 24;
 const ALL_METHODS: u64 = 80;
@@ -28,7 +30,7 @@ impl Capture {
         if self.total >= MAX_BYTES || !self.seen.insert(range.start) {
             return None;
         }
-        let code = Process.bytes(range.start, (range.end - range.start) as usize)?;
+        let code = read(module, range.start)?;
         self.total += code.len();
         Some((range.start, code))
     }
@@ -39,16 +41,28 @@ impl Capture {
         let mut out = Vec::new();
         // Breadth first, so that hitting the limit drops the deepest functions.
         let mut queue = VecDeque::from([(root, 0)]);
+        // Goes on from functions that were returned before, as what they call may not have been.
+        let mut followed = BTreeSet::new();
         while let Some((addr, level)) = queue.pop_front() {
-            let Some((start, code)) = self.function(module, addr) else {
+            let Some(start) = bounds(module, addr).map(|b| b.start) else {
                 continue;
             };
+            if followed.len() >= MAX_TREE || !followed.insert(start) {
+                continue;
+            }
+            let new = self.function(module, start);
             if level < depth {
+                let code = new.as_ref().map(|(_, code)| code.clone());
+                let Some(code) = code.or_else(|| read(module, start)) else {
+                    continue;
+                };
                 queue.extend(callees(module, start, &code).map(|c| (c, level + 1)));
                 queue.extend(methods(module, start, &code).map(|c| (c, level + 1)));
             }
-            out.extend(self.moved_start(module, start, &code));
-            out.push((start, code));
+            if let Some((start, code)) = new {
+                out.extend(self.moved_start(module, start, &code));
+                out.push((start, code));
+            }
         }
         out
     }
@@ -69,6 +83,12 @@ impl Capture {
         self.total += FRAGMENT;
         Some((to, Process.bytes(to, FRAGMENT)?))
     }
+}
+
+/// The code of the function that starts here.
+fn read(module: &GameModule, start: u64) -> Option<Vec<u8>> {
+    let range = bounds(module, start).filter(|r| module.is_code(r.start))?;
+    Process.bytes(range.start, (range.end - range.start) as usize)
 }
 
 /// Extent of the function around this address, from the unwind table. The compiler can split a

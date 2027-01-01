@@ -131,6 +131,12 @@ mod host {
         "pop rbx",
         "pop rsi",
         "ret",
+        // The code for the command after an ending; only its bytes matter.
+        ".byte 0x48, 0x8B, 0x0D", // mov rcx, [rip + EVENT_MAN]
+        ".long {events} - . - 4",
+        ".byte 0x48, 0x8B, 0x89, 0x90, 0, 0, 0", // mov rcx, [rcx + 0x90]
+        "call {restart_story}",
+        ".byte 0xE9, 0, 0, 0, 0",
         ".seh_endproc",
         // The start of one of the copy protection's checks.
         ".globl check_site",
@@ -309,6 +315,8 @@ mod host {
         ".seh_endproc",
         flags = sym EVENT_FLAG_MAN,
         data = sym GAME_DATA_MAN,
+        events = sym EVENT_MAN,
+        restart_story = sym restart_story,
         add_item = sym on_add_item,
         announced = sym on_announced,
         command_item = sym command_item,
@@ -394,7 +402,13 @@ mod host {
 
     static mut EVENT_FLAG_MAN: *mut u8 = std::ptr::null_mut();
     static mut GAME_DATA_MAN: *mut u8 = std::ptr::null_mut();
+    static mut EVENT_MAN: *mut u8 = std::ptr::null_mut();
     static mut GRANTED: (i32, i32) = (0, 0);
+    static mut RESTARTED: usize = 0;
+
+    extern "system" fn restart_story(flow: usize) {
+        unsafe { RESTARTED = flow };
+    }
 
     #[inline(never)]
     extern "system" fn on_add_item(item: *const i32, quantity: i32) {
@@ -681,6 +695,11 @@ mod host {
         run_command(251, jailbreak.0, jailbreak.1);
         let other = (jailbreak.0 << 28 | jailbreak.1, 1);
         assert_eq!(granted(), other, "other commands run");
+
+        // There is no mission here, so the failure menu stays.
+        run_command(225, 1, 0);
+        assert_eq!(granted(), (1 << 28, 1), "the command for the failure menu runs");
+        assert_eq!(unsafe { std::ptr::addr_of!(RESTARTED).read_volatile() }, 0);
 
         let added = unsafe { new_entry(Block::new(0x1000).0, &1, 7) };
         assert_eq!(added, 7, "the hook must pass the call through");

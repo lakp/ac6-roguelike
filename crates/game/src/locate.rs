@@ -254,6 +254,38 @@ pub fn callers(module: &GameModule, target: u64) -> BTreeSet<u64> {
     calls.filter_map(|at| Some(bounds(module, at)?.start)).collect()
 }
 
+/// Starts of the functions whose code refers to one of these addresses in the game's data.
+pub fn users(module: &GameModule, addresses: &[u64]) -> BTreeSet<u64> {
+    let mut places = Vec::new();
+    for range in &module.code {
+        let code = GameModule::copy(range);
+        for (at, operand) in code.windows(4).enumerate() {
+            let end = range.start + at as u64 + 4;
+            let to =
+                end.wrapping_add_signed(i32::from_le_bytes([operand[0], operand[1], operand[2], operand[3]]).into());
+            if addresses.contains(&to) {
+                places.push(end - 4);
+            }
+        }
+    }
+    places
+        .into_iter()
+        .filter_map(|at| Some(bounds(module, at)?.start))
+        .collect()
+}
+
+/// Places in the game's data with this text, as the game's menus have it.
+pub fn texts(module: &GameModule, text: &str) -> Vec<u64> {
+    let wanted: Vec<_> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let find = |range: &std::ops::Range<u64>| {
+        let data = GameModule::copy(range);
+        let hits: Vec<_> = memchr::memmem::find_iter(&data, &wanted).collect();
+        let start = range.start;
+        hits.into_iter().map(move |at| start + at as u64)
+    };
+    module.data.iter().flat_map(find).collect()
+}
+
 /// Places in the game's data that hold this address.
 pub fn pointers(module: &GameModule, address: u64) -> Vec<u64> {
     let mut found = Vec::new();

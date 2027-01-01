@@ -1,11 +1,11 @@
 //! The DLL me3 loads.
 #![cfg(windows)]
 
+mod death;
 mod debug;
 mod diagnostics;
 mod dismiss;
 mod log;
-mod reset;
 mod rewards;
 mod start;
 

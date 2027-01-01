@@ -305,7 +305,7 @@ From a new game played through the first six missions, one failure and one aband
   does this, which a full wipe could use.
 - The inventory holds two hidden weapons, 299100 and 299300, from the start. Resets must leave them alone.
 
-## Deaths (recorded with 0.14.0, nothing built yet)
+## Deaths (recorded with 0.14.0, first try in 0.14.1)
 
 One of each was recorded, in mission 5020 and arena fight 9410.
 
@@ -322,7 +322,19 @@ One of each was recorded, in mission 5020 and arena fight 9410.
 - **The ending** uses command 1:254 instead. Both call a function on the object at `CSEventMan` +0x90: 1:225 with 0 calls
   +0xb15a80, and 1:254 calls +0xb159b0. Both open the results, and both lead to the garage. After 1:254 the story's flags
   are cleared and the playthrough count goes up on the way.
-- So 1:254 in place of 1:225 may be all that a death in a mission needs, apart from putting the count back. Not tried.
+
+What 0.14.1 tries:
+
+- **Mission failed:** the mod drops command 1:225 with 1, and calls +0xb159b0 instead, in the same place on the game's thread.
+  It finds that function and the object through the handler's code for 1:254. In Illegal Entry the menu stays.
+- **Mission abandoned:** the player is in the garage without having won the mission they were in. Once the garage's menu
+  opens, the mod calls the same function there. Whether it works outside of a mission is not known.
+- **The count of playthroughs** is put back once the player has been in the garage with the new one for 0.3 s. The garage's
+  state machine, which reads it, starts 0.8 s after the row changes. The parts are reset when the garage's menu opens.
+- **Arena loss:** nothing yet.
+- It records the code of both functions, of what opens the failure menu and the pause menu, and of everything that uses
+  `CSEventMan`, `CSEventState` or `CSMissionMan`, and the objects behind the pause menu. The log compares flags, items and
+  `PlayerGameData` from before the restart with those in the garage (KEPT), before the parts are reset.
 
 ## Resetting the parts (built in 0.14.0)
 
@@ -341,9 +353,8 @@ have no booster; the game numbers the three one after another, so its slot is th
 the current one, or a moment later. Loading a save sets it as well, but only from the title screen, where it is 0. So
 it counts as an ending if a won story mission was running less than 3 seconds before.
 
-**Quitting halfway.** At the ending the mod writes `ac6-roguelike.reset.txt`, with the playthrough and the parts the
-player has. The garage's menu opens about 15 seconds later, and the reset removes the file. In a later session the file
-only counts for a save in that playthrough with exactly those parts, with or without the kit added.
+**Quitting halfway** is ignored. The garage's menu opens about 15 seconds after the ending, and the parts are reset then. If the
+game is closed before that, they stay.
 
 **VE-60SNA (R).** The garage's state machine gives it when flag 3466 comes on, but in later playthroughs it skips that step
 (`f322() > 1`), because the player should still have it. If the flag comes on there and the player does not have it, the

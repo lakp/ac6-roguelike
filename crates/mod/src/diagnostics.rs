@@ -1,9 +1,9 @@
 //! Records what the game does.
 
+use crate::death;
 use crate::debug::{self, Award, WeakEnemies, Winner};
 use crate::dismiss::Dismisser;
 use crate::log;
-use crate::reset;
 use crate::rewards::{self, Giver};
 use crate::start::{self, Reset};
 use ac6rl_core::catalogue;
@@ -18,7 +18,7 @@ use ac6rl_core::menus;
 use ac6rl_core::mission::{self, Earned};
 use ac6rl_core::params::{self, Tables, Unlock};
 use ac6rl_core::pool;
-use ac6rl_core::reset::Endings;
+use ac6rl_core::reset::{Abandoned, Endings, GARAGE};
 use ac6rl_core::start::{FIRST_MISSION, NEEDLE, first_visit, has_frame, is_cleared, is_kit, needle_due, playthrough};
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_game::capture::Capture;
@@ -34,11 +34,13 @@ use ac6rl_game::locate::{
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::menu::{self, Step};
 use ac6rl_game::module::{GameModule, game_version};
+use ac6rl_game::objects;
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
 use ac6rl_game::protection;
 use ac6rl_game::scripts;
 use ac6rl_game::start::Functions as StartFunctions;
+use ac6rl_game::story::{self, Story};
 use ac6rl_game::window::{self, Hotkey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -76,9 +78,14 @@ const NOISE: [(&str, usize); 4] = [
 /// From here on `CSMissionMan` holds pointers and reused memory.
 const MISSION_MAN_BYTES: usize = 0x20;
 
+/// How much of `PlayerGameData` to compare before and after the story began anew.
+const PLAYER_BYTES: usize = 0x1A00;
+
 /// The list, its count, and nothing after it.
 const POPUP_BYTES: usize = 0x58;
 
+/// In `GameDataMan`: the count of playthroughs, from 0.
+const PLAYTHROUGH: u64 = 0x170;
 /// Row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// Functions to save together with those they call, and how many levels of calls to follow:
@@ -97,14 +104,13 @@ const CODE_WANTED: [(&str, u32); 9] = [
 ];
 /// The window with the garage's menu. It opens when the player can start to use it.
 const GARAGE_MENU: &str = "01_GarageTopMenu";
-/// The window with the menu that pauses a mission. It is not known yet how it offers to restart.
+/// The window with the menu that pauses a mission, and the failure menu. It is not known yet how it
+/// offers to restart.
 const MAIN_MENU: &str = "01_MainMenu";
 /// Set when the garage's window opens.
 static GARAGE_MENU_OPENED: AtomicBool = AtomicBool::new(false);
 /// Set by F9: what was muted gets logged again.
 static UNMUTE: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
-/// Row of the garage in `MissionParam`.
-const GARAGE: i32 = 9001;
 /// Time for a mission's scripts to load after it becomes the current one.
 const SCRIPT_DELAY: Duration = Duration::from_secs(10);
 
@@ -146,14 +152,16 @@ pub fn run(config: &Config) {
     if checks.active() {
         log!("WARNING: copy protection is active. Set disable_arxan = true in the .me3 file");
     }
-    block_fixed_parts(&module, &found);
+    let handler = block_fixed_parts(&module, &found);
+    let story = handler.and_then(|h| prepare_deaths(&module, &found, h));
     replace_rewards(&module, &found, config.rewards);
+    let code = Arc::new(Mutex::new(code));
     if cfg.hook_grants {
-        install_hooks(&module, &found, code);
+        install_hooks(&module, &found, &code);
     }
 
-    reset::load();
     let mut watcher = Watcher::new(config, module, found);
+    watcher.code_to_save = handler.zip(story).map(|(handler, story)| (handler, story, code));
     let mut award = Hotkey::new(VK_F1);
     let mut win = Hotkey::new(VK_F2);
     let mut weak = Hotkey::new(VK_F3);
@@ -169,6 +177,7 @@ pub fn run(config: &Config) {
     loop {
         std::thread::sleep(INPUT_INTERVAL);
         dismisser.step();
+        let _ = catch_unwind(AssertUnwindSafe(|| watcher.poll_restart()));
         if GARAGE_MENU_OPENED.swap(false, Relaxed) {
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.enter_garage()));
         }
@@ -197,6 +206,7 @@ pub fn run(config: &Config) {
             UNMUTE.iter().for_each(|u| u.store(true, Relaxed));
             watcher.flag_muter.reset();
             watcher.word_muter.reset();
+            watcher.flow_muter.reset();
             let _ = catch_unwind(AssertUnwindSafe(|| watcher.log_state()));
             watcher.save_scripts("marker");
         }
@@ -232,12 +242,13 @@ fn replace_start(module: &GameModule, code: &mut CodeSaver, delay: Duration) -> 
     found
 }
 
-/// Stops the game from giving parts at fixed points in the story.
-fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
+/// Stops the game from giving parts at fixed points in the story. Returns the function that handles
+/// the state machines' commands, if those are filtered now.
+fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) -> Option<u64> {
     let function = found.get(GIVE_FIXED).and_then(Found::unique);
     let Some(function) = function.filter(|f| module.is_code(*f)) else {
         log!("ERROR: fixed parts are not blocked, {GIVE_FIXED} was not found with certainty");
-        return;
+        return None;
     };
     let allow = |item| {
         let allowed = pool::may_be_fixed(item);
@@ -245,18 +256,19 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
         allowed
     };
     // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(command_logger())) } {
+    let filtered = unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(command_observer())) };
+    match &filtered {
         Ok(at) => {
             log!(
                 "fixed parts are blocked, in the table at +{:#x} for +{:#x}",
                 module.rva(at.entry),
                 module.rva(at.handler)
             );
-            if at.others.is_empty() {
-                return;
-            }
             let others: Vec<_> = at.others.iter().map(|f| format!("+{:#x}", module.rva(*f))).collect();
-            log!("{GIVE_FIXED} has other callers too: {}", others.join(", "));
+            if !others.is_empty() {
+                log!("{GIVE_FIXED} has other callers too: {}", others.join(", "));
+            }
+            return Some(at.handler);
         }
         Err(e) => log!("fixed parts: the command could not be filtered, {e}"),
     }
@@ -266,6 +278,42 @@ fn block_fixed_parts(module: &GameModule, found: &BTreeMap<&str, Found>) {
         Ok(()) => log!("{GIVE_FIXED} hook: installed, fixed parts are blocked"),
         Err(e) => log!("ERROR: {GIVE_FIXED} hook: failed, {e}"),
     }
+    None
+}
+
+/// Finds what ends a run. `handler` is the function that handles the state machines' commands.
+fn prepare_deaths(module: &GameModule, found: &BTreeMap<&str, Found>, handler: u64) -> Option<Story> {
+    let story = Story::find(module, handler);
+    let game_data = found.get(GAME_DATA_MAN).and_then(Found::unique);
+    match story.and_then(|s| Ok((s, game_data.ok_or("the player's data was not found")?))) {
+        Ok((story, game_data)) => {
+            log!(
+                "deaths: a lost mission starts the story anew, with +{:#x}",
+                module.rva(story.restart)
+            );
+            death::prepare(story, game_data);
+            Some(story)
+        }
+        Err(e) => {
+            log!("ERROR: deaths: the failure menu stays, {e}");
+            None
+        }
+    }
+}
+
+/// Watches the state machines' commands: logs them, and replaces the one that opens the failure menu.
+fn command_observer() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) -> bool + Send + Sync {
+    let log = command_logger();
+    move |number, values| {
+        log(number, values);
+        death::check_command(number, values, current_row)
+    }
+}
+
+/// Row of the current mission, for the game's thread.
+fn current_row() -> Option<i32> {
+    let slot = locate::singletons().get("CSEventState").copied()?;
+    Process.i32(Process.ptr(slot)? + CURRENT_MISSION)
 }
 
 /// Logs the first few uses of each command of the state machines.
@@ -392,18 +440,81 @@ impl CodeSaver {
     }
 }
 
-fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeSaver) {
-    let code = Arc::new(Mutex::new(code));
+/// Saves the code for what is still unknown about deaths: how the menus that pause a mission or follow
+/// a loss are made, and what goes back to the garage. Takes seconds, so this runs on its own thread.
+fn save_menu_code(module: GameModule, handler: u64, story: Story, slots: [Option<u64>; 2], code: &Mutex<CodeSaver>) {
+    let started = Instant::now();
+    let save = |why: &str, functions: Vec<u64>, depth: u32| {
+        let saved = functions.iter().map(|f| {
+            // Others may be waiting for it.
+            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            code.save(&module, *f, depth)
+        });
+        let saved: usize = saved.sum();
+        let names: Vec<_> = functions
+            .iter()
+            .take(40)
+            .map(|f| format!("+{:#x}", module.rva(*f)))
+            .collect();
+        log!(
+            "code of {why}: {saved} functions saved, from {} at {}",
+            functions.len(),
+            names.join(" ")
+        );
+    };
+    const MOST: usize = 400;
+    let restart = story.restart;
+    save("the story's restart", vec![restart], 4);
+    let results = story::results_and_menu(&module, handler);
+    for function in &results {
+        save("the results or the failure menu", vec![*function], 4);
+        save(
+            "their callers",
+            locate::callers(&module, *function).into_iter().take(MOST).collect(),
+            1,
+        );
+    }
+    save(
+        "the restart's callers",
+        locate::callers(&module, restart).into_iter().collect(),
+        1,
+    );
+    let texts = locate::texts(&module, MAIN_MENU);
+    save(
+        "the pause menu",
+        locate::users(&module, &texts).into_iter().collect(),
+        3,
+    );
+    let slots: Vec<_> = slots.into_iter().flatten().chain([story.manager]).collect();
+    let users = locate::users(&module, &slots);
+    save("the mission's state", users.into_iter().take(2 * MOST).collect(), 0);
+    save("the commands", vec![handler], 1);
+    if let Some(table) = story
+        .flow()
+        .and_then(|f| Process.ptr(f))
+        .filter(|t| module.contains(*t))
+    {
+        let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved = code.save_class(&module, table, 1);
+        log!(
+            "code of class +{:#x}, what follows a mission: {saved} functions saved",
+            module.rva(table)
+        );
+    }
+    log!("the menus' code took {} ms", started.elapsed().as_millis());
+}
+
+fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<Mutex<CodeSaver>>) {
     let step = found.get(CREATE_STEP).and_then(Found::unique);
     match step.filter(|t| module.is_code(*t)) {
-        Some(function) => match observe_steps(module, function, &code) {
+        Some(function) => match observe_steps(module, function, code) {
             Ok(()) => log!("{CREATE_STEP} hook: installed"),
             Err(e) => log!("{CREATE_STEP} hook: failed, {e}"),
         },
         None => log!("{CREATE_STEP} hook: skipped, the function was not found with certainty"),
     }
-    install_popup(module, found, &code);
-    let (game, saver) = (module.clone(), Arc::clone(&code));
+    install_popup(module, found, code);
+    let (game, saver) = (module.clone(), Arc::clone(code));
     crash::observe(move |fault| log_fault(&game, &saver, &fault));
     for (name, layer) in [
         (ADD_ITEM, Layer::AddItem),
@@ -416,7 +527,7 @@ fn install_hooks(module: &GameModule, found: &BTreeMap<&str, Found>, code: CodeS
             log!("{name} hook: skipped, the function was not found with certainty");
             continue;
         };
-        let (game, code) = (module.clone(), Arc::clone(&code));
+        let (game, code) = (module.clone(), Arc::clone(code));
         let observer = move |call: Call| log_call(&game, &code, name, &call);
         // SAFETY: the pattern identified exactly one place, inside the game's code.
         match unsafe { grants::observe(layer, target, observer) } {
@@ -488,12 +599,16 @@ fn install_popup(module: &GameModule, found: &BTreeMap<&str, Found>, code: &Arc<
     };
     let game = module.clone();
     let classes = class_saver(module, code);
+    let menus = menu_saver(module);
     let muter = Mutex::new(Muter::new(4));
     let observer = move |event| match event {
         popup::Event::Window { step, window, parent } => {
             let name = movie(step);
             if name == GARAGE_MENU {
                 GARAGE_MENU_OPENED.store(true, Relaxed);
+            }
+            if name == MAIN_MENU {
+                let _ = menus.send(window);
             }
             let verdict = muter.lock().map(|mut m| {
                 if UNMUTE[1].swap(false, Relaxed) {
@@ -546,6 +661,30 @@ fn class_saver(module: &GameModule, code: &Arc<Mutex<CodeSaver>>) -> std::sync::
         }
     });
     classes
+}
+
+/// Describes the objects behind the windows it is sent, a moment after they opened.
+fn menu_saver(module: &GameModule) -> std::sync::mpsc::Sender<u64> {
+    const MOST: usize = 8;
+    const OBJECTS: usize = 1500;
+    /// Time for the options to appear. The menu stays open at least as long as the player reads it.
+    const FILLED: Duration = Duration::from_millis(400);
+    let game = module.clone();
+    let (menus, new_menus) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut file = None;
+        for (number, window) in new_menus.iter().take(MOST).enumerate() {
+            std::thread::sleep(FILLED);
+            let lines = objects::graph(&game, window, OBJECTS);
+            if file.is_none() {
+                file = log::side_file("ac6-roguelike.menus.txt").ok();
+            }
+            let Some(file) = &mut file else { return };
+            let _ = writeln!(file, "== {number}\n{}", lines.join("\n"));
+            log!("menu {number}: {} objects saved", lines.len());
+        }
+    });
+    menus
 }
 
 /// Name of the file with the graphics of a step's window.
@@ -715,6 +854,13 @@ fn describe(game: &GameModule, value: u64) -> String {
     }
 }
 
+/// To tell what the player keeps when the story begins anew.
+struct Before {
+    flags: Snapshot,
+    inventory: Inventory,
+    player: Vec<u8>,
+}
+
 struct Watcher {
     module: GameModule,
     found: BTreeMap<&'static str, Found>,
@@ -744,6 +890,19 @@ struct Watcher {
     rewards: Rewards,
     lock_menus: bool,
     endings: Endings,
+    abandoned: Abandoned,
+    /// A mission that was given up, until the garage's menu opens.
+    given_up: Option<i32>,
+    /// Whether the parts are to be reset in the garage.
+    reset_due: bool,
+    /// Whether only the garage's menu shows that the player has arrived there.
+    wait_for_menu: bool,
+    /// What the player had when the story began anew.
+    before: Option<Before>,
+    flow: Vec<u8>,
+    flow_muter: Muter<usize>,
+    /// The function for commands, and what else the recording of the menus' code takes.
+    code_to_save: Option<(u64, Story, Arc<Mutex<CodeSaver>>)>,
     /// Whether VE-60SNA is to be given in the garage.
     needle: bool,
     /// Whether the player's AC has no AP left.
@@ -779,6 +938,14 @@ impl Watcher {
             rewards: config.rewards,
             lock_menus: config.lock_menus,
             endings: Endings::default(),
+            abandoned: Abandoned::default(),
+            given_up: None,
+            reset_due: false,
+            wait_for_menu: false,
+            before: None,
+            flow: Vec::new(),
+            flow_muter: Muter::new(cfg.mute_after),
+            code_to_save: None,
             needle: false,
             destroyed: false,
             machines: cfg.save_scripts.then(MachineSaver::default),
@@ -790,6 +957,7 @@ impl Watcher {
         self.poll_flags();
         self.poll_wins();
         self.poll_ending();
+        self.poll_abandoned();
         self.poll_health();
         self.poll_garage();
         self.poll_inventory();
@@ -832,7 +1000,8 @@ impl Watcher {
 
     /// The count of playthroughs goes back to 0 there. An ending passes through the same row.
     fn at_title(&self) -> bool {
-        self.current_mission().is_some_and(|row| row < 0) && self.playthrough().is_none_or(|p| p == 0)
+        let nowhere = self.current_mission().is_some_and(|row| row < 0);
+        nowhere && self.playthrough().is_none_or(|p| p == 0) && !death::running()
     }
 
     fn current_mission(&self) -> Option<i32> {
@@ -845,7 +1014,8 @@ impl Watcher {
             // What another save gave does not matter any more.
             rewards::forget_save();
             start::forget_save();
-            reset::forget_save();
+            self.reset_due = false;
+            self.given_up = None;
             self.owed.clear();
             self.needle = false;
         }
@@ -878,13 +1048,140 @@ impl Watcher {
             "RESET: an ending was reached, playthrough {} begins, the parts are to be reset",
             new + 1
         );
+        self.reset_soon();
+    }
+
+    /// Has the parts reset on the next visit to the garage.
+    fn reset_soon(&mut self) {
         // The last mission's own rewards would not survive it.
         self.earned.rewards = 0;
         self.owed.clear();
         rewards::take_unshown();
-        match self.game_data_man().and_then(|g| Inventory::read(&Process, g)) {
-            Some(inventory) => reset::note(new, &inventory),
-            None => log!("ERROR: the parts are not reset, the inventory cannot be read"),
+        self.reset_due = true;
+    }
+
+    /// Notices when the player gives up a mission.
+    fn poll_abandoned(&mut self) {
+        // The way to the garage is another one then.
+        if death::running() {
+            self.abandoned = Abandoned::default();
+            return;
+        }
+        let Some(row) = self.current_mission() else { return };
+        let won = self.flags.as_ref().is_some_and(mission::won);
+        if let Some(mission) = self.abandoned.update(row, won) {
+            log!("DEATH: mission {mission} was given up, the story begins again once the garage's menu opens");
+            self.given_up = Some(mission);
+        }
+    }
+
+    /// Follows the story's new start, and puts back the count of playthroughs. Runs often.
+    fn poll_restart(&mut self) {
+        self.poll_flow();
+        if !death::running() {
+            return;
+        }
+        if self.before.is_none() {
+            self.note_before();
+        }
+        let Some(((row, count), game_data)) = self.current_mission().zip(self.playthrough()).zip(self.game_data_man())
+        else {
+            return;
+        };
+        let Some(old) = death::update(row, count) else {
+            if !death::running() {
+                self.before = None;
+            }
+            return;
+        };
+        // SAFETY: the count that the game itself had there.
+        let written = unsafe { Process.write(game_data + PLAYTHROUGH, &old.to_le_bytes()) };
+        match written {
+            true => log!("DEATH: the story has begun again, playthrough count {count} -> {old}"),
+            false => log!("ERROR: the playthrough count stays at {count}"),
+        }
+        self.abandoned = Abandoned::default();
+        self.garage = None;
+        self.garage_menu = false;
+        self.wait_for_menu = true;
+        self.reset_soon();
+    }
+
+    fn note_before(&mut self) {
+        // What changes now is of interest even if it did before.
+        self.flag_muter.reset();
+        self.word_muter.reset();
+        self.flow_muter.reset();
+        let flags = self
+            .event_flag_man()
+            .and_then(|m| Snapshot::read(&Process, m, self.max_flag));
+        let inventory = self.game_data_man().and_then(|g| Inventory::read(&Process, g));
+        let player = self.player_game_data().and_then(|p| Process.bytes(p, PLAYER_BYTES));
+        if let Some(((flags, inventory), player)) = flags.zip(inventory).zip(player) {
+            self.before = Some(Before {
+                flags,
+                inventory,
+                player,
+            });
+        }
+    }
+
+    /// Logs what the new start has changed, before the parts are reset.
+    fn log_kept(&mut self) {
+        let Some(before) = self.before.take() else { return };
+        let Some(after) = self
+            .event_flag_man()
+            .and_then(|m| Snapshot::read(&Process, m, self.max_flag))
+        else {
+            return;
+        };
+        let pick = |changes: &[(u32, bool)], on| changes.iter().filter(|c| c.1 == on).map(|c| c.0).collect::<Vec<_>>();
+        let changes = after.changes_since(&before.flags);
+        log!("KEPT: flags now off: {}", ranges(&pick(&changes, false)));
+        log!("KEPT: flags now on: {}", ranges(&pick(&changes, true)));
+        for (flag, on) in changes {
+            if let Some(label) = flags::label(flag) {
+                log!("  {flag} {}  <{label}>", if on { "ON" } else { "off" });
+            }
+        }
+        if let Some(now) = self.game_data_man().and_then(|g| Inventory::read(&Process, g)) {
+            let changes = now.changes_since(&before.inventory);
+            log!("KEPT: {} items changed", changes.len());
+            for (item, was, is) in changes {
+                log!("  {item}: {was} -> {is}");
+            }
+        }
+        if let Some(now) = self.player_game_data().and_then(|p| Process.bytes(p, PLAYER_BYTES)) {
+            let (old, new) = (before.player.as_chunks::<4>().0, now.as_chunks::<4>().0);
+            let changed: Vec<_> = (0..old.len()).filter(|i| old[*i] != new[*i]).collect();
+            log!(
+                "KEPT: {} of {} values of PlayerGameData changed",
+                changed.len(),
+                old.len()
+            );
+            for i in changed.into_iter().take(200) {
+                let [old, new] = [old[i], new[i]].map(u32::from_le_bytes);
+                log!("  PlayerGameData+{:#x}: {old} -> {new}", 4 * i);
+            }
+        }
+    }
+
+    /// Logs changes of the object that decides what follows a mission.
+    fn poll_flow(&mut self) {
+        const SIZE: usize = 0x200;
+        let Some(now) = death::flow().and_then(|f| Process.bytes(f, SIZE)) else {
+            return;
+        };
+        let old = std::mem::replace(&mut self.flow, now);
+        let words = old.as_chunks::<4>().0.iter().zip(self.flow.as_chunks::<4>().0);
+        for (i, (old, new)) in words.enumerate().filter(|(_, (old, new))| old != new) {
+            let last = match self.flow_muter.check(i) {
+                Verdict::Skip => continue,
+                Verdict::Log => "",
+                Verdict::LogLast => " (muted from now on)",
+            };
+            let [old, new] = [old, new].map(|w| u32::from_le_bytes(*w));
+            log!("FLOW +{:#x}: {old} -> {new}{last}", 4 * i);
         }
     }
 
@@ -909,16 +1206,14 @@ impl Watcher {
     }
 
     /// Resets the parts of a new game or playthrough. Returns whether other parts have to wait for that.
-    fn run_reset(&self) -> bool {
+    fn run_reset(&mut self) -> bool {
         let Some((award, game_data)) = self.award().zip(self.game_data_man()) else {
             return false;
         };
         if self.missed_swap(game_data) {
             start::first_visit();
         }
-        let inventory = Inventory::read(&Process, game_data);
-        let due = |(playthrough, inventory)| reset::is_due(playthrough, &inventory);
-        if self.playthrough().zip(inventory).is_some_and(due) && start::reset_parts() {
+        if std::mem::take(&mut self.reset_due) && start::reset_parts() {
             log!("RESET: the parts go back to the starter kit");
         }
         let functions = self
@@ -953,7 +1248,8 @@ impl Watcher {
 
     /// Hands out the parts for a mission won, if there is one to reward.
     fn give_reward(&mut self) {
-        if self.run_reset() {
+        // Everything else waits until the story has begun anew.
+        if self.given_up.is_some() || death::running() || self.run_reset() {
             return;
         }
         for part in rewards::take_unshown() {
@@ -1116,6 +1412,13 @@ impl Watcher {
         if now.len() == self.singletons.len() {
             return;
         }
+        let slots = ["CSEventState", "CSMissionMan"].map(|name| now.get(name).copied());
+        if slots[0].is_some()
+            && let Some((handler, story, code)) = self.code_to_save.take()
+        {
+            let module = self.module.clone();
+            std::thread::spawn(move || save_menu_code(module, handler, story, slots, &code));
+        }
         log!("--- singletons: {} known", now.len());
         for (name, slot) in now.iter().filter(|(n, _)| !self.singletons.contains_key(*n)) {
             log!("  {name} at +{:#x}", self.module.rva(*slot));
@@ -1181,7 +1484,19 @@ impl Watcher {
     fn enter_garage(&mut self) {
         self.garage = Some(Instant::now());
         self.garage_menu = true;
+        self.wait_for_menu = false;
         popup::allow(true);
+        if let Some(mission) = self.given_up.take() {
+            let job = move || {
+                death::begin(&format!("mission {mission} was given up"));
+            };
+            if popup::on_game_thread(Box::new(job)).is_err() {
+                log!("ERROR: the story stays, the game's thread cannot be used");
+            }
+            // The next poll sees that it is under way.
+            return;
+        }
+        self.log_kept();
         self.give_reward();
         check_hooks(&self.module, "in the garage");
     }
@@ -1203,7 +1518,7 @@ impl Watcher {
             self.garage_menu = false;
         }
         let stay = stay(self.garage);
-        let ready = self.garage_menu || stay > SETTLE;
+        let ready = self.garage_menu || (stay > SETTLE && !self.wait_for_menu);
         popup::allow(ready);
         if ready {
             self.give_reward();

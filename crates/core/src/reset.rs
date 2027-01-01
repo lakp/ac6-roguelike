@@ -1,11 +1,10 @@
-//! When the parts are reset after an ending, and what finishes that after quitting halfway.
+//! When a run is over: after an ending, a death, or a mission that was given up.
 
-use crate::catalogue;
-use crate::inventory::Inventory;
-use crate::item::ItemId;
-use crate::start;
-use std::collections::BTreeSet;
+use crate::start::FIRST_MISSION;
 use std::time::{Duration, Instant};
+
+/// Row of the garage in `MissionParam`.
+pub const GARAGE: i32 = 9001;
 
 /// Notices an ending: the count of playthroughs goes up right after a story mission was won.
 ///
@@ -48,67 +47,84 @@ impl Endings {
     }
 }
 
-/// A reset that is still to be done, and how to recognise the save it is for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pending {
-    playthrough: i32,
-    /// The parts the player had at the ending.
-    parts: BTreeSet<ItemId>,
-    /// Whether the save has been open ever since.
-    pub open: bool,
+/// Notices when the player gives up a story mission.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Abandoned {
+    /// The story mission the player was last seen in, and whether it was won.
+    last: Option<(i32, bool)>,
 }
 
-const VERSION: &str = "ac6-roguelike reset 1";
-
-fn parts(inventory: &Inventory) -> BTreeSet<ItemId> {
-    let items = inventory.items.keys().copied();
-    items.filter(|i| catalogue::name(*i).is_some()).collect()
-}
-
-impl Pending {
-    pub fn new(playthrough: i32, inventory: &Inventory) -> Self {
-        Self {
-            playthrough,
-            parts: parts(inventory),
-            open: true,
-        }
-    }
-
-    /// Whether the player's save is the one to reset. Quitting can come before the reset or after
-    /// its first step, which adds the missing parts of the kit.
-    pub fn is_for(&self, playthrough: i32, inventory: &Inventory) -> bool {
-        let now = parts(inventory);
-        let with_kit = || self.parts.iter().copied().chain(start::gear()).collect::<BTreeSet<_>>();
-        playthrough == self.playthrough && (self.open || now == self.parts || now == with_kit())
-    }
-
-    pub fn to_text(&self) -> String {
-        let parts: Vec<_> = self.parts.iter().map(|p| format!("{:08x}", p.0)).collect();
-        format!("{VERSION}\n{}\n{}\n", self.playthrough, parts.join(" "))
-    }
-
-    /// `None` unless the text is complete.
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut lines = text.strip_suffix('\n')?.split('\n');
-        if lines.next()? != VERSION {
+impl Abandoned {
+    /// Takes the same as [`Endings::update`]. Returns the mission that was given up, if one just was:
+    /// the player is in the garage without having won it.
+    pub fn update(&mut self, row: i32, won: bool) -> Option<i32> {
+        let last = self.last.take();
+        if (1..9000).contains(&row) {
+            let before = last.is_some_and(|(mission, won)| mission == row && won);
+            self.last = Some((row, won || before));
             return None;
         }
-        let playthrough = lines.next()?.parse().ok()?;
-        let part = |p| u32::from_str_radix(p, 16).ok().map(ItemId);
-        let parts = lines.next()?.split_whitespace().map(part).collect::<Option<_>>()?;
-        Some(Self {
+        last.filter(|(mission, won)| row == GARAGE && !won && *mission != FIRST_MISSION)
+            .map(|l| l.0)
+    }
+}
+
+/// A new start of the story that has been asked of the game. The game counts it as the next playthrough.
+#[derive(Clone, Copy, Debug)]
+pub struct Restart {
+    /// The count of playthroughs before, which is to be kept.
+    pub playthrough: i32,
+    begun: Instant,
+    /// Since when the player has been in the garage with the new count.
+    arrived: Option<Instant>,
+    /// Since when no mission has been loaded.
+    nowhere: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Waiting,
+    /// The story has begun anew. The count of playthroughs can be put back.
+    Arrived,
+    /// It will not come any more.
+    Failed,
+}
+
+impl Restart {
+    pub fn new(playthrough: i32, now: Instant) -> Self {
+        Self {
             playthrough,
-            parts,
-            open: false,
-        })
+            begun: now,
+            arrived: None,
+            nowhere: None,
+        }
+    }
+
+    pub fn update(&mut self, row: i32, playthrough: i32, now: Instant) -> Progress {
+        /// The garage's row comes right after the count. Its state machine starts 0.8 s later.
+        const SETTLE: Duration = Duration::from_millis(300);
+        /// There is no row for a moment on the way. At the title screen there is none for longer.
+        const TITLE: Duration = Duration::from_secs(5);
+        /// The player may have to leave the results first.
+        const LONGEST: Duration = Duration::from_secs(300);
+        let since = |start: &mut Option<Instant>, on: bool| {
+            *start = on.then(|| start.unwrap_or(now));
+            start.map(|s| now.duration_since(s)).unwrap_or_default()
+        };
+        let arrived = row == GARAGE && playthrough == self.playthrough + 1;
+        if since(&mut self.arrived, arrived) >= SETTLE {
+            return Progress::Arrived;
+        }
+        if since(&mut self.nowhere, row < 0) >= TITLE || now.duration_since(self.begun) >= LONGEST {
+            return Progress::Failed;
+        }
+        Progress::Waiting
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const GARAGE: i32 = 9001;
 
     /// Gives these one after another, each with the time in milliseconds.
     fn endings(seen: &[(u64, i32, i32, bool)]) -> Vec<i32> {
@@ -142,39 +158,73 @@ mod tests {
         assert!(endings(&next).is_empty(), "no new playthrough");
     }
 
-    fn owning(items: impl IntoIterator<Item = u32>) -> Inventory {
-        Inventory {
-            count: 0,
-            slots: 0,
-            items: items.into_iter().map(|i| (ItemId(i), 1)).collect(),
-        }
-    }
-
     #[test]
-    fn recognises_the_save_after_quitting() {
-        const REPAIR_KIT: u32 = 0x4000_0019;
-        let weapons = [10_010_100, 30_270_000];
-        let pending = Pending::new(1, &owning(weapons.into_iter().chain([REPAIR_KIT])));
-        assert!(pending.is_for(1, &owning([])), "the same session");
-        let read = Pending::parse(&pending.to_text()).unwrap();
-        assert!(!read.open);
-        assert!(read.is_for(1, &owning(weapons)), "before the reset");
-        let kit = start::gear().map(|p| p.0);
-        assert!(
-            read.is_for(1, &owning(weapons.into_iter().chain(kit))),
-            "after its first step"
+    fn notices_a_mission_given_up() {
+        let given_up = |seen: &[(i32, bool)]| {
+            let mut abandoned = Abandoned::default();
+            let missions = seen.iter().filter_map(|(row, won)| abandoned.update(*row, *won));
+            missions.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            given_up(&[(GARAGE, false), (5020, false), (GARAGE, false), (GARAGE, false)]),
+            [5020]
         );
-        assert!(!read.is_for(0, &owning(weapons)), "saved before the ending");
-        assert!(!read.is_for(1, &owning(weapons.into_iter().take(1))), "another save");
-        let kit = start::gear().map(|p| p.0);
-        assert!(!read.is_for(1, &owning(kit)), "done");
+        assert!(
+            given_up(&[(5020, false), (5020, true), (GARAGE, false)]).is_empty(),
+            "won"
+        );
+        assert!(
+            given_up(&[(5020, true), (5020, false), (GARAGE, false)]).is_empty(),
+            "won, and its flag is off already"
+        );
+        assert_eq!(
+            given_up(&[(5020, true), (5030, false), (GARAGE, false)]),
+            [5030],
+            "the one after it"
+        );
+        assert!(
+            given_up(&[(5020, false), (-1, false), (GARAGE, false)]).is_empty(),
+            "quit, or a new story"
+        );
+        assert!(given_up(&[(9410, false), (GARAGE, false)]).is_empty(), "the arena");
+        assert!(given_up(&[(FIRST_MISSION, false), (GARAGE, false)]).is_empty());
+    }
+
+    /// Gives these to a restart from playthrough 1, and returns what it says each time.
+    fn restart(seen: &[(u64, i32, i32)]) -> Vec<Progress> {
+        let start = Instant::now();
+        let mut restart = Restart::new(1, start);
+        let update = |s: &(u64, i32, i32)| restart.update(s.1, s.2, start + Duration::from_millis(s.0));
+        seen.iter().map(update).collect()
     }
 
     #[test]
-    fn rejects_an_incomplete_file() {
-        let text = Pending::new(2, &owning([10_010_100])).to_text();
-        assert!(Pending::parse(&text).is_some());
-        assert!((0..text.len()).all(|end| Pending::parse(&text[..end]).is_none()));
-        assert!(Pending::parse(&text.replace("reset 1", "reset 2")).is_none());
+    fn follows_a_restart() {
+        use Progress::*;
+        let seen = restart(&[
+            (0, 5020, 1),
+            (900, -1, 2),
+            (1500, GARAGE, 2),
+            (1700, GARAGE, 2),
+            (1800, GARAGE, 2),
+        ]);
+        assert_eq!(seen, [Waiting, Waiting, Waiting, Waiting, Arrived]);
+        let from_garage = restart(&[
+            (0, GARAGE, 1),
+            (900, GARAGE, 2),
+            (930, -1, 2),
+            (1500, GARAGE, 2),
+            (1800, GARAGE, 2),
+        ]);
+        assert_eq!(from_garage, [Waiting, Waiting, Waiting, Waiting, Arrived]);
+        assert_eq!(
+            restart(&[(0, GARAGE, 1), (299_000, GARAGE, 1), (300_000, GARAGE, 1)]),
+            [Waiting, Waiting, Failed]
+        );
+        assert_eq!(
+            restart(&[(0, 5020, 1), (1000, -1, 0), (6000, -1, 0)]),
+            [Waiting, Waiting, Failed],
+            "quit"
+        );
     }
 }

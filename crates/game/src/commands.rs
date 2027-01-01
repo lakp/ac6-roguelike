@@ -30,8 +30,8 @@ const START: [u8; 14] = [
 const GIVE_ITEM: i32 = 250;
 
 /// Gets a command's number and, if it asks for them, its values. `None` is one that is no number.
-/// Called on the game's thread.
-pub type Observer = Box<dyn Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync>;
+/// Returns whether the game is to run the command. Called on the game's thread.
+pub type Observer = Box<dyn Fn(i32, &dyn Fn() -> Vec<Option<i32>>) -> bool + Send + Sync>;
 
 struct Filter {
     original: Handler,
@@ -52,7 +52,8 @@ pub struct Installed {
 }
 
 /// Lets state machines give the player an item only if `allow`, called on the game's thread, agrees.
-/// `give` is the function that the command leads to. `observer` sees all commands of the same kind.
+/// `give` is the function that the command leads to. `observer` sees all commands of the same kind, and
+/// can stop them.
 ///
 /// # Safety
 /// `give` must be that function.
@@ -112,8 +113,8 @@ unsafe extern "system" fn filtered(handler: u64, command: u64, context: u64, a4:
         let number = number as i32;
         // SAFETY: as above.
         let values = || unsafe { values(command) };
-        (filter.observer)(number, &values);
-        number != GIVE_ITEM || given(&values()).is_none_or(|item| (filter.allow)(item))
+        let wanted = (filter.observer)(number, &values);
+        wanted && (number != GIVE_ITEM || given(&values()).is_none_or(|item| (filter.allow)(item)))
     }));
     if !allowed.unwrap_or(true) {
         return 0;

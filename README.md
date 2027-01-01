@@ -48,8 +48,8 @@ disable_arxan = true
 The log is `ac6-roguelike.log`, next to the DLL; the one before it is kept as
 `ac6-roguelike.previous.log`. It holds game data only: no account details or file paths.
 
-`ac6-roguelike.reset.txt` only exists while a reset is due. It lists the parts you had at the ending, to recognise the
-save. Leave it there.
+Failing or abandoning a mission starts the story anew, in the garage after Illegal Entry, and resets your parts. There is no
+failure menu. Back up your save before you try it. Losing in the arena does not do this yet.
 
 If the game crashes, set `hook_grants = false` in `ac6-roguelike.ini` and try again. The popups need that setting.
 
@@ -58,6 +58,7 @@ The build also saves these files next to the log. All contain parts of the game,
 - `ac6-roguelike.scripts.txt`: the scripts of each mission you play, saved 10 seconds after it loads.
 - `ac6-roguelike.machines.txt`: the state machines that run each mission you play.
 - `ac6-roguelike.code.txt`: the machine code of functions that add items, show menus or reset the player.
+- `ac6-roguelike.menus.txt`: how the pause menu is put together.
 
 ## Building
 

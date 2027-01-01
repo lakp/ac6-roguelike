@@ -30,12 +30,44 @@ pub trait Memory {
     }
 }
 
+/// Two numbers of 32 bits for a log, or `None` if there is nothing to show: both are 0, or may be text.
+pub fn graph_word(word: u64) -> Option<String> {
+    let bytes = word.to_le_bytes();
+    let printable = |b: &u8| (0x20..0x7F).contains(b);
+    let narrow = |half: &[u8]| half.iter().all(printable);
+    let wide = |half: &[u8]| half.chunks(2).all(|c| c[0] != 0 && (c[1] != 0 || printable(&c[0])));
+    let (low, high) = bytes.split_at(4);
+    let hidden = |half: &[u8]| narrow(half) || wide(half);
+    let show = |half: &[u8]| match hidden(half) {
+        true => "?".into(),
+        false => format!("{:x}", u32_at(half, 0).unwrap_or_default()),
+    };
+    let nothing = |half: &[u8]| half == [0; 4] || hidden(half);
+    (!(nothing(low) && nothing(high))).then(|| format!("{}:{}", show(low), show(high)))
+}
+
 pub(crate) fn u32_at(b: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
 }
 
 pub(crate) fn u64_at(b: &[u8], off: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(off..off + 8)?.try_into().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::graph_word;
+
+    #[test]
+    fn shows_numbers_but_no_text() {
+        let word = |bytes: &[u8; 8]| graph_word(u64::from_le_bytes(*bytes));
+        assert_eq!(graph_word(0), None);
+        assert_eq!(graph_word(0x0001_0000_0000_0102).as_deref(), Some("102:10000"));
+        assert_eq!(word(b"password"), None);
+        assert_eq!(word(b"s\0t\0e\0v\0"), None);
+        assert_eq!(word(b"e\0v\0\x01\0\0\0").as_deref(), Some("?:1"));
+        assert_eq!(word(b"\x42\x30\x44\x30\0\0\0\0"), None, "other scripts");
+    }
 }
 
 #[cfg(test)]
