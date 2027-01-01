@@ -92,4 +92,5 @@ tools/package.sh
 | `crates/game` | Memory access, function lookup and hooks for the running game |
 | `crates/mod` | The DLL |
 | `dist` | Settings file and me3 profile |
+| `docs` | [design.md](docs/design.md): rules, settings and plans. [internals.md](docs/internals.md): how it works |
 | `tools` | Packaging and the Wine smoke test |
