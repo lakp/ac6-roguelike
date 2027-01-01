@@ -29,6 +29,7 @@ COAM, archive data, paint, emblems and AC designs are always kept. [docs/design.
    ```bash
    me3 launch -p ac6-roguelike.me3
    ```
+4. Start a new game.
 
 The first time, me3 copies your save to `AC6Roguelike.sl2`, and the mod only uses that copy. Your normal save stays as it is for playing
 without the mod. The profile keeps the game offline.
