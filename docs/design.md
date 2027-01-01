@@ -154,7 +154,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Random parts for missions, free parts blocked | 0.9.0 | Over a whole playthrough. Parts of DLCs are blocked since 0.14.2, in a new way since 1.0.0 |
 | Number of parts, odds, `balance_slots` | 0.10.0 | Yes |
 | Random parts from chests and Loghunt | 0.11.1 | With 0 to 8 parts |
-| Arena rewards | 0.12.0 | Only Freud of the five opponents |
+| Arena rewards | 0.12.0 | Freud and STEEL HAZE ORTUS of the five opponents |
 | JAILBREAK start, random starting weapon | 0.12.1 | Yes |
 | Locked menus | 0.13.0 | Yes |
 | Reset after an ending | 0.14.0 | Yes |
@@ -165,7 +165,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | `pause_button` with three values | 0.17.0 | Yes |
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
 | Log that can be turned off | 1.0.0 | Yes |
-| `unlock_all` | 1.1.1 | OS Tuning opens, and arena opponents can be fought in any order. Replaying every mission is not tested yet |
+| `unlock_all` | 1.1.1 | Yes, OS Tuning, arena fights in any order, and replays of missions that were never cleared |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
