@@ -23,17 +23,12 @@ COAM, archive data, paint, emblems and AC designs are always kept. [docs/design.
 ## Installing
 
 1. Install [me3](https://github.com/garyttierney/me3).
-2. **Back up your save.** Copy this folder somewhere safe:
-   - Windows: `%APPDATA%\ArmoredCore6`
-   - Proton: `steamapps/compatdata/1888160/pfx/drive_c/users/steamuser/AppData/Roaming/ArmoredCore6` in your Steam library
-3. Unzip the mod anywhere and keep its files together.
-4. Launch the profile from that folder:
+2. Unzip the mod anywhere and keep its files together.
+3. Launch the profile from that folder:
 
    ```bash
    me3 launch -p ac6-roguelike.me3
    ```
-
-5. Start a new game.
 
 The first time, me3 copies your save to `AC6Roguelike.sl2`, and the mod only uses that copy. Your normal save stays as it is for playing
 without the mod. The profile keeps the game offline.
@@ -72,11 +67,7 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 
 ## If something goes wrong
 
-Look into `ac6-roguelike.log`, next to the DLL, for lines with `WARNING` or `ERROR`. Each start of the game
-starts it anew, so copy it before you play again. It tells about your settings, rewards and resets, and contains no account
-details or file paths. With `log = false`, there is none.
-
-With another version of the game, the log says that it was not tested. What the mod cannot find with certainty then stays off.
+Look into `ac6-roguelike.log`, next to the DLL and attach it when you create an issue.
 
 To remove the mod, start the game without the profile.
 
