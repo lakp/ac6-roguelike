@@ -100,7 +100,6 @@ struct Rules {
     game: Game,
     recorder: Recorder,
     rewards: Rewards,
-    lock_menus: bool,
     unlock_all: bool,
     /// What a full wipe clears, if a death is to be one.
     records: Option<Records>,
@@ -127,7 +126,6 @@ impl Rules {
             game,
             recorder,
             rewards: config.rewards,
-            lock_menus: config.lock_menus,
             unlock_all: config.unlock_all,
             records,
             flags: None,
@@ -199,7 +197,7 @@ impl Rules {
             Some(conditions) => rewards::set_sources(Sources::new(&conditions)),
             None => log!("ERROR: the conditions for Loghunt and arena rewards were not found, they may come twice"),
         }
-        self.change_menus();
+        self.change_menus(&tables);
         Some(())
     }
 
@@ -288,10 +286,6 @@ impl Rules {
             ledger().left_garage();
         }
         check_hooks(&self.game.module, &format!("when row {now} began"));
-        // The tables are gone at the title screen.
-        if now >= 0 {
-            self.change_menus();
-        }
         if now == FIRST_MISSION {
             self.check_start();
         }
@@ -307,43 +301,28 @@ impl Rules {
         }
     }
 
-    /// Locks and unlocks menus, as the settings say.
-    fn change_menus(&self) {
-        let Some(tables) = self.game.tables() else { return };
-        if self.lock_menus {
-            self.keep_locked(&tables);
-        }
-        if self.unlock_all {
-            let changes = menus::opens_arena(&Process, &tables);
-            match changes.and_then(|changes| start::apply("MENUS", &changes)) {
-                Ok(0) => {}
-                Ok(changed) => log!("MENUS: OS Tuning and the whole arena are open, {changed} rows changed"),
-                Err(e) => log!("ERROR: OS Tuning and the arena open as usual, {e}"),
-            }
-            match menus::story_missions(&Process, &tables) {
-                Ok(missions) if replay::show(&missions) => log!("MENUS: {} missions can be replayed", missions.len()),
-                Ok(_) => {}
-                Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
-            }
-        }
-    }
-
-    /// Keeps the menus locked that the player must not have.
-    fn keep_locked(&self, tables: &Tables) {
-        let locked = match self.unlock_all {
-            true => "the shop and training",
-            false => "the shop, training and mission replay",
-        };
-        let changes =
-            menus::locks(&Process, tables, !self.unlock_all).and_then(|changes| start::apply("MENUS", &changes));
-        match changes {
-            Ok(0) => {}
-            Ok(changed) => log!("MENUS: {locked} stay locked, {changed} rows changed"),
+    /// Locks the menus that the player must not have, and opens others if the settings say so. The game keeps its tables
+    /// until it ends, so once is enough.
+    fn change_menus(&self, tables: &Tables) {
+        let changes = menus::locks(&Process, tables, !self.unlock_all);
+        match changes.and_then(|changes| start::apply("MENUS", &changes)) {
+            Ok(changed) => log!("MENUS: the shop and training are locked, {changed} rows changed"),
             Err(e) => log!("ERROR: the menus are not locked, {e}"),
         }
-        let flags = self.flags.as_ref();
-        if flags.is_some_and(|f| f.is_set(menus::NEVER)) {
-            log!("ERROR: the locked menus are open, flag {} is on", menus::NEVER);
+        if !self.unlock_all {
+            return;
+        }
+        let changes = menus::opens_arena(&Process, tables);
+        match changes.and_then(|changes| start::apply("MENUS", &changes)) {
+            Ok(changed) => log!("MENUS: OS Tuning and the whole arena are open, {changed} rows changed"),
+            Err(e) => log!("ERROR: OS Tuning and the arena open as usual, {e}"),
+        }
+        match menus::story_missions(&Process, tables) {
+            Ok(missions) => {
+                log!("MENUS: {} missions can be replayed", missions.len());
+                replay::show(missions);
+            }
+            Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
         }
     }
 

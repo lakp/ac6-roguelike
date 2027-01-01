@@ -1,95 +1,131 @@
-//! Fills the list of missions to replay, for testing.
+//! Adds missions to the list of those to replay, for testing.
 //!
-//! The game makes that list from its record of the missions. It gets another record here, in which every mission is
-//! cleared. The save's own record stays as it is.
+//! The game lists the missions that have a rank in the save. The others are added as the list's window is made, so the
+//! save stays as it is.
 
 use crate::hook;
+use crate::process::Process;
+use ac6rl_core::memory::Memory;
 use std::sync::OnceLock;
 
-/// `List* (const Record*, List* out)`. Makes the list of missions to replay.
-type MakeList = unsafe extern "system" fn(*const Record, u64) -> u64;
+/// `Window* (Window*, void*, void*, Model** model)`. Makes a window with a list of missions.
+type MakeWindow = unsafe extern "system" fn(u64, u64, u64, *const u64) -> u64;
+/// `void (List*, u64 more)`. Makes room for more items in a list of numbers with four bytes each.
+type Grow = unsafe extern "system" fn(*mut List, u64);
 
-/// `CSMissionFlagMan`.
+/// A list of the game's: rows of `MissionParam`.
 #[repr(C)]
-struct Record {
-    missions: *const Mission,
-    count: u32,
-    offered: u32,
+struct List {
+    allocator: u64,
+    first: *mut i32,
+    end: *mut i32,
+    room: *mut i32,
 }
 
-/// What the game knows about one mission.
-#[repr(C)]
-struct Mission {
-    marks: u8,
-    row: i32,
-}
-
-/// The marks of a cleared mission: it was offered, cleared, and seen in the list.
-const CLEARED: u8 = 1 | 1 << 1 | 1 << 4;
-
-static MAKE_LIST: OnceLock<MakeList> = OnceLock::new();
-static MISSIONS: OnceLock<Vec<Mission>> = OnceLock::new();
+static FUNCTIONS: OnceLock<(MakeWindow, Grow)> = OnceLock::new();
+static MISSIONS: OnceLock<Vec<i32>> = OnceLock::new();
 
 /// Has the list show what `show` is given, once it is.
 ///
 /// # Safety
-/// `make_list` must be the address of the function described above.
-pub unsafe fn open_list(make_list: u64) -> Result<(), String> {
+/// The addresses must be those of the functions described above.
+pub unsafe fn open_list(make_window: u64, grow: u64) -> Result<(), String> {
+    // SAFETY: the caller vouches for the address.
+    let grow = unsafe { std::mem::transmute::<*const (), Grow>(grow as _) };
     let prepare = |original| {
         // SAFETY: the original has this signature.
-        let original = unsafe { std::mem::transmute::<*const (), MakeList>(original) };
-        let _ = MAKE_LIST.set(original);
+        let original = unsafe { std::mem::transmute::<*const (), MakeWindow>(original) };
+        let _ = FUNCTIONS.set((original, grow));
     };
     // SAFETY: the caller vouches for the address.
-    unsafe { hook::install(make_list, replacement as *const (), prepare) }
+    unsafe { hook::install(make_window, replacement as *const (), prepare) }
 }
 
-/// Sets the missions to show, as rows of `MissionParam`. Only the first call with any counts, and returns true.
-pub fn show(rows: &[i32]) -> bool {
-    let missions = rows.iter().map(|&row| Mission { marks: CLEARED, row });
-    !rows.is_empty() && MISSIONS.set(missions.collect()).is_ok()
+/// Sets the missions to show, in this order. They are to include every one that can have a rank.
+pub fn show(rows: Vec<i32>) {
+    let _ = MISSIONS.set(rows);
 }
 
-unsafe extern "system" fn replacement(record: *const Record, out: u64) -> u64 {
-    let Some(make_list) = MAKE_LIST.get() else { return out };
-    let all = MISSIONS.get().map(|missions| Record {
-        missions: missions.as_ptr(),
-        count: missions.len() as u32,
-        offered: 0,
-    });
-    // SAFETY: forwards the game's own arguments. The function only reads the record, and keeps nothing of it.
-    unsafe { make_list(all.as_ref().map_or(record, std::ptr::from_ref), out) }
+unsafe extern "system" fn replacement(window: u64, a: u64, b: u64, model: *const u64) -> u64 {
+    let Some((make_window, grow)) = FUNCTIONS.get() else {
+        return 0;
+    };
+    // SAFETY: forwards the game's own arguments. The model is the window's, which does not exist yet.
+    unsafe {
+        if let Some(missions) = MISSIONS.get() {
+            fill(*model, missions, *grow);
+        }
+        make_window(window, a, b, model)
+    }
+}
+
+/// Makes the model's list hold these missions. Lists of other kinds stay.
+///
+/// # Safety
+/// `model` must be that of such a window, on the game's thread.
+unsafe fn fill(model: u64, missions: &[i32], grow: Grow) {
+    /// In the model: its list, and whether that is of missions to replay, to play next, or for training.
+    const LIST: u64 = 0x18;
+    const KIND: u64 = 0x48;
+    const REPLAY: u8 = 1;
+    if Process.bytes(model + KIND, 1) != Some(vec![REPLAY]) {
+        return;
+    }
+    let list = (model + LIST) as *mut List;
+    // SAFETY: the caller vouches for the model. `grow` leaves room for as many more as it is asked for.
+    unsafe {
+        let before = (*list).end.offset_from((*list).first) as usize;
+        grow(list, missions.len().saturating_sub(before) as u64);
+        std::ptr::copy_nonoverlapping(missions.as_ptr(), (*list).first, missions.len());
+        (*list).end = (*list).first.add(missions.len());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Adds up the rows of the cleared missions.
-    unsafe extern "system" fn make_list(record: *const Record, out: u64) -> u64 {
-        // SAFETY: only used with the records below.
-        let missions = unsafe { std::slice::from_raw_parts((*record).missions, (*record).count as usize) };
-        let cleared = missions.iter().filter(|m| m.marks & 2 != 0);
-        out + cleared.map(|m| m.row as u64).sum::<u64>()
+    /// Moves the items to new memory, as the game does.
+    unsafe extern "system" fn grow(list: *mut List, more: u64) {
+        // SAFETY: only used with the lists below.
+        unsafe {
+            let count = (*list).end.offset_from((*list).first) as usize;
+            let new = Vec::leak(vec![0; count + more as usize]);
+            std::ptr::copy_nonoverlapping((*list).first, new.as_mut_ptr(), count);
+            let range = new.as_mut_ptr_range();
+            ((*list).first, (*list).end, (*list).room) = (range.start, range.start.add(count), range.end);
+        }
+    }
+
+    /// What a model of this kind shows, once these missions were to be added.
+    fn shown(kind: u64, mut rows: Vec<i32>, missions: &[i32]) -> Vec<i32> {
+        let range = rows.as_mut_ptr_range();
+        let mut model = [0_u64; 10];
+        model[4] = range.start as u64;
+        model[5] = range.end as u64;
+        model[6] = range.end as u64;
+        model[9] = kind;
+        let at = model.as_mut_ptr();
+        // SAFETY: the model is as the functions expect.
+        unsafe {
+            fill(at as u64, missions, grow);
+            let list = &*at.add(3).cast::<List>();
+            std::slice::from_raw_parts(list.first, list.end.offset_from(list.first) as usize).to_vec()
+        }
     }
 
     #[test]
-    fn every_mission_is_shown_once_they_are_known() {
-        let save = [(3, 2010), (1, 2020)].map(|(marks, row)| Mission { marks, row });
-        let record = Record {
-            missions: save.as_ptr(),
-            count: 2,
-            offered: 0,
-        };
-        let _ = MAKE_LIST.set(make_list);
-        // SAFETY: the record is as the function expects.
-        let list = || unsafe { replacement(&record, 1) };
-        assert_eq!(list(), 2011, "the save's own");
-        assert!(!show(&[]));
-        assert_eq!(list(), 2011);
-        assert!(show(&[2010, 2020, 6020]));
-        assert_eq!(list(), 1 + 2010 + 2020 + 6020);
-        assert!(!show(&[1]));
-        assert_eq!(save[1].marks, 1);
+    fn missing_missions_are_added_in_order() {
+        let all = [2010, 7970, 6020];
+        assert_eq!(shown(1, vec![2010, 6020], &all), all);
+        assert_eq!(shown(1, vec![], &all), all);
+        assert_eq!(shown(1, all.to_vec(), &all), all);
+    }
+
+    #[test]
+    fn other_lists_stay() {
+        for kind in [0, 2] {
+            assert_eq!(shown(kind, vec![7970], &[2010, 7970]), [7970]);
+        }
     }
 }

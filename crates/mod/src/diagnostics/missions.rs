@@ -16,10 +16,11 @@ pub fn code() -> impl Iterator<Item = u64> {
 
 /// Logs the missions that the window shows. Runs on the game's thread.
 pub fn opened(window: u64) {
-    /// In the window: what it shows. In that: the first of its missions, and the end of them.
+    /// In the window: what it shows. In that: the first of its missions, the end of them, and 1 if they are replays.
     const MODEL: u64 = 0x1DA0;
     const FIRST: u64 = 0x20;
     const END: u64 = 0x28;
+    const KIND: u64 = 0x48;
     const MOST: u64 = 0x100;
     let model = Process.ptr(window + MODEL);
     let bounds = model.and_then(|m| Process.u64(m + FIRST).zip(Process.u64(m + END)));
@@ -28,7 +29,8 @@ pub fn opened(window: u64) {
         return;
     };
     let rows: Vec<_> = (first..end).step_by(4).filter_map(|at| Process.i32(at)).collect();
-    log!("REPLAY: {} missions shown: {rows:?}", rows.len());
+    let kind = model.and_then(|m| Process.bytes(m + KIND, 1));
+    log!("REPLAY: {} missions shown, kind {kind:?}: {rows:?}", rows.len());
 }
 
 /// Logs the marks of every mission in the save's record, which are to stay as they are in a replay: 1 offered, 2 cleared, 16 seen in the list.

@@ -31,7 +31,6 @@ if name.endswith("-dev"):
         "pause_button": "pause_menu",
         "log": "true",
         "keys": "true",
-        "lock_menus": "false",
         "unlock_all": "true",
     }
     for key, value in settings.items():

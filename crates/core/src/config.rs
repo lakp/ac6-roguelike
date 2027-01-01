@@ -14,9 +14,8 @@ pub struct Config {
     pub log: bool,
     /// Turns on the testing keys, F1 to F4 and F9.
     pub debug_keys: bool,
-    /// Keeps the shop, training and mission replay locked.
-    pub lock_menus: bool,
-    /// Opens OS Tuning and the arena, with every opponent, from the first visit to the garage.
+    /// Opens OS Tuning, the arena with every opponent, and the replay of every mission, from the first visit to the
+    /// garage.
     pub unlock_all: bool,
     #[cfg(feature = "diagnostics")]
     pub diagnostics: Diagnostics,
@@ -67,7 +66,6 @@ impl Default for Config {
             rewards: Rewards::default(),
             log: true,
             debug_keys: false,
-            lock_menus: true,
             unlock_all: false,
             #[cfg(feature = "diagnostics")]
             diagnostics: Diagnostics {
@@ -125,7 +123,6 @@ impl Config {
             ("diagnostics", "save_scripts") => self.diagnostics.save_scripts = boolean(value)?,
             ("debug", "log") => self.log = boolean(value)?,
             ("debug", "keys") => self.debug_keys = boolean(value)?,
-            ("debug", "lock_menus") => self.lock_menus = boolean(value)?,
             ("debug", "unlock_all") => self.unlock_all = boolean(value)?,
             ("gameplay", "pause_button") => self.pause_button = pause_button(value)?,
             ("gameplay", "wipe_ng_plus_progress") => self.wipe_ng_plus_progress = boolean(value)?,
@@ -192,9 +189,9 @@ mod tests {
     #[test]
     fn reads_values_and_reports_bad_lines() {
         let (cfg, warnings) = Config::parse(
-            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLock_Menus = off ; comment\r\nkeys=1\nlog=No\nunlock_all=on\n[other]\na=1",
+            "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLog = off ; comment\r\nkeys=1\nunlock_all=on\n[other]\na=1",
         );
-        assert!(!cfg.log && !cfg.lock_menus && cfg.wipe_ng_plus_progress);
+        assert!(!cfg.log && cfg.wipe_ng_plus_progress);
         assert!(cfg.debug_keys && cfg.unlock_all);
         assert_eq!(warnings.len(), 2);
     }

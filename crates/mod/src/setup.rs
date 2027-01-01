@@ -17,8 +17,8 @@ use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
     self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
-    GIVE_LOGHUNT, LOGHUNT_GROW, LOGHUNT_STATE, OPPONENT_LOOK, REPLAY_LIST, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
-    SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
+    GIVE_LOGHUNT, GROW_LIST, LOGHUNT_GROW, LOGHUNT_STATE, MISSION_WINDOW, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP,
+    RUN_WINDOW, SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::module::{GameModule, game_version};
@@ -309,19 +309,15 @@ fn replace_rewards(game: &Game, rewards: Rewards) {
         game_data,
         rewards,
     };
-    let need = |name| {
-        game.function(name)
-            .ok_or(format!("{name} was not found with certainty"))
-    };
     let chests = || {
         // SAFETY: the pattern identified exactly one place, inside the game's code.
-        unsafe { giver.replace_chests(need(EMPTY_CHEST)?) }
+        unsafe { giver.replace_chests(needed(game, EMPTY_CHEST)?) }
     };
     let loghunt = || {
         let functions = Functions {
-            give_all: need(GIVE_LOGHUNT)?,
-            state: need(LOGHUNT_STATE)?,
-            grow: need(LOGHUNT_GROW)?,
+            give_all: needed(game, GIVE_LOGHUNT)?,
+            state: needed(game, LOGHUNT_STATE)?,
+            grow: needed(game, LOGHUNT_GROW)?,
         };
         let flags = game.found.get(EVENT_FLAG_MAN).and_then(Found::unique);
         let flags = flags.ok_or("the event flags were not found with certainty")?;
@@ -338,15 +334,11 @@ fn replace_rewards(game: &Game, rewards: Rewards) {
 
 /// Lets the player fight the arena's opponents in any order.
 fn open_arena_list(game: &Game) {
-    let need = |name| {
-        game.function(name)
-            .ok_or(format!("{name} was not found with certainty"))
-    };
     let open = || {
         let functions = arena::Functions {
-            show: need(SHOW_OPPONENT)?,
-            selected: need(SELECTED_OPPONENT)?,
-            look: need(OPPONENT_LOOK)?,
+            show: needed(game, SHOW_OPPONENT)?,
+            selected: needed(game, SELECTED_OPPONENT)?,
+            look: needed(game, OPPONENT_LOOK)?,
         };
         // SAFETY: each pattern identified exactly one place, inside the game's code.
         unsafe { arena::open_list(functions) }
@@ -359,13 +351,21 @@ fn open_arena_list(game: &Game) {
 
 /// Lets the player replay any mission, once the rules know them all.
 fn open_replay_list(game: &Game) {
-    let list = game.function(REPLAY_LIST);
-    let list = list.ok_or(format!("{REPLAY_LIST} was not found with certainty"));
-    // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match list.and_then(|list| unsafe { replay::open_list(list) }) {
-        Ok(()) => detail!("{REPLAY_LIST} hook: installed, every mission can be replayed"),
+    let open = || {
+        let (make_window, grow) = (needed(game, MISSION_WINDOW)?, needed(game, GROW_LIST)?);
+        // SAFETY: each pattern identified exactly one place, inside the game's code.
+        unsafe { replay::open_list(make_window, grow) }
+    };
+    match open() {
+        Ok(()) => detail!("{MISSION_WINDOW} hook: installed, every mission can be replayed"),
         Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
     }
+}
+
+/// One of the game's functions, or why it cannot be used.
+fn needed(game: &Game, name: &str) -> Result<u64, String> {
+    game.function(name)
+        .ok_or(format!("{name} was not found with certainty"))
 }
 
 /// Follows the windows that open. Nearly everything that the rules do on the game's thread depends on that.

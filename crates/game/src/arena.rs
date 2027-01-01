@@ -4,8 +4,6 @@
 //! one, so it is enough to put the selected opponent there. The save, and who counts as beaten, stay as they are.
 
 use crate::hook;
-use crate::process::Process;
-use ac6rl_core::memory::Memory;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::SeqCst};
 
@@ -88,10 +86,10 @@ unsafe fn offer_selected(window: u64, selected: Selected) {
     let mut entry = 0;
     // SAFETY: the caller vouches for the window.
     unsafe { selected(window, &mut entry) };
-    if entry == 0 || Process.u64(window + NEXT_OPPONENT).is_none() {
+    if entry == 0 {
         return;
     }
-    // SAFETY: just read, and the window's own. It takes over the use that was counted above.
+    // SAFETY: the window's own. It takes over the use that was counted above.
     let old = unsafe { AtomicU64::from_ptr((window + NEXT_OPPONENT) as *mut u64) }.swap(entry, SeqCst);
     if old != 0 {
         // SAFETY: the window counted as a user of it until now. The list is another one, so it is not the last.
@@ -102,6 +100,8 @@ unsafe fn offer_selected(window: u64, selected: Selected) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::Process;
+    use ac6rl_core::memory::Memory;
 
     /// A window that starts with the selected entry, and entries with their number of users in the second place.
     unsafe extern "system" fn selected(window: u64, out: *mut u64) -> *mut u64 {

@@ -101,13 +101,11 @@ Illegal Entry always has its pause menu. The pause menu itself is never changed.
 
 ### Locked menus
 
-With `lock_menus = true`, the shop, training and mission replay stay locked, and their entries are hidden. The game still
-announces them with its voice messages and popups.
+The shop, training and mission replay stay locked, and their entries are hidden. The game still announces them with its
+voice messages and popups.
 
-`false` is only for testing: they open as in the unmodded game.
-
-`unlock_all = true` is for testing too. OS Tuning, the arena with all 41 opponents, and the replay of every mission are open
-from the first visit to the garage, even with `lock_menus = true`. OST chips still have to be won. The save does not keep
+`unlock_all = true` is for testing. OS Tuning, the arena with all 41 opponents, and the replay of every mission are open
+from the first visit to the garage. The shop and training stay locked. OST chips still have to be won. The save does not keep
 this: with `false`, they are locked again until the game unlocks them.
 
 ### What the mod leaves alone
@@ -131,7 +129,6 @@ this: with `false`, they are locked again until the game unlocks them.
 | | `balance_slots` | `true` | Favors the slots with the fewest owned parts |
 | `[debug]` | `log` | `true` | Writes `ac6-roguelike.log`, one file that starts anew with each session. The developer build always does |
 | | `keys` | `false` | Turns on the keys below |
-| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked, see [Locked menus](#locked-menus) |
 | | `unlock_all` | `false` | Opens OS Tuning, the whole arena and every replay from the start, see [Locked menus](#locked-menus) |
 
 A value that makes no sense is reported in the log, and the default is used instead. So are odds that are all 0.
@@ -212,3 +209,4 @@ is different when something goes wrong:
   the online arena instead. A save that still has its upgrades loses them at the next full wipe.
 - The new setting `unlock_all` under `[debug]` opens OS Tuning, the whole arena and the replay of every mission from
   the start.
+- The setting `lock_menus` is gone. The shop and training are always locked, and mission replay is unless `unlock_all` is on.

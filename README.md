@@ -56,7 +56,6 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | | `balance_slots` | `true` | Favors the slots you own the fewest parts for |
 | `[debug]` | `log` | `true` | Writes a log next to the DLL, anew with each start of the game |
 | | `keys` | `false` | Turns on the keys below |
-| | `lock_menus` | `true` | Keeps the shop, training and mission replay locked |
 | | `unlock_all` | `false` | For testing: opens OS Tuning, the arena with every opponent, and the replay of every mission, from the first visit to the garage |
 
 | Key for testing | Does |

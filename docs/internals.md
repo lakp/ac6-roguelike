@@ -222,10 +222,14 @@ not. The window `02_AcArena_Select` holds that one at +0xcf8. So each time the w
 the mod puts that opponent there, and it has the list show all of them as open (+0xf12600). Who counts as beaten does not
 change, so first wins still earn their parts.
 
-The missions to replay come from `CSMissionFlagMan`, which has a byte of marks for each row of `MissionParam`. Scripts set
-them with command 1:221: bit 0 when a mission is offered, and bit 1 when it is cleared. Bit 4 is on once it was seen in the
-list. One function (+0x10d41f0) makes the list of replays from that. The mod hands it a record of its own, in which every
-mission below row 9000 is cleared. The save's record does not change, so the story is not affected.
+The replay menu keeps its own flag, 3134. Its window `02_FreeMission_Top` shows the missions that have a rank in the save
+(`GameDataMan` +0x50), which outlasts new playthroughs and the full wipe. The mod adds the others to the window's list just
+before the window is made (+0x1027870). The list is at +0x18 of its model, and +0x48 is 1 if it is for replays. The save
+does not change until a mission is won, which gives it a rank as usual.
+
+`CSMissionFlagMan` is what decides the missions on offer. It has a byte of marks for each row of `MissionParam`: bit 0 is
+offered, bit 1 cleared, bit 2 no longer available, bit 4 seen in the list. Scripts set them with command 1:221, but not
+during a replay.
 
 ### Pause menu and photo mode
 
