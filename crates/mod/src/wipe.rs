@@ -4,6 +4,7 @@ use crate::game::{Game, set_flag};
 use crate::log;
 use crate::rewards::ledger;
 use ac6rl_core::flags::Snapshot;
+use ac6rl_core::tuning::Tuning;
 use ac6rl_core::watch::ranges;
 use ac6rl_core::wipe::{chests, progress};
 use ac6rl_game::game_thread;
@@ -38,9 +39,10 @@ impl Wipe {
         records: Records,
     ) -> Result<Self, &'static str> {
         let manager = manager.filter(|m| Snapshot::read(&Process, *m, u32::MAX).is_some());
+        let game_data = game_data.filter(|g| Tuning::read(&Process, *g).is_some());
         Ok(Self {
             manager: manager.ok_or("the flags cannot be read")?,
-            game_data: game_data.ok_or("the player's data was not found")?,
+            game_data: game_data.ok_or("the player's OS Tuning was not found")?,
             chests: chests.ok_or("the table of chests was not found")?,
             records,
         })
@@ -119,15 +121,21 @@ mod tests {
 
         // If anything is missing, there is no wipe at all.
         let records = Records::default();
+        let tuning = [0u64; 11];
+        let mut player = [0u64; 0x1370 / 8];
+        player[0x1368 / 8] = std::hint::black_box(&tuning).as_ptr() as u64;
+        let game_data = [0, std::hint::black_box(&player).as_ptr() as u64];
+        let data = std::hint::black_box(&game_data).as_ptr() as u64;
         let wipe = |manager, game_data, chests| Wipe::new(manager, game_data, chests, records).is_ok();
-        assert!(wipe(Some(address), Some(1), Some(vec![4470])));
-        assert!(!wipe(None, Some(1), Some(vec![4470])));
+        assert!(wipe(Some(address), Some(data), Some(vec![4470])));
+        assert!(!wipe(None, Some(data), Some(vec![4470])));
         assert!(
-            !wipe(Some(0x10), Some(1), Some(vec![4470])),
+            !wipe(Some(0x10), Some(data), Some(vec![4470])),
             "flags that cannot be read"
         );
         assert!(!wipe(Some(address), None, Some(vec![4470])));
-        assert!(!wipe(Some(address), Some(1), None));
+        assert!(!wipe(Some(address), Some(0x10), Some(vec![4470])), "no OS Tuning");
+        assert!(!wipe(Some(address), Some(data), None));
 
         turn_off(address, "a test", &[4000, 4470, 4472, 9000]);
         let left = Snapshot::read(&Process, address, u32::MAX).unwrap();

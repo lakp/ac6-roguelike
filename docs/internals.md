@@ -124,8 +124,11 @@ on the game's thread and in the garage:
 2. Put the kit on the AC with the game's function for that (+0x46e9f0), and empty the weapon slots.
 3. Remove every other part (+0x475150), and give a random weapon with the large popup.
 
+**Core expansions** are hidden weapons, `EquipParamWeapon` rows 75000000, 75010000, 75020000 and 75030000. The game adds them
+to the inventory when they are bought. One whose OS Tuning level is 0, as after a full wipe, goes the same way as the parts.
+
 **Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame is not where
-it must be. A part that is still on the AC stays. So do hidden weapons and everything that is not a part.
+it must be. A part that is still on the AC stays. So do other hidden weapons and everything that is not a part.
 
 **Slots.** Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are where the AC has one now. Only tanks
 have no booster; the game numbers the three one after another, so its slot is the one before the generator's.
@@ -182,12 +185,15 @@ missing, nothing of this is changed, and only the parts are reset.
 | Chests | The flags of `ItemLotParam` rows whose item is a part are turned off. Archive pickups are left alone |
 | Arena record | +0x4464b0 on the object at `GameDataMan` +0x58 |
 | Loghunt count and rank | +0x1198300 on the object at `GameDataMan` +0x68 |
-| OS Tuning | +0x4420e0 on the object at `GameDataMan` +0x70 |
+| OS Tuning | The levels are set to 0, see below |
 | OST chips | `PlayerGameData` +0x138 is set to 0 |
 
 - **Chest flags** are at row +0x4c (one for each of eight items) and +0x6c (for all). Those of parts are 4444, 4445, 4447,
   4450, 4460, 4470 to 4479, 4481 to 4483, 4485 to 4487, 2102403010, 2102403020, 2102403030, 2102403040 and 2102403200.
-- **The three clearing functions** are the game's own. It calls them for a new game, in +0x47d900, where the mod can read
+- **OS Tuning** is at the pointer at `PlayerGameData` +0x1368: 20 levels of 4 bytes, 0 to 5, and at +0x50 whether all are at
+  their highest. The game has no function that resets it. Its setter (+0x48ac00) lowers a level by writing it and clearing
+  +0x50, and so does the mod.
+- **The two clearing functions** are the game's own. It calls them for a new game, in +0x47d900, where the mod can read
   their addresses. Calling +0x47d900 whole could also clear paint, emblems or AC designs. They rebuild lists, so they have to
   run on the game's thread. The loading screen's windows already run at that time.
 - **The records have to be cleared along with the flags.** Otherwise the garage turns the flags for ranks and arena rewards
@@ -206,6 +212,10 @@ rows, in memory, at flag 3198. No recorded script mentions that flag, and it was
 
 The save is not touched: the original flags still come on as usual. That way existing saves are locked too, NG+ stays
 locked, and removing the mod brings the menus back.
+
+`unlock_arena` works the same way, with flag 3123, which is on from the first visit to the garage: for the rows 10063 (arena,
+3130) and 10080 (OS Tuning, 3131), and for all 41 rows of `UnlockParam_NpAcArena`, one for each opponent (3130, 3150 to 3158,
+6015 to 6017).
 
 ### Pause menu and photo mode
 
@@ -232,12 +242,13 @@ locked, and removing the mod brings the menus back.
 | `GameDataMan` +0x8 | `PlayerGameData` |
 | `GameDataMan` +0x40 | Marks of the shop's and rewards' lineup. Not the Loghunt |
 | `GameDataMan` +0x48 | State of an arena fight |
-| `GameDataMan` +0x58, +0x68, +0x70 | Arena record, Loghunt, OS Tuning |
+| `GameDataMan` +0x58, +0x68, +0x70 | Arena record, Loghunt, name plates of the online arena |
 | `GameDataMan` +0x108 | On during loading. Not a death counter, as the published table has it |
 | `GameDataMan` +0x170 | Count of playthroughs, from 0 |
 | `PlayerGameData` +0x10 | AP |
 | `PlayerGameData` +0x74, +0x78 | COAM, and all COAM earned |
 | `PlayerGameData` +0x138 | OST chips |
+| `PlayerGameData` +0x1368 | Pointer to the levels of OS Tuning |
 | `PlayerGameData` +0x670 | Last used index of the inventory. Slots before it can be empty, so the item count is not its length |
 
 `NpcParam` hit points decide the AP of ordinary enemies, but not of enemy ACs.

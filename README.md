@@ -47,7 +47,7 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | Section | Setting | Default | Meaning |
 |---|---|---|---|
 | `[gameplay]` | `pause_button` | `nothing` | What the pause button does in missions and arena fights: `nothing`, `photo_mode` or `pause_menu`. With `nothing`, there is no way to pause. Illegal Entry always has its pause menu |
-| | `wipe_ng_plus_progress` | `false` | With `true`, a death also takes you back to the first playthrough and resets the endings seen, arena, Loghunt, OS Tuning, OST chips and the chests that hold parts. This cannot be undone |
+| | `wipe_ng_plus_progress` | `false` | With `true`, a death also takes you back to the first playthrough and resets the endings seen, arena, Loghunt, OS Tuning with the core expansions, OST chips and the chests that hold parts. This cannot be undone |
 | `[rewards]` | `parts_per_mission` | 1 | Parts for each mission won |
 | | `parts_per_chest` | 1 | Parts for each chest that holds one |
 | | `parts_per_loghunt_reward` | 1 | Parts for each Loghunt reward that is one |
@@ -57,6 +57,7 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | `[debug]` | `log` | `true` | Writes a log next to the DLL, anew with each start of the game |
 | | `keys` | `false` | Turns on the keys below |
 | | `lock_menus` | `true` | Keeps the shop, training and mission replay locked |
+| | `unlock_arena` | `false` | For testing: opens OS Tuning and the arena, with every opponent, from the first visit to the garage |
 
 | Key for testing | Does |
 |---|---|

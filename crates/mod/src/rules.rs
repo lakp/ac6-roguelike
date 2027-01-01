@@ -17,6 +17,7 @@ use ac6rl_core::ledger::Due;
 use ac6rl_core::loghunt::Sources;
 use ac6rl_core::menus;
 use ac6rl_core::mission;
+use ac6rl_core::params::Tables;
 use ac6rl_core::pool;
 use ac6rl_core::reset::{Endings, GARAGE};
 use ac6rl_core::start::{FIRST_MISSION, first_visit, has_frame, is_cleared, is_kit};
@@ -99,6 +100,7 @@ struct Rules {
     recorder: Recorder,
     rewards: Rewards,
     lock_menus: bool,
+    unlock_arena: bool,
     /// What a full wipe clears, if a death is to be one.
     records: Option<Records>,
     flags: Option<Snapshot>,
@@ -125,6 +127,7 @@ impl Rules {
             recorder,
             rewards: config.rewards,
             lock_menus: config.lock_menus,
+            unlock_arena: config.unlock_arena,
             records,
             flags: None,
             mission: None,
@@ -195,7 +198,7 @@ impl Rules {
             Some(conditions) => rewards::set_sources(Sources::new(&conditions)),
             None => log!("ERROR: the conditions for Loghunt and arena rewards were not found, they may come twice"),
         }
-        self.lock_menus();
+        self.change_menus();
         Some(())
     }
 
@@ -286,7 +289,7 @@ impl Rules {
         check_hooks(&self.game.module, &format!("when row {now} began"));
         // The tables are gone at the title screen.
         if now >= 0 {
-            self.lock_menus();
+            self.change_menus();
         }
         if now == FIRST_MISSION {
             self.check_start();
@@ -303,12 +306,25 @@ impl Rules {
         }
     }
 
-    /// Keeps the menus locked that the player must not have, unless the settings say otherwise.
-    fn lock_menus(&self) {
-        let Some(tables) = self.game.tables().filter(|_| self.lock_menus) else {
-            return;
-        };
-        let locked = menus::locks(&Process, &tables).and_then(|changes| start::apply("MENUS", &changes));
+    /// Locks and unlocks menus, as the settings say.
+    fn change_menus(&self) {
+        let Some(tables) = self.game.tables() else { return };
+        if self.lock_menus {
+            self.keep_locked(&tables);
+        }
+        if self.unlock_arena {
+            let changes = menus::opens_arena(&Process, &tables);
+            match changes.and_then(|changes| start::apply("MENUS", &changes)) {
+                Ok(0) => {}
+                Ok(changed) => log!("MENUS: OS Tuning and the whole arena are open, {changed} rows changed"),
+                Err(e) => log!("ERROR: OS Tuning and the arena open as usual, {e}"),
+            }
+        }
+    }
+
+    /// Keeps the menus locked that the player must not have.
+    fn keep_locked(&self, tables: &Tables) {
+        let locked = menus::locks(&Process, tables).and_then(|changes| start::apply("MENUS", &changes));
         match locked {
             Ok(0) => {}
             Ok(changed) => log!("MENUS: the shop, training and mission replay are locked, {changed} rows changed"),

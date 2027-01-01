@@ -1,16 +1,18 @@
 //! Clears what a save holds of the arena, the Loghunt and OS Tuning, with the game's own functions.
 //!
 //! For a new game, one function of the game clears everything a save holds, one object after another. That
-//! would be too much here, so only the functions for these three objects are read from its code.
+//! would be too much here, so only the functions for the arena and the Loghunt are read from its code. It has none for
+//! OS Tuning alone. The game lowers a level by writing it, and so does this.
 
 use crate::extent::bounds;
 use crate::module::GameModule;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::pattern::{Pattern, relative_target};
+use ac6rl_core::tuning::Tuning;
 
 /// Where `GameDataMan` has the pointers to the objects.
-const OBJECTS: [(&str, u8); 3] = [("arena record", 0x58), ("Loghunt", 0x68), ("OS Tuning", 0x70)];
+const OBJECTS: [(&str, u8); 2] = [("arena record", 0x58), ("Loghunt", 0x68)];
 /// In `GameDataMan`: the pointer to `PlayerGameData`. In that: the number of OST chips.
 const PLAYER: u64 = 0x8;
 const CHIPS: u64 = 0x138;
@@ -53,7 +55,7 @@ impl Records {
         self.clear
     }
 
-    /// Clears the three, and takes all OST chips. Returns what they held before and after, for the log.
+    /// Clears the two and OS Tuning, and takes all OST chips. Returns what they held before and after, for the log.
     ///
     /// # Safety
     /// Only on the game's thread, while a save is loaded, and with what `find` returned. `game_data` must be the
@@ -70,6 +72,7 @@ impl Records {
             unsafe { std::mem::transmute::<*const (), unsafe extern "system" fn(u64)>(function as _)(object) };
             done.push(format!("{name}: {before} -> {}", numbers(object)));
         }
+        done.push(reset_tuning(game_data));
         let chips = Process.ptr(game_data + PLAYER).map(|p| p + CHIPS);
         let before = chips.and_then(|at| Process.i32(at));
         // SAFETY: the number of chips of the save that is loaded.
@@ -81,6 +84,19 @@ impl Records {
             None => "ERROR: the OST chips stay, their number was not found".into(),
         });
         done
+    }
+}
+
+/// Sets every level to 0. Returns what they were, for the log.
+fn reset_tuning(game_data: u64) -> String {
+    let Some(before) = Tuning::read(&Process, game_data) else {
+        return "ERROR: OS Tuning stays, its levels were not found".into();
+    };
+    // SAFETY: a new game has these levels.
+    unsafe { Process.write(before.address, &[0; Tuning::SIZE]) };
+    match Tuning::read(&Process, game_data) {
+        Some(after) if after.levels.iter().all(|l| *l == 0) => format!("OS Tuning: {:?} -> 0", before.levels),
+        _ => "ERROR: OS Tuning is still there".into(),
     }
 }
 
@@ -112,9 +128,9 @@ mod tests {
         let found = Records::read(&code(&[0x50, 0x58, 0x60, 0x68, 0x70]), START).unwrap();
         // Each is counted from the end of its call, and a piece of code has 14 bytes.
         let at = |i: u64| START + 14 * i + 0x100 * i;
-        assert_eq!(found.functions(), [at(2), at(4), at(5)]);
-        assert!(Records::read(&code(&[0x58, 0x68]), START).is_err());
-        assert!(Records::read(&code(&[0x58, 0x68, 0x70, 0x70]), START).is_err());
+        assert_eq!(found.functions(), [at(2), at(4)]);
+        assert!(Records::read(&code(&[0x58, 0x70]), START).is_err());
+        assert!(Records::read(&code(&[0x58, 0x68, 0x68]), START).is_err());
     }
 
     #[test]
@@ -123,28 +139,40 @@ mod tests {
             // SAFETY: one of the objects below.
             unsafe { (object as *mut i32).add(4).write_volatile(0) };
         }
-        let mut objects = [[7i32; 0x60]; 5];
-        let [arena, other, loghunt, tuning, player] = objects.each_mut().map(|o| o.as_mut_ptr() as u64);
+        let mut objects = [[7i32; 0x60]; 4];
+        let [arena, other, loghunt, plates] = objects.each_mut().map(|o| o.as_mut_ptr() as u64);
+        // The levels, whether all are at their highest, and something else.
+        let mut tuning = [5i32; 22];
+        let mut player = [7u64; 0x1370 / 8];
+        player[0x1368 / 8] = tuning.as_mut_ptr() as u64;
         let mut game_data = [0u64; 0x10];
         for (offset, object) in [
-            (0x8, player),
+            (0x8, player.as_mut_ptr() as u64),
             (0x58, arena),
             (0x60, other),
             (0x68, loghunt),
-            (0x70, tuning),
+            (0x70, plates),
         ] {
             game_data[offset / 8] = object;
         }
         let records = Records {
-            clear: [clear as *const () as u64; 3],
+            clear: [clear as *const () as u64; 2],
         };
         // SAFETY: the function and the objects are those above.
         let done = unsafe { records.clear(std::hint::black_box(&game_data).as_ptr() as u64) };
         assert_eq!(done[1], "Loghunt: [7, 7, 7] -> [0, 7, 7]");
         assert_eq!(done[3], "OST chips: 7 -> 0");
+        assert_eq!(done[2], format!("OS Tuning: {:?} -> 0", [5; 20]));
         let objects = std::hint::black_box(&objects);
-        assert_eq!(objects.map(|o| o[4]), [0, 7, 0, 0, 7]);
-        assert_eq!(objects[4].iter().filter(|n| **n == 0).count(), 1, "only the chips");
-        assert_eq!(objects[4][0x138 / 4], 0);
+        assert_eq!(
+            objects.map(|o| o[4]),
+            [0, 7, 0, 7],
+            "the online arena's name plates stay"
+        );
+        let tuning = std::hint::black_box(&tuning);
+        assert_eq!((&tuning[..20], tuning[20] & 0xFF, tuning[21]), (&[0; 20][..], 0, 5));
+        let player = std::hint::black_box(&player);
+        assert_eq!(player.iter().filter(|n| **n != 7).count(), 2, "only the chips");
+        assert_eq!(player[0x138 / 8], 0);
     }
 }

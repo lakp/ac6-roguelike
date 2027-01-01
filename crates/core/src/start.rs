@@ -7,6 +7,7 @@ use crate::inventory::{Inventory, PLAYER_GAME_DATA};
 use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at};
 use crate::params::{Change, Tables};
+use crate::tuning::Tuning;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -166,6 +167,8 @@ fn is_gear(part: &Part) -> bool {
 }
 
 impl Parts {
+    /// Includes core expansions that the player no longer has the OS Tuning for.
+    ///
     /// Fails if the slots of the AC do not hold what they must, because then they would be read in
     /// the wrong way.
     pub fn read(mem: &impl Memory, game_data_man: u64) -> Result<Self, Unreadable> {
@@ -217,8 +220,9 @@ impl Parts {
             }
         }
         // Hidden weapons and things that are no parts have no name.
-        let named = entries.into_iter().filter(|e| catalogue::name(e.1).is_some());
-        let parts = named.map(|(index, item)| Part {
+        let tuning = Tuning::read(mem, game_data_man);
+        let wanted = |p| catalogue::name(p).is_some() || tuning.is_some_and(|t| t.lacks(p));
+        let parts = entries.into_iter().filter(|e| wanted(e.1)).map(|(index, item)| Part {
             item,
             index,
             entry: list + u64::from(index - first) * ENTRY as u64,
@@ -408,6 +412,26 @@ mod tests {
         let wrong = Parts::read(&with_ac(&[(0x12, 65)], &entries), BASE).unwrap_err();
         assert!(wrong.to_string().contains("TURNER"));
         assert!(Parts::read(&FakeMemory::new(0x20), BASE).is_err());
+    }
+
+    #[test]
+    fn expansions_go_with_their_tuning() {
+        let mut entries = [50, 51, 52, 53]
+            .map(|n| ItemId::from_lot(1, n * 1_000_000 + 900_000).0)
+            .to_vec();
+        entries.extend([75_000_000, 75_010_000]);
+        let slots = [(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67), (0x1A, 68)];
+        let mut m = with_ac(&slots, &entries);
+        let count = |m: &FakeMemory| Parts::read(m, BASE).unwrap().parts.len();
+        assert_eq!(count(&m), 4, "the levels are not there");
+        m.put_ptr(0x100 + 0x1368, 0x1800);
+        m.put_i32(0x1800 + 0x34, 1);
+        let parts = Parts::read(&m, BASE).unwrap();
+        assert!(parts.to_remove().eq(parts.to_take_off()), "Pulse Armor stays");
+        let off: Vec<_> = parts.to_take_off().map(|p| (p.item.0, p.slots.clone())).collect();
+        assert_eq!(off, [(75_000_000, vec![0x1A])]);
+        m.put_i32(0x1800 + 0x30, 1);
+        assert_eq!(count(&m), 4);
     }
 
     #[test]

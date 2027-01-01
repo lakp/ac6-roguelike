@@ -1,4 +1,4 @@
-//! Keeps some of the garage's menus locked.
+//! Keeps some of the garage's menus locked, and opens others early.
 
 use crate::memory::Memory;
 use crate::params::{Change, Tables, Unlock};
@@ -18,29 +18,58 @@ const FLAG: u32 = 2;
 /// The flags around this one belong to menus. The game never turns on this one.
 pub const NEVER: u32 = 3198;
 
+/// More rows of that table, for what `opens_arena` opens.
+const ARENA: [(u32, &str); 2] = [(10_063, "arena"), (10_080, "OS Tuning")];
+/// On from the first visit to the garage. It unlocks Assembly.
+const IN_GARAGE: u32 = 3123;
+
+const MENUS: &str = "UnlockParam_MenuCommand";
+
 /// What to change so that these menus stay locked. Changes made before are left out.
 pub fn locks(mem: &impl Memory, tables: &Tables) -> Result<Vec<Change>, String> {
-    const TABLE: &str = "UnlockParam_MenuCommand";
-    const REFERENCE: u64 = 0x4;
-    let rows = tables.rows(mem, TABLE).ok_or(format!("{TABLE} is missing"))?;
-    let mut changes = Vec::new();
-    for (id, menu) in LOCKED {
-        let (_, row) = rows
-            .iter()
-            .find(|r| r.0 == id)
-            .ok_or(format!("{TABLE} has no row {id}"))?;
-        let unlock = Unlock::read(mem, *row).filter(|u| u.kind == FLAG);
-        let unlock = unlock.ok_or(format!("{TABLE} {id} does not go by a flag"))?;
-        if unlock.reference != NEVER {
-            changes.push(Change {
-                address: row + REFERENCE,
-                old: unlock.reference as i32,
-                new: NEVER as i32,
-                place: format!("{TABLE} {id} ({menu})"),
-            });
-        }
+    point(mem, tables, &LOCKED, NEVER)
+}
+
+/// What to change so that OS Tuning and the arena, with every opponent, are open from the first visit to the garage.
+/// Changes made before are left out.
+pub fn opens_arena(mem: &impl Memory, tables: &Tables) -> Result<Vec<Change>, String> {
+    const OPPONENTS: &str = "UnlockParam_NpAcArena";
+    let mut changes = point(mem, tables, &ARENA, IN_GARAGE)?;
+    for (id, row) in rows(mem, tables, OPPONENTS)? {
+        changes.extend(change(mem, row, IN_GARAGE, format!("{OPPONENTS} {id}"))?);
     }
     Ok(changes)
+}
+
+fn rows(mem: &impl Memory, tables: &Tables, table: &str) -> Result<Vec<(u32, u64)>, String> {
+    tables.rows(mem, table).ok_or(format!("{table} is missing"))
+}
+
+/// Has these menus go by this flag.
+fn point(mem: &impl Memory, tables: &Tables, menus: &[(u32, &str)], flag: u32) -> Result<Vec<Change>, String> {
+    let rows = rows(mem, tables, MENUS)?;
+    let mut changes = Vec::new();
+    for (id, menu) in menus {
+        let (_, row) = rows
+            .iter()
+            .find(|r| r.0 == *id)
+            .ok_or(format!("{MENUS} has no row {id}"))?;
+        changes.extend(change(mem, *row, flag, format!("{MENUS} {id} ({menu})"))?);
+    }
+    Ok(changes)
+}
+
+/// Has one row go by this flag, if it does not yet.
+fn change(mem: &impl Memory, row: u64, flag: u32, place: String) -> Result<Option<Change>, String> {
+    const REFERENCE: u64 = 0x4;
+    let unlock = Unlock::read(mem, row).filter(|u| u.kind == FLAG);
+    let unlock = unlock.ok_or(format!("{place} does not go by a flag"))?;
+    Ok((unlock.reference != flag).then(|| Change {
+        address: row + REFERENCE,
+        old: unlock.reference as i32,
+        new: flag as i32,
+        place,
+    }))
 }
 
 #[cfg(test)]
@@ -79,12 +108,39 @@ mod tests {
     }
 
     #[test]
+    fn opens_the_arena_and_every_opponent() {
+        const MORE: &[Row] = &[
+            (10_063, &[(0, 2), (4, 3130)]),
+            (10_070, &[(0, 2), (4, 3122)]),
+            (10_080, &[(0, 2), (4, 3131)]),
+        ];
+        const OPPONENTS: &[Row] = &[
+            (100, &[(0, 2), (4, 3130)]),
+            (128, &[(0, 2), (4, 3155)]),
+            (211, &[(0, 2), (4, 6017)]),
+        ];
+        let mut m = with_tables(&[("UnlockParam_MenuCommand", MORE), ("UnlockParam_NpAcArena", OPPONENTS)]);
+        let tables = Tables::read(&m, BASE).unwrap();
+        let all = opens_arena(&m, &tables).unwrap();
+        let old: Vec<_> = all.iter().map(|c| c.old).collect();
+        assert_eq!(old, [3130, 3131, 3130, 3155, 6017]);
+        for c in &all {
+            m.put_i32((c.address - BASE) as usize, c.new);
+        }
+        assert_eq!(opens_arena(&m, &tables), Ok(vec![]), "nothing left to do");
+
+        let m = with_tables(&[("UnlockParam_MenuCommand", MORE)]);
+        let error = opens_arena(&m, &Tables::read(&m, BASE).unwrap()).unwrap_err();
+        assert_eq!(error, "UnlockParam_NpAcArena is missing");
+    }
+
+    #[test]
     fn changes_nothing_if_a_row_is_not_as_expected() {
         let mut other = ROWS;
         other[7] = (10_100, &[(0, 5), (4, 2010)]);
         for (rows, why) in [
             (&ROWS[..7], "no row 10100"),
-            (&other[..], "10100 does not go by a flag"),
+            (&other[..], "10100 (training) does not go by a flag"),
         ] {
             let m = with_tables(&[("UnlockParam_MenuCommand", rows)]);
             let error = locks(&m, &Tables::read(&m, BASE).unwrap()).unwrap_err();

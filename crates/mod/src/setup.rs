@@ -190,7 +190,7 @@ fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
     None
 }
 
-/// Finds what clears the arena record, the Loghunt and OS Tuning.
+/// Finds what clears the arena record and the Loghunt.
 fn find_records(game: &Game) -> Option<Records> {
     let module = &game.module;
     let clear_all = game.function(CLEAR_PROGRESS);
@@ -198,7 +198,7 @@ fn find_records(game: &Game) -> Option<Records> {
     match records.and_then(|f| Records::find(module, f)) {
         Ok(records) => {
             let at = records.functions().map(|f| format!("+{:#x}", module.rva(f)));
-            detail!("a full wipe clears arena, Loghunt and OS Tuning with {}", at.join(" "));
+            detail!("a full wipe clears arena and Loghunt with {}", at.join(" "));
             Some(records)
         }
         Err(e) => {
