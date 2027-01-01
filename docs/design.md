@@ -303,6 +303,25 @@ From a new game played through the first six missions, one failure and one aband
   does this, which a full wipe could use.
 - The inventory holds two hidden weapons, 299100 and 299300, from the start. Resets must leave them alone.
 
+## Deaths (recorded with 0.14.0, nothing built yet)
+
+One of each was recorded, in mission 5020 and arena fight 9410.
+
+| What | Sign |
+|---|---|
+| Destroyed in a mission | Flag +5414, and AP (`PlayerGameData` +0x10) at 0 |
+| Arena loss | AP at 0 in an arena row. Flag 2100203901 came on 4 s later |
+| Mission abandoned | The row goes from the mission to 9001 after +5401, without +5403 or +5414 |
+| Restart from a checkpoint | `CSEventState` +0x28 goes from 0 to 1, +0x34 from 0 to 256, and the row stays |
+
+- Flag 2100203900 came on in some arena wins, but not in all. Flag 2001 is on outside of fights and says nothing.
+- **The failure menu** is opened by command 1:225 with 1 as its first value, in group 0x7ffffff5 of the missions' state
+  machines (37 of the 72 recorded, all the same). With 0 it opens the results after a win. The arena does not use it.
+- **The ending** uses command 1:254 instead. Both call a function on the object at `CSEventMan` +0x90: 1:225 with 0 calls
+  +0xb15a80, and 1:254 calls +0xb159b0. Both open the results, and both lead to the garage. After 1:254 the story's flags
+  are cleared and the playthrough count goes up on the way.
+- So 1:254 in place of 1:225 may be all that a death in a mission needs, apart from putting the count back. Not tried.
+
 ## Resetting the parts (built in 0.14.0)
 
 The first visit to the garage, an ending and F4 all do the same, in three steps with half a second between them. Each
@@ -331,10 +350,8 @@ mod gives it, with the large popup.
 ## Open questions
 
 - Can the pause menu's options to abandon or restart a mission be disabled? They are not in `UnlockParam_MenuCommand`, which
-  only has the garage's. The window is `01_MainMenu`. 0.14.0 records its code.
-- How does abandoning or restarting a mission look? 0.14.0 logs the state machines' commands and when AP reaches 0.
-
-- How does the game tell an arena win from a loss? `ArenaParam` has COAM for the first win and for rematches, but none for
-  losing. Two fights were recorded, and both paid and set the same flags. If a loss pays nothing, that is the sign of it.
+  only has the garage's. The window is `01_MainMenu`, the same as the failure menu. 0.14.0 recorded some of its classes, but
+  not the code that fills in the options.
+- What do +0xb159b0 and +0xb15a80 (see "Deaths") need, and what does the first keep? Their code is not recorded yet.
 - What is flag 3135 for? It comes on with the mission menu.
 - Does the game remove C3 parts from players without the DLC?
