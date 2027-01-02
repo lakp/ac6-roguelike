@@ -2,7 +2,7 @@
 //! once, before the player can start a game.
 
 use crate::diagnostics::Recorder;
-use crate::game::{Game, current_row};
+use crate::game::{Game, current_mission};
 use crate::rewards::Giver;
 use crate::{death, detail, log, photo, start};
 use ac6rl_core::config::{Config, Rewards};
@@ -90,7 +90,7 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<Setup> {
     // Its first bytes are different now.
     found.insert(RESET_PLAYER, reset);
     detail!("--- functions (scan took {} ms)", started.elapsed().as_millis());
-    let game = Game::new(module, found);
+    let game = Game { module, found };
     recorder.before_hooks(&game);
 
     let checks = protection::checks(&game.module);
@@ -186,7 +186,7 @@ fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
     let record = recorder.commands();
     let observer = move |number, values: &dyn Fn() -> Vec<Option<i32>>| {
         record(number, values);
-        death::check_command(number, values, current_row)
+        death::check_command(number, values, current_mission)
     };
     // This changes no code, so the game cannot undo it.
     // SAFETY: the pattern identified exactly one place, inside the game's code.
@@ -269,7 +269,7 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
     let record = recorder.failure_menu(module);
     let asked = Arc::clone(&gate);
     let observer = move |values: [u64; 4], callers| {
-        let row = current_row();
+        let row = current_mission();
         record(values, callers, row);
         // In missions, the command was replaced already if it can be.
         let fight = row.filter(|row| Place::of(*row) == Place::Arena && values[1] as i32 == 1);
@@ -287,13 +287,13 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
     game_thread::guard(move |step| {
         let name = window_name(step);
         if name == RESULTS && death::hides_results() {
-            detail!("MENU {RESULTS} stays closed, mission row {:?}", current_row());
+            detail!("MENU {RESULTS} stays closed, mission row {:?}", current_mission());
             return Opening::Refuse;
         }
         if name != MAIN_MENU {
             return Opening::Allow;
         }
-        let row = current_row();
+        let row = current_mission();
         let opening = lock(&gate).open(row, Instant::now());
         record(step, row, opening);
         // Nothing is to hold up the way to the garage.

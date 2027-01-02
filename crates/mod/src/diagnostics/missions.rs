@@ -1,6 +1,6 @@
 //! Records the list of missions to replay, and what the save knows about each mission.
 
-use crate::game::Game;
+use crate::game;
 use crate::log;
 use ac6rl_core::memory::Memory;
 use ac6rl_game::process::Process;
@@ -34,9 +34,9 @@ pub fn opened(window: u64) {
 }
 
 /// Logs the marks of every mission in the save's record, which are to stay as they are in a replay: 1 offered, 2 cleared, 16 seen in the list.
-pub fn log_marks(game: &Game) {
+pub fn log_marks() {
     const MOST: u64 = 0x100;
-    let record = game.instance(&["CSMissionFlagMan"]);
+    let record = game::instance(&["CSMissionFlagMan"]);
     let Some((missions, count)) = record.and_then(|r| Process.ptr(r).zip(Process.i32(r + 8))) else {
         return;
     };

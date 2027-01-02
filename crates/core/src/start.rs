@@ -2,7 +2,6 @@
 //! garage. The same parts are what the player goes back to when they are reset.
 
 use crate::catalogue;
-use crate::flags::{ILLEGAL_ENTRY_CLEARED, Snapshot};
 use crate::inventory::{self, INVENTORY, Inventory, PLAYER_GAME_DATA, Unreadable};
 use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at};
@@ -11,48 +10,57 @@ use crate::params::{Change, Tables};
 use crate::tuning::Tuning;
 use std::collections::BTreeSet;
 
-/// The columns of `CharaInitParam` for equipment, the kind of part in each, and the part that a new
-/// game starts with. Apart from the frame, it is what the unmodded game gives.
-const KIT: [(u64, u8, Option<u32>); 11] = [
-    (0x14, 0, Some(10_010_100)), // right arm: RF-024 TURNER
-    (0x1C, 0, Some(20_010_000)), // left arm: HI-32: BU-TT/A
-    (0x38, 0, Some(30_020_100)), // right back: BML-G1/P20MLT-04
-    (0x34, 0, None),             // left back
-    (0x24, 1, Some(50_900_000)), // JAILBREAK
-    (0x28, 1, Some(51_900_000)),
-    (0x2C, 1, Some(52_900_000)),
-    (0x30, 1, Some(53_900_000)),
-    (0x114, 6, Some(60_070_400)), // BST-G1/P10
-    (0x158, 7, Some(70_000_000)), // FCS-G1/P01
-    (0x154, 5, Some(65_000_000)), // AG-J-098 JOSO
+/// Something on an AC, and where `CharaInitParam` has it.
+pub struct Equipment {
+    pub name: &'static str,
+    pub column: u64,
+    /// The kind of part, as in `ItemLotParam`.
+    pub kind: u8,
+    /// The part that a new game starts with. Apart from the frame, it is what the unmodded game gives.
+    start: Option<u32>,
+}
+
+/// All of it that is a part.
+#[rustfmt::skip]
+pub const LOADOUT: [Equipment; 11] = [
+    Equipment { name: "right arm", column: 0x14, kind: 0, start: Some(10_010_100) }, // RF-024 TURNER
+    Equipment { name: "left arm", column: 0x1C, kind: 0, start: Some(20_010_000) }, // HI-32: BU-TT/A
+    Equipment { name: "right back", column: 0x38, kind: 0, start: Some(30_020_100) }, // BML-G1/P20MLT-04
+    Equipment { name: "left back", column: 0x34, kind: 0, start: None },
+    Equipment { name: "head", column: 0x24, kind: 1, start: Some(50_900_000) }, // JAILBREAK
+    Equipment { name: "core", column: 0x28, kind: 1, start: Some(51_900_000) },
+    Equipment { name: "arms", column: 0x2C, kind: 1, start: Some(52_900_000) },
+    Equipment { name: "legs", column: 0x30, kind: 1, start: Some(53_900_000) },
+    Equipment { name: "booster", column: 0x114, kind: 6, start: Some(60_070_400) }, // BST-G1/P10
+    Equipment { name: "fcs", column: 0x158, kind: 7, start: Some(70_000_000) }, // FCS-G1/P01
+    Equipment { name: "generator", column: 0x154, kind: 5, start: Some(65_000_000) }, // AG-J-098 JOSO
 ];
 
-fn kit() -> BTreeSet<ItemId> {
-    let parts = KIT
-        .iter()
-        .filter_map(|(_, kind, part)| Some(ItemId::from_lot(*kind, (*part)?)));
-    parts.collect()
+/// The parts that a new game starts with.
+fn kit() -> impl Iterator<Item = ItemId> {
+    LOADOUT.iter().filter_map(|e| Some(ItemId::from_lot(e.kind, e.start?)))
 }
 
 /// The kit without its weapons, which the player always has.
 pub fn gear() -> impl Iterator<Item = ItemId> {
-    let parts = KIT
-        .iter()
-        .filter_map(|(_, kind, part)| Some(ItemId::from_lot(*kind, (*part)?)));
-    parts.filter(|p| p.category() != Category::Weapon)
+    kit().filter(|p| p.category() != Category::Weapon)
 }
 
 /// Whether the player owns the parts of a new game and nothing else.
 pub fn is_kit(inventory: &Inventory) -> bool {
     let known = |i: &&ItemId| catalogue::name(**i).is_some();
-    inventory.items.keys().filter(known).copied().collect::<BTreeSet<_>>() == kit()
+    inventory
+        .items
+        .keys()
+        .filter(known)
+        .copied()
+        .eq(kit().collect::<BTreeSet<_>>())
 }
 
 /// Whether the player has the frame that a new game starts with.
 pub fn has_frame(inventory: &Inventory) -> bool {
-    let kit = kit();
-    let mut frame = kit.iter().filter(|p| p.category() == Category::Protector);
-    frame.all(|p| inventory.items.contains_key(p))
+    let mut frame = kit().filter(|p| p.category() == Category::Protector);
+    frame.all(|p| inventory.items.contains_key(&p))
 }
 
 /// What to change so that a new game starts with the kit. `row` is the row of `CharaInitParam` that
@@ -85,10 +93,14 @@ pub fn changes(mem: &impl Memory, tables: &Tables, row: u32) -> Result<Vec<Chang
             format!("MissionParam {FIRST_MISSION} +{LENT_AC:#x}"),
         ),
     ];
-    wanted.extend(KIT.iter().map(|(column, _, part)| {
-        let part = part.map_or(NONE, |p| p as i32);
-        (start + column, part, format!("CharaInitParam {row} +{column:#x}"))
-    }));
+    wanted.extend(LOADOUT.iter().map(
+        |Equipment {
+             column, start: part, ..
+         }| {
+            let part = part.map_or(NONE, |p| p as i32);
+            (start + column, part, format!("CharaInitParam {row} +{column:#x}"))
+        },
+    ));
     let mut changes = Vec::new();
     for (address, new, place) in wanted {
         let old = mem.i32(address).ok_or(format!("{place} cannot be read"))?;
@@ -102,22 +114,6 @@ pub fn changes(mem: &impl Memory, tables: &Tables, row: u32) -> Result<Vec<Chang
         }
     }
     Ok(changes)
-}
-
-/// Whether the first visit to the garage in a playthrough has begun between two moments of the same
-/// game. The flag for having cleared the first mission comes on then.
-pub fn first_visit(old: &Snapshot, now: &Snapshot) -> bool {
-    old.in_a_save() && !is_cleared(old) && is_cleared(now)
-}
-
-/// Whether the first mission has been won before.
-pub fn is_cleared(flags: &Snapshot) -> bool {
-    flags.is_set(ILLEGAL_ENTRY_CLEARED)
-}
-
-/// Which playthrough this is, from 0.
-pub fn playthrough(mem: &impl Memory, game_data_man: u64) -> Option<i32> {
-    mem.i32(game_data_man + 0x170)
 }
 
 /// A part in the inventory.
@@ -294,23 +290,15 @@ mod tests {
 
     #[test]
     fn knows_the_kit() {
-        assert!(kit().iter().all(|p| catalogue::name(*p).is_some()));
+        assert!(kit().all(|p| catalogue::name(p).is_some()));
         // Hidden weapons and repair kits do not matter.
         let hidden = [ItemId(299_100), ItemId(0x4000_0019)];
-        assert!(is_kit(&inventory(kit().into_iter().chain(hidden))));
-        let more = inventory(kit().into_iter().chain([ItemId(10_000_100)]));
+        assert!(is_kit(&inventory(kit().chain(hidden))));
+        let more = inventory(kit().chain([ItemId(10_000_100)]));
         assert!(!is_kit(&more) && has_frame(&more));
-        let less = inventory(kit().into_iter().skip(1));
+        let less = inventory(kit().skip(1));
         assert!(!is_kit(&less) && has_frame(&less));
         assert!(!has_frame(&inventory([])));
-    }
-
-    #[test]
-    fn notices_the_first_visit() {
-        let first = |old: &[u32], now: &[u32]| first_visit(&Snapshot::of(old), &Snapshot::of(now));
-        assert!(first(&[3122], &[3122, 3400]));
-        assert!(!first(&[], &[3122, 3400]), "a save was loaded");
-        assert!(!first(&[3122, 3400], &[3122, 3400]));
     }
 
     /// Slots of the AC and entries of the inventory, which start at 64.

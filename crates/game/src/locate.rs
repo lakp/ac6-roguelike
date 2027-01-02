@@ -449,13 +449,17 @@ pub fn pointers(module: &GameModule, address: u64) -> Vec<u64> {
     found
 }
 
-/// Names of the game's singletons and the addresses of the pointers to them.
-/// Incomplete until the game has set up its reflection data.
+/// Address of the pointer to one of the game's singletons. Some are unknown until the game has set up its reflection
+/// data.
+pub fn singleton(name: &str) -> Option<u64> {
+    from_singleton::map().get(name).map(|slot| slot.as_ptr() as u64)
+}
+
+/// All that are known so far, by name.
+#[cfg(feature = "diagnostics")]
 pub fn singletons() -> BTreeMap<String, u64> {
-    from_singleton::map()
-        .iter()
-        .map(|(name, ptr)| (name.clone(), ptr.as_ptr() as u64))
-        .collect()
+    let all = from_singleton::map().iter();
+    all.map(|(name, slot)| (name.clone(), slot.as_ptr() as u64)).collect()
 }
 
 #[cfg(test)]

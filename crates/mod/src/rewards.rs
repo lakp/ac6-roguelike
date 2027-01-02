@@ -205,30 +205,6 @@ mod tests {
     use super::*;
     use ac6rl_core::config::Ini;
     use ac6rl_core::flags::Snapshot;
-    use ac6rl_game::process::Process;
-    use std::hint::black_box;
-
-    /// The flags with only this one on, as the game keeps them.
-    fn flags_with(flag: u32) -> Snapshot {
-        let mut block = [0u8; 128];
-        block[(flag % 1000 / 8) as usize] = 0x80 >> (flag % 8);
-        // The manager, the head of its tree, and the tree's only node.
-        let (mut manager, mut head, mut node) = ([0u64; 8], [0u64; 8], [0u64; 8]);
-        head[1] = black_box(&node).as_ptr() as u64;
-        head[3] = 1 << 8;
-        let end = black_box(&head).as_ptr() as u64;
-        node[0] = end;
-        node[2] = end;
-        node[4] = u64::from(flag / 1000);
-        node[5] = 3;
-        node[6] = black_box(&block).as_ptr() as u64;
-        manager[3] = 1000 << 32;
-        manager[4] = 125;
-        manager[5] = end;
-        manager[7] = end;
-        black_box((&mut block, &mut head, &mut node));
-        Snapshot::read(&Process, black_box(&mut manager).as_ptr() as u64, u32::MAX).unwrap()
-    }
 
     #[test]
     fn a_reward_waits_while_the_inventory_cannot_be_read() {
@@ -238,7 +214,7 @@ mod tests {
             player: PlayerData(0),
             rewards: Ini::read("").config.rewards,
         };
-        assert_eq!(ledger().follow_wins(4030, &flags_with(WON)), Some(1));
+        assert_eq!(ledger().follow_wins(4030, &Snapshot::of(&[WON])), Some(1));
         giver.settle(false);
         assert!(!ledger().is_empty());
     }

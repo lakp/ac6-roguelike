@@ -1,22 +1,20 @@
 //! Where the running game keeps what the rules go by.
 
-use crate::{death, detail};
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission::Place;
 use ac6rl_core::params::Tables;
-use ac6rl_core::start::{Parts, playthrough};
+use ac6rl_core::start::Parts;
 use ac6rl_game::locate::{self, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
 use ac6rl_game::module::GameModule;
 use ac6rl_game::process::Process;
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
 
 /// In `CSEventState`: the row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// In `GameDataMan`: the count of playthroughs, from 0.
-const PLAYTHROUGH: u64 = 0x170;
+pub const PLAYTHROUGH: u64 = 0x170;
 
 /// Where the game keeps the pointer to `GameDataMan`, which leads to all that the player has.
 #[derive(Clone, Copy, Debug)]
@@ -40,7 +38,7 @@ impl PlayerData {
 
     /// The count of playthroughs.
     pub fn playthrough(self) -> Option<i32> {
-        playthrough(&Process, self.address()?)
+        Process.i32(self.address()? + PLAYTHROUGH)
     }
 
     /// Returns whether it could be set.
@@ -84,58 +82,29 @@ impl EventFlags {
     }
 }
 
+/// Address of an object, by the first of these names that is known.
+pub fn instance(names: &[&str]) -> Option<u64> {
+    Process.ptr(names.iter().find_map(|n| locate::singleton(n))?)
+}
+
+/// Row of the current mission in `MissionParam`.
+pub fn current_mission() -> Option<i32> {
+    Process.i32(instance(&["CSEventState"])? + CURRENT_MISSION)
+}
+
+/// The game's tables, once they are loaded.
+pub fn tables() -> Option<Tables> {
+    Tables::read(&Process, instance(&["CSRegulationManager", "SoloParamRepository"])?)
+}
+
+/// What the patterns found.
 pub struct Game {
     pub module: GameModule,
-    /// What the patterns found, by name.
+    /// By name.
     pub found: BTreeMap<&'static str, Found>,
-    /// Addresses of the pointers to the game's objects.
-    singletons: BTreeMap<String, u64>,
-    next_singletons: Instant,
 }
 
 impl Game {
-    pub fn new(module: GameModule, found: BTreeMap<&'static str, Found>) -> Self {
-        Self {
-            module,
-            found,
-            singletons: BTreeMap::new(),
-            next_singletons: Instant::now(),
-        }
-    }
-
-    /// Looks for objects that the game has made since.
-    pub fn refresh(&mut self) {
-        const INTERVAL: Duration = Duration::from_secs(5);
-        if Instant::now() < self.next_singletons {
-            return;
-        }
-        self.next_singletons = Instant::now() + INTERVAL;
-        let now = locate::singletons();
-        if now.len() == self.singletons.len() {
-            return;
-        }
-        detail!("--- singletons: {} known", now.len());
-        for (name, slot) in now.iter().filter(|(n, _)| !self.singletons.contains_key(*n)) {
-            detail!("  {name} at +{:#x}", self.module.rva(*slot));
-        }
-        for (name, site) in [("CSEventFlagMan", EVENT_FLAG_MAN), ("GameDataMan", GAME_DATA_MAN)] {
-            let pattern = self.found.get(site).map(|f| &f.targets[..]).unwrap_or_default();
-            let agrees = now.get(name).map(|slot| pattern.contains(slot));
-            detail!("{name}: singleton and pattern agree: {agrees:?}");
-        }
-        self.singletons = now;
-    }
-
-    /// Address of the pointer to an object.
-    pub fn slot(&self, name: &str) -> Option<u64> {
-        self.singletons.get(name).copied()
-    }
-
-    /// An object, by the first of these names that is known.
-    pub fn instance(&self, names: &[&str]) -> Option<u64> {
-        Process.ptr(names.iter().find_map(|n| self.slot(n))?)
-    }
-
     /// If its pattern leaves no doubt.
     pub fn event_flags(&self) -> Option<EventFlags> {
         self.found.get(EVENT_FLAG_MAN).and_then(Found::unique).map(EventFlags)
@@ -162,21 +131,11 @@ impl Game {
         self.playthrough() == Some(0)
     }
 
-    pub fn current_mission(&self) -> Option<i32> {
-        Process.i32(self.instance(&["CSEventState"])? + CURRENT_MISSION)
-    }
-
-    /// The count of playthroughs goes back to 0 there. An ending passes through the same row.
+    /// The count of playthroughs goes back to 0 there. An ending, and a story that begins anew, pass through the same
+    /// row.
     pub fn at_title(&self) -> bool {
-        let nowhere = self.current_mission().is_some_and(|row| Place::of(row) == Place::None);
-        nowhere && self.playthrough().is_none_or(|p| p == 0) && !death::running()
-    }
-
-    pub fn tables(&self) -> Option<Tables> {
-        Tables::read(
-            &Process,
-            self.instance(&["CSRegulationManager", "SoloParamRepository"])?,
-        )
+        let nowhere = current_mission().is_some_and(|row| Place::of(row) == Place::None);
+        nowhere && self.playthrough().is_none_or(|p| p == 0)
     }
 
     /// One of the game's functions, or why it cannot be used.
@@ -185,10 +144,4 @@ impl Game {
         let function = found.filter(|f| self.module.is_code(*f));
         function.ok_or_else(|| format!("{name} was not found with certainty"))
     }
-}
-
-/// Row of the current mission, for the game's thread.
-pub fn current_row() -> Option<i32> {
-    let slot = locate::singletons().get("CSEventState").copied()?;
-    Process.i32(Process.ptr(slot)? + CURRENT_MISSION)
 }

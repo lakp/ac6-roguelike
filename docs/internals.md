@@ -110,9 +110,9 @@ same that a new game starts from, and 4200 lends 30000000. Apart from training, 
    weapons of the unmodded game. Mission 2010 no longer lends an AC, so the player uses their own.
 2. The routine first runs about 6 s after launch, before the title screen, so this hook goes in as soon as the game's
    window is there. The others follow 5 s later.
-3. When the garage's menu opens after the first mission, the parts are reset as below. That is due when mission 2010 was
-   won for the first time, or flag 3400 came on, both only in the first playthrough. After quitting in between, it is due
-   if the player owns exactly the start kit.
+3. When the garage's menu opens in the first playthrough and the player owns exactly the start kit, the parts are reset as
+   below. Mission 2010 cannot change which parts the player owns: in `ItemLotParam`, no row with a part has one of its
+   flags (21011…). Only the testing key F1 could, so it does nothing before that.
 
 ### Resetting the parts
 

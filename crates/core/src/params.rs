@@ -100,21 +100,6 @@ pub fn enemy_hp(mem: &impl Memory, row: u64) -> Option<(u64, u32)> {
     (matches!(team, ENEMY | STRONG_ENEMY) && (2..99_999).contains(&hp)).then_some((row + 0x24, hp))
 }
 
-/// Equipment columns of `CharaInitParam`.
-pub const LOADOUT: &[(&str, u64, u8)] = &[
-    ("right arm", 0x14, 0),
-    ("left arm", 0x1C, 0),
-    ("right back", 0x38, 0),
-    ("left back", 0x34, 0),
-    ("head", 0x24, 1),
-    ("core", 0x28, 1),
-    ("arms", 0x2C, 1),
-    ("legs", 0x30, 1),
-    ("booster", 0x114, 6),
-    ("fcs", 0x158, 7),
-    ("generator", 0x154, 5),
-];
-
 /// The first item of an `ItemLotParam` row, if it is an AC part.
 pub fn lot_part(mem: &impl Memory, row: u64) -> Option<ItemId> {
     let item = u32::try_from(mem.i32(row + 0x4)?).ok()?;

@@ -1,15 +1,13 @@
 //! Starts a new game with the JAILBREAK frame, and resets the player's parts in the garage: to the
 //! starter kit, with one random weapon. That happens on the first visit and after an ending.
 
-use crate::game::PlayerData;
+use crate::game::{self, PlayerData};
 use crate::rewards::Giver;
 use crate::{detail, log};
-use ac6rl_core::memory::Memory;
-use ac6rl_core::params::{Change, Tables};
+use ac6rl_core::params::Change;
 use ac6rl_core::start::{self, Part, Parts};
 use ac6rl_core::sync::lock;
 use ac6rl_game::game_thread::Job;
-use ac6rl_game::locate;
 use ac6rl_game::process::Process;
 use ac6rl_game::start::{Functions, before_reset};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -39,11 +37,8 @@ pub unsafe fn replace_start(address: u64) -> Result<(), String> {
 
 /// Returns the number of values changed in the game's tables.
 fn change_start(row: u32) -> Result<usize, String> {
-    let singletons = locate::singletons();
-    let names = ["CSRegulationManager", "SoloParamRepository"];
-    let manager = names.iter().find_map(|n| Process.ptr(*singletons.get(*n)?));
-    let tables = manager.and_then(|m| Tables::read(&Process, m));
-    let changes = start::changes(&Process, &tables.ok_or("the tables are not loaded")?, row)?;
+    let tables = game::tables().ok_or("the tables are not loaded")?;
+    let changes = start::changes(&Process, &tables, row)?;
     apply("START", &changes)
 }
 

@@ -16,3 +16,6 @@ diagnostics = ["ac6rl-core/diagnostics", "ac6rl-game/diagnostics"]
 ac6rl-core.workspace = true
 ac6rl-game.workspace = true
 windows-sys.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+ac6rl-core = { workspace = true, features = ["fakes"] }

@@ -1,6 +1,6 @@
 //! What the testing keys do, apart from F4 and F9, which the rules take care of.
 
-use crate::game::{EventFlags, Game};
+use crate::game::{self, EventFlags, Game};
 use crate::rewards::Giver;
 use crate::{diagnostics, log};
 use ac6rl_core::esd::{self, Wait};
@@ -9,7 +9,7 @@ use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
 use ac6rl_game::game_thread;
 use ac6rl_game::health;
-use ac6rl_game::locate::SET_HEALTH;
+use ac6rl_game::locate::{self, SET_HEALTH};
 use ac6rl_game::process::Process;
 use std::time::{Duration, Instant};
 
@@ -66,8 +66,7 @@ impl Winner {
         }
     }
 
-    /// `machines` is the address of `EsdRepository`.
-    pub fn step(&mut self, event_flags: EventFlags, flags: &Snapshot, machines: Option<u64>) {
+    pub fn step(&mut self, event_flags: EventFlags, flags: &Snapshot) {
         match self {
             Self::Asked if !mission::running(flags) => {
                 // Turn it off once it has done its work, so that it cannot win the next one too.
@@ -78,12 +77,12 @@ impl Winner {
             Self::Ending(_) if mission::before_results(flags) => *self = Self::Results(Instant::now()),
             Self::Ending(since) if mission::undecided(flags) => {
                 if since.take_if(|s| s.elapsed() > PATIENCE).is_some() {
-                    skip(machines, &[Wait::Ending]);
+                    skip(&[Wait::Ending]);
                 }
             }
             Self::Results(since) if mission::before_results(flags) => {
                 if since.elapsed() > RESULTS_PATIENCE {
-                    skip(machines, &[Wait::Debriefing, Wait::BeforeResults]);
+                    skip(&[Wait::Debriefing, Wait::BeforeResults]);
                     *self = Self::Idle;
                 }
             }
@@ -94,7 +93,8 @@ impl Winner {
 }
 
 /// Changes the missions that are loaded, normally one. They are loaded anew for each sortie.
-fn skip(repository: Option<u64>, waits: &[Wait]) {
+fn skip(waits: &[Wait]) {
+    let repository = game::instance(&["EsdRepository"]);
     let machines = repository.map(|r| esd::machines(&Process, r)).unwrap_or_default();
     for machine in machines.iter().filter(|m| m.name.starts_with("t01")) {
         for wait in waits {
@@ -122,8 +122,8 @@ pub struct WeakEnemies {
 impl WeakEnemies {
     /// F3.
     pub fn press(&mut self, game: &Game) {
-        let health = game.function(SET_HEALTH).ok().zip(game.slot("WorldChrMan"));
-        match game.tables().and_then(|t| t.rows(&Process, "NpcParam")) {
+        let health = game.function(SET_HEALTH).ok().zip(locate::singleton("WorldChrMan"));
+        match game::tables().and_then(|t| t.rows(&Process, "NpcParam")) {
             Some(rows) => self.toggle(&rows, health),
             None => log!("F3: ignored, the enemy table is not loaded"),
         }

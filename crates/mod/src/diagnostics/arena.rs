@@ -1,10 +1,10 @@
 //! Records what locks the arena's opponents.
 
 use super::describe;
-use crate::game::Game;
+use crate::game::{self, Game};
 use crate::log;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::params::{Tables, Unlock};
+use ac6rl_core::params::Unlock;
 use ac6rl_core::sync::lock;
 use ac6rl_game::locate::{IS_BEATEN, IS_UNLOCKED};
 use ac6rl_game::module::GameModule;
@@ -28,8 +28,6 @@ type IsBeaten = unsafe extern "system" fn(i32) -> bool;
 
 /// The game's own functions for these two questions.
 static ANSWERS: OnceLock<(IsUnlocked, IsBeaten)> = OnceLock::new();
-/// Where the game keeps the pointer to its tables.
-static REPOSITORY: OnceLock<u64> = OnceLock::new();
 /// The list's window, the last time it opened, and its class.
 static WINDOW: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
@@ -46,25 +44,11 @@ pub fn prepare(game: &Game) {
     }
 }
 
-/// Finds the game's tables once they are there.
-pub fn poll(game: &Game) {
-    if REPOSITORY.get().is_none()
-        && let Some(slot) = ["CSRegulationManager", "SoloParamRepository"]
-            .iter()
-            .find_map(|name| game.slot(name))
-    {
-        let _ = REPOSITORY.set(slot);
-    }
-}
-
 /// The list has just opened. Runs on the game's thread. Returns the classes of its entries.
 pub fn opened(module: &GameModule, window: u64) -> BTreeSet<u64> {
     *lock(&WINDOW) = Process.ptr(window).map(|class| (window, class));
     // Read anew, in case the game has replaced its tables since the mod changed them.
-    let tables = REPOSITORY
-        .get()
-        .and_then(|slot| Tables::read(&Process, Process.ptr(*slot)?));
-    let rows = tables.and_then(|t| t.rows(&Process, "UnlockParam_NpAcArena"));
+    let rows = game::tables().and_then(|t| t.rows(&Process, "UnlockParam_NpAcArena"));
     for (id, row) in rows.unwrap_or_default() {
         /// How the game numbers that table among those with conditions.
         const OPPONENTS: u8 = 3;

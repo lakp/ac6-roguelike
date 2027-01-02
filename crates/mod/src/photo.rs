@@ -19,7 +19,7 @@ pub fn prepare(flags: Flags) {
 
 /// Address of the pointer to the game's object for photo mode.
 pub fn slot() -> Option<u64> {
-    locate::singletons().get("CSPhotoModeMan").copied()
+    locate::singleton("CSPhotoModeMan")
 }
 
 /// The pause button was pressed. Only on the game's thread.

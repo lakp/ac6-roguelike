@@ -134,6 +134,7 @@ pub fn update(row: i32, playthrough: i32) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::PLAYTHROUGH;
     use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
     static CALLED_WITH: AtomicU64 = AtomicU64::new(0);
@@ -148,7 +149,7 @@ mod tests {
         let mut manager = [0u64; 0x20];
         manager[0x90 / 8] = FLOW;
         let mut game_data = [0u64; 0x40];
-        game_data[0x170 / 8] = 2;
+        game_data[PLAYTHROUGH as usize / 8] = 2;
         let pointers = Box::leak(Box::new([manager.as_ptr() as u64, game_data.as_ptr() as u64]));
         let story = Story {
             restart: restart as *const () as u64,

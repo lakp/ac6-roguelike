@@ -3,7 +3,7 @@
 use crate::debug::{self, WeakEnemies, Winner};
 use crate::diagnostics::Recorder;
 use crate::dismiss::Dismisser;
-use crate::game::Game;
+use crate::game::{self, Game, current_mission};
 use crate::rewards::{self, Giver, ledger};
 use crate::setup::{self, Setup};
 use crate::start::{self, Reset};
@@ -19,7 +19,7 @@ use ac6rl_core::mission::{self, FIRST_MISSION, Place};
 use ac6rl_core::params::Tables;
 use ac6rl_core::pool;
 use ac6rl_core::reset::Endings;
-use ac6rl_core::start::{first_visit, has_frame, is_cleared, is_kit};
+use ac6rl_core::start::{has_frame, is_kit};
 use ac6rl_game::game_thread;
 use ac6rl_game::hook;
 use ac6rl_game::locate::{EQUIP, REMOVE_ITEM};
@@ -138,13 +138,12 @@ impl Rules {
     }
 
     fn poll(&mut self) {
-        self.game.refresh();
         let flags = self.game.flags();
         self.recorder.poll(&self.game, flags.as_ref());
         if let Some(flags) = flags {
             self.follow_flags(flags);
         }
-        if self.game.at_title() {
+        if self.game.at_title() && !death::running() {
             // What another save gave does not matter any more.
             ledger().forget_save();
             self.reset.forget_save();
@@ -160,8 +159,7 @@ impl Rules {
 
     fn follow_flags(&mut self, now: Snapshot) {
         if let Some(event_flags) = self.game.event_flags() {
-            let machines = self.game.instance(&["EsdRepository"]);
-            self.winner.step(event_flags, &now, machines);
+            self.winner.step(event_flags, &now);
         }
         if mission::results(&now) && !self.flags.as_ref().is_some_and(mission::results) {
             ledger().results_shown();
@@ -180,16 +178,13 @@ impl Rules {
                     rewards.len()
                 ),
             }
-            if self.game.is_first_playthrough() && first_visit(old, &now) {
-                self.reset.first_visit();
-            }
         }
         self.flags = Some(now);
     }
 
     /// Once the game has loaded its tables.
     fn read_tables(&mut self) -> Option<()> {
-        let tables = self.game.tables()?;
+        let tables = game::tables()?;
         match Sources::conditions(&Process, &tables) {
             Some(conditions) => rewards::set_sources(Sources::new(&conditions)),
             None => log!("ERROR: the conditions for Loghunt and arena rewards were not found, they may come twice"),
@@ -200,22 +195,18 @@ impl Rules {
 
     /// Notes when a mission is won that earns a part.
     fn poll_wins(&mut self) {
-        let Some((row, flags)) = self.game.current_mission().zip(self.flags.as_ref()) else {
+        let Some((row, flags)) = current_mission().zip(self.flags.as_ref()) else {
             return;
         };
         let Some(missions) = ledger().follow_wins(row, flags) else {
             return;
         };
         log!("REWARD: mission {row} won, rewards to give: {missions}");
-        // Not when it is played again.
-        if row == FIRST_MISSION && self.game.is_first_playthrough() && !is_cleared(flags) {
-            self.reset.first_visit();
-        }
     }
 
     /// Has the parts reset in the garage once the next playthrough has begun.
     fn poll_ending(&mut self) {
-        let Some((row, playthrough)) = self.game.current_mission().zip(self.game.playthrough()) else {
+        let Some((row, playthrough)) = current_mission().zip(self.game.playthrough()) else {
             return;
         };
         let won = self.flags.as_ref().is_some_and(mission::won);
@@ -239,7 +230,7 @@ impl Rules {
         if !death::running() {
             return;
         }
-        let Some((row, count)) = self.game.current_mission().zip(self.game.playthrough()) else {
+        let Some((row, count)) = current_mission().zip(self.game.playthrough()) else {
             return;
         };
         let Some(old) = death::update(row, count) else {
@@ -265,7 +256,7 @@ impl Rules {
     }
 
     fn poll_mission(&mut self) {
-        let Some(now) = self.game.current_mission().filter(|now| self.mission != Some(*now)) else {
+        let Some(now) = current_mission().filter(|now| self.mission != Some(*now)) else {
             return;
         };
         self.mission = Some(now);
@@ -353,7 +344,7 @@ impl Rules {
         let Some(giver) = self.giver else {
             return;
         };
-        if self.missed_swap() {
+        if current_mission().map(Place::of) == Some(Place::Garage) && self.has_start() {
             self.reset.first_visit();
         }
         if self.reset.step(giver, game_thread::run) {
@@ -372,15 +363,19 @@ impl Rules {
         }
     }
 
-    /// Whether the weapons are still to be swapped after quitting between the first mission and the
-    /// garage.
-    fn missed_swap(&self) -> bool {
-        self.game.current_mission().map(Place::of) == Some(Place::Garage)
-            && self.game.is_first_playthrough()
-            && self.game.inventory().is_some_and(|i| is_kit(&i))
+    /// Whether the player has what a new game starts with and nothing else. Nothing changes that before the first visit
+    /// to the garage, where the weapons are swapped.
+    fn has_start(&self) -> bool {
+        self.game.is_first_playthrough() && self.game.inventory().is_some_and(|i| is_kit(&i))
     }
 
+    /// F1.
     fn award_part(&mut self) {
+        // With another part, the weapons would stay.
+        if self.has_start() {
+            log!("F1: ignored, only works once the garage has swapped the starting weapons");
+            return;
+        }
         debug::award_part(&self.game, self.giver);
     }
 
@@ -409,7 +404,7 @@ impl Rules {
         log!(
             "===== MARKER {} ===== mission row {:?}, playthrough count {:?}",
             self.markers,
-            self.game.current_mission(),
+            current_mission(),
             self.game.playthrough()
         );
         self.recorder.marker(&self.game);

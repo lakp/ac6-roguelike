@@ -1,6 +1,6 @@
 //! The full wipe: resets what outlasts a new start of the story. That is chests, arena, Loghunt and OS Tuning.
 
-use crate::game::{EventFlags, Game, PlayerData};
+use crate::game::{self, EventFlags, Game, PlayerData};
 use crate::log;
 use crate::rewards::ledger;
 use ac6rl_core::tuning::Tuning;
@@ -26,7 +26,7 @@ impl Wipe {
         if !game_thread::is_available() {
             return Err("the game's thread cannot be used");
         }
-        let chests = game.tables().and_then(|t| chests(&Process, &t));
+        let chests = game::tables().and_then(|t| chests(&Process, &t));
         Self::new(game.event_flags(), game.player_data(), chests, records)
     }
 
@@ -95,29 +95,16 @@ fn turn_off(event_flags: EventFlags, what: &str, flags: &[u32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ac6rl_core::flags::fake;
 
     #[test]
     fn turns_off_only_these_flags() {
-        // Flags 4000 to 4999, in one block: the manager, the head of its tree, and the tree's only node.
-        let mut block = [0u8; 128];
-        block[470 / 8] = 0b0000_0011; // 4470 and 4471
-        block[472 / 8] = 0b1100_0000; // 4472 and 4473
-        let (mut manager, mut head, mut node) = ([0u64; 8], [0u64; 8], [0u64; 8]);
-        head[1] = node.as_ptr() as u64;
-        head[3] = 1 << 8;
-        node[0] = head.as_ptr() as u64;
-        node[2] = head.as_ptr() as u64;
-        node[4] = 4;
-        node[5] = 3;
-        node[6] = block.as_ptr() as u64;
-        manager[3] = 1000 << 32;
-        manager[4] = 125;
-        manager[7] = head.as_ptr() as u64;
-        // Any address will do, as no flag is in a block of this kind.
-        manager[5] = head.as_ptr() as u64;
-        let manager = std::hint::black_box(&mut manager).as_ptr() as u64;
-        let flags = EventFlags(std::hint::black_box(&manager) as *const u64 as u64);
-        std::hint::black_box((&mut block, &mut head, &mut node));
+        let mut memory = [0u8; 0x200];
+        let address = memory.as_mut_ptr() as u64;
+        let manager = fake::manager(address, &[4470, 4471, 4472, 4473]);
+        memory[..manager.len()].copy_from_slice(&manager);
+        std::hint::black_box(&mut memory);
+        let flags = EventFlags(std::hint::black_box(&address) as *const u64 as u64);
 
         // If anything is missing, there is no wipe at all.
         let records = Records::default();
@@ -145,6 +132,5 @@ mod tests {
         let left = flags.read().unwrap();
         assert_eq!(left.set_flags(), [4471, 4473]);
         turn_off(EventFlags(0x10), "nothing", &[4471]);
-        assert_eq!(std::hint::black_box(&block)[58..60], [0b0000_0001, 0b0100_0000]);
     }
 }

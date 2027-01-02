@@ -8,7 +8,7 @@ mod hooks;
 mod missions;
 mod state;
 
-use crate::game::Game;
+use crate::game::{self, Game};
 use crate::log;
 use ac6rl_core::config::{Config, Diagnostics};
 use ac6rl_core::flags::Snapshot;
@@ -18,8 +18,8 @@ use ac6rl_core::pause::Opening;
 use ac6rl_core::sync::lock;
 use ac6rl_core::watch::Muter;
 use ac6rl_game::locate::{
-    ADD_FROM_CHEST, CLEAR_PROGRESS, EQUIP, Found, GET_UNLOCKS, GIVE_FIXED, GIVE_LOGHUNT, IS_BEATEN, NEW_GAME,
-    REMOVE_ITEM, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
+    self, ADD_FROM_CHEST, CLEAR_PROGRESS, EQUIP, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GET_UNLOCKS, GIVE_FIXED,
+    GIVE_LOGHUNT, IS_BEATEN, NEW_GAME, REMOVE_ITEM, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
 };
 use ac6rl_game::module::GameModule;
 use ac6rl_game::process::Process;
@@ -28,7 +28,7 @@ use code::{CodeSaver, SharedSaver};
 use files::{MachineSaver, ScriptSaver};
 pub use hooks::hits;
 use state::State;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -66,6 +66,9 @@ pub struct Recorder {
     /// The function for commands, and what else the recording of the menus' code takes.
     menu_code: Option<(u64, Story)>,
     state: State,
+    /// Addresses of the pointers to the game's objects, and when to look for more.
+    singletons: BTreeMap<String, u64>,
+    next_singletons: Instant,
     mission: Option<i32>,
     /// When to save the current mission's scripts, if that is still to be done.
     scripts_due: Option<Instant>,
@@ -81,6 +84,8 @@ impl Recorder {
             code: Arc::new(Mutex::new(CodeSaver::new(settings.save_code))),
             menu_code: None,
             state: State::new(),
+            singletons: BTreeMap::new(),
+            next_singletons: Instant::now(),
             mission: None,
             scripts_due: None,
             scripts: Arc::default(),
@@ -222,22 +227,45 @@ impl Recorder {
     }
 
     pub fn poll(&mut self, game: &Game, flags: Option<&Snapshot>) {
-        arena::poll(game);
-        if let Some(slot) = game.slot("CSEventState")
+        self.poll_singletons(game);
+        if let Some(slot) = locate::singleton("CSEventState")
             && let Some((handler, story)) = self.menu_code.take()
         {
             let (module, code) = (game.module.clone(), Arc::clone(&self.code));
-            let slots = [Some(slot), game.slot("CSMissionMan")];
+            let slots = [Some(slot), locate::singleton("CSMissionMan")];
             std::thread::spawn(move || code::save_menu_code(module, handler, story, slots, &code));
         }
         self.state.poll(game, flags);
-        if let Some(now) = game.current_mission() {
-            self.poll_mission(game, now);
+        if let Some(now) = game::current_mission() {
+            self.poll_mission(now);
         }
     }
 
+    /// Logs the objects that the game has made since the last time.
+    fn poll_singletons(&mut self, game: &Game) {
+        const INTERVAL: Duration = Duration::from_secs(5);
+        if Instant::now() < self.next_singletons {
+            return;
+        }
+        self.next_singletons = Instant::now() + INTERVAL;
+        let now = locate::singletons();
+        if now.len() == self.singletons.len() {
+            return;
+        }
+        log!("--- singletons: {} known", now.len());
+        for (name, slot) in now.iter().filter(|(n, _)| !self.singletons.contains_key(*n)) {
+            log!("  {name} at +{:#x}", game.module.rva(*slot));
+        }
+        for (name, site) in [("CSEventFlagMan", EVENT_FLAG_MAN), ("GameDataMan", GAME_DATA_MAN)] {
+            let pattern = game.found.get(site).map(|f| &f.targets[..]).unwrap_or_default();
+            let agrees = now.get(name).map(|slot| pattern.contains(slot));
+            log!("{name}: singleton and pattern agree: {agrees:?}");
+        }
+        self.singletons = now;
+    }
+
     /// Saves the scripts of each mission once it has had time to load.
-    fn poll_mission(&mut self, game: &Game, now: i32) {
+    fn poll_mission(&mut self, now: i32) {
         /// Time for a mission's scripts to load after it becomes the current one.
         const SCRIPT_DELAY: Duration = Duration::from_secs(10);
         if self.mission != Some(now) {
@@ -246,12 +274,12 @@ impl Recorder {
             if let Some(fight) = before.filter(|row| Place::of(*row) == Place::Arena) {
                 log!("ARENA: fight {fight} ended, now in row {now}, its results were shown: {results}");
             }
-            missions::log_marks(game);
+            missions::log_marks();
             self.scripts_due = (now > 0).then(|| Instant::now() + SCRIPT_DELAY);
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() && self.settings.save_scripts {
             self.save_scripts(&now.to_string());
-            if let Some(repository) = game.instance(&["EsdRepository"]) {
+            if let Some(repository) = game::instance(&["EsdRepository"]) {
                 self.machines.run(repository);
             }
         }

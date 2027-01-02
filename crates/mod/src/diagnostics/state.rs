@@ -1,6 +1,6 @@
 //! Logs what changes in the game's data: event flags, inventory, counters.
 
-use crate::game::{Game, PlayerData};
+use crate::game::{self, Game, PlayerData};
 use crate::{death, log};
 use ac6rl_core::catalogue;
 use ac6rl_core::flags::{self, Snapshot};
@@ -10,6 +10,7 @@ use ac6rl_core::loghunt::Sources;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission::Place;
 use ac6rl_core::params::{self, Unlock};
+use ac6rl_core::start::{Equipment, LOADOUT};
 use ac6rl_core::watch::{Muter, ranges};
 use ac6rl_core::wipe as wiped;
 use ac6rl_game::process::Process;
@@ -97,7 +98,7 @@ impl State {
         self.poll_inventory(game);
         self.poll_words(game);
         if !self.params_logged {
-            self.params_logged = log_params(game).is_some();
+            self.params_logged = log_params().is_some();
         }
     }
 
@@ -218,12 +219,15 @@ impl State {
     /// Logs when the player's AC is destroyed, which is one way to lose.
     fn poll_health(&mut self, game: &Game) {
         const AP: u64 = 0x10;
-        let place = game.current_mission().map(Place::of);
+        let place = game::current_mission().map(Place::of);
         let fighting = place.is_some_and(|p| p != Place::None && p != Place::Garage);
         let ap = player_game_data(game).and_then(|p| Process.i32(p + AP));
         let destroyed = fighting && ap == Some(0);
         if destroyed != self.destroyed {
-            log!("PLAYER: AP is 0: {destroyed}, mission row {:?}", game.current_mission());
+            log!(
+                "PLAYER: AP is 0: {destroyed}, mission row {:?}",
+                game::current_mission()
+            );
             self.destroyed = destroyed;
         }
     }
@@ -247,9 +251,9 @@ impl State {
     fn poll_words(&mut self, game: &Game) {
         let game_data = game.player_data().and_then(PlayerData::address);
         let mut regions = vec![("GameDataMan", game_data), ("PlayerGameData", player_game_data(game))];
-        let popups = game.instance(&["MapItemMan"]).map(|m| m + POPUPS);
+        let popups = game::instance(&["MapItemMan"]).map(|m| m + POPUPS);
         regions.push(("PartsToShow", popups));
-        regions.extend(STATE_SINGLETONS.map(|name| (name, game.instance(&[name]))));
+        regions.extend(STATE_SINGLETONS.map(|name| (name, game::instance(&[name]))));
         for (region, base) in regions {
             let size = match region {
                 "CSMissionMan" => MISSION_MAN_BYTES,
@@ -305,8 +309,8 @@ impl State {
 }
 
 /// Logs the rows the mod will rely on, once the game has loaded its tables.
-fn log_params(game: &Game) -> Option<()> {
-    let tables = game.tables()?;
+fn log_params() -> Option<()> {
+    let tables = game::tables()?;
     let rows = |name: &str| {
         let rows = tables.rows(&Process, name);
         if rows.is_none() {
@@ -338,13 +342,10 @@ fn log_params(game: &Game) -> Option<()> {
     for (id, at) in rows("CharaInitParam") {
         // Starter AC, and the row that lists the C3 frame.
         if id == 30_000_020 || id == 9988 {
-            for (slot, offset, category) in params::LOADOUT {
-                let part = Process.i32(at + offset).filter(|v| *v > 0);
+            for Equipment { name, column, kind, .. } in &LOADOUT {
+                let part = Process.i32(at + column).filter(|v| *v > 0);
                 if let Some(p) = part {
-                    log!(
-                        "  CharaInitParam {id} {slot}: {}",
-                        ItemId::from_lot(*category, p as u32)
-                    );
+                    log!("  CharaInitParam {id} {name}: {}", ItemId::from_lot(*kind, p as u32));
                 }
             }
         }

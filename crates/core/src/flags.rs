@@ -17,8 +17,7 @@ const MISSION_MENU: u32 = 3122;
 pub const ASSEMBLY: u32 = 3123;
 /// The game never turns this one on. Those around it belong to menus.
 pub const NEVER: u32 = 3198;
-/// The garage turns these on when the player comes back from the mission.
-pub const ILLEGAL_ENTRY_CLEARED: u32 = 3400;
+/// The garage turns it on when the player comes back from the mission.
 pub const ICE_WORM_CLEARED: u32 = 3430;
 /// Destroy the Ice Worm is the next mission. The garage turns it on in every playthrough.
 pub const ICE_WORM_NEXT: u32 = 3466;
@@ -38,12 +37,62 @@ pub const ARENA_REWARDS: RangeInclusive<u32> = 6447..=6451;
 /// From here on, each mission has a range of its own.
 pub const MISSIONS: u32 = 2_100_000_000;
 
-const FLAGS_PER_GROUP: u64 = 0x1C;
-const BLOCK_SIZE: u64 = 0x20;
-const BLOCKS: u64 = 0x28;
-const TREE_HEAD: u64 = 0x38;
-
 const MAX_GROUPS: usize = 100_000;
+
+/// The flag manager, as far as it takes to find the blocks.
+struct Manager<'a, M> {
+    mem: &'a M,
+    flags_per_group: u32,
+    block_size: u64,
+    /// Address of the blocks that go by number.
+    blocks: u64,
+    /// The tree's first node.
+    root: u64,
+}
+
+/// A group in the tree.
+struct Node {
+    group: u32,
+    /// The nodes with the groups below and above this one.
+    below: u64,
+    above: u64,
+    /// Address of the flags, if there are any.
+    block: Option<u64>,
+}
+
+impl<'a, M: Memory> Manager<'a, M> {
+    /// `None` if it is not ready.
+    fn read(mem: &'a M, address: u64) -> Option<Self> {
+        let flags_per_group = u32::try_from(mem.i32(address + 0x1C)?).ok()?;
+        let head = mem.ptr(address + 0x38)?;
+        (8..=1_000_000).contains(&flags_per_group).then_some(Self {
+            mem,
+            flags_per_group,
+            block_size: u64::try_from(mem.i32(address + 0x20)?).ok()?,
+            blocks: mem.u64(address + 0x28)?,
+            root: mem.ptr(head + 8)?,
+        })
+    }
+
+    /// The node at this address. The one that ends each branch has no group: that is `Some(None)`.
+    fn node(&self, address: u64) -> Option<Option<Node>> {
+        let n = self.mem.bytes(address, 0x38)?;
+        if n[0x19] != 0 {
+            return Some(None);
+        }
+        let block = match u32_at(&n, 0x28)? {
+            1 => Some(self.blocks + self.block_size * u64::from(u32_at(&n, 0x30)?)),
+            3 => u64_at(&n, 0x30).filter(|b| *b != 0),
+            _ => None,
+        };
+        Some(Some(Node {
+            group: u32_at(&n, 0x20)?,
+            below: u64_at(&n, 0x00)?,
+            above: u64_at(&n, 0x10)?,
+            block,
+        }))
+    }
+}
 
 /// The state of every flag group below a limit, at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,39 +105,21 @@ impl Snapshot {
     /// Reads flags below `max_flag`. `None` means the manager is not ready, or that it
     /// changed while being read.
     pub fn read(mem: &impl Memory, manager: u64, max_flag: u32) -> Option<Self> {
-        let per_group = u32::try_from(mem.i32(manager + FLAGS_PER_GROUP)?).ok()?;
-        if !(8..=1_000_000).contains(&per_group) {
-            return None;
-        }
-        let block_size = u64::try_from(mem.i32(manager + BLOCK_SIZE)?).ok()?;
-        let blocks = mem.u64(manager + BLOCKS)?;
-        let head = mem.ptr(manager + TREE_HEAD)?;
-
+        let manager = Manager::read(mem, manager)?;
+        let per_group = manager.flags_per_group;
         let mut groups = BTreeMap::new();
-        let mut pending = vec![mem.ptr(head + 8)?];
+        let mut pending = vec![manager.root];
         let mut visited = 0;
-        while let Some(node) = pending.pop() {
+        while let Some(address) = pending.pop() {
             visited += 1;
             if visited > MAX_GROUPS {
                 return None;
             }
-            let n = mem.bytes(node, 0x38)?;
-            if n[0x19] != 0 {
-                continue; // sentinel
-            }
-            let key = u32_at(&n, 0x20)?;
-            pending.push(u64_at(&n, 0x00)?);
-            pending.push(u64_at(&n, 0x10)?);
-            if u64::from(key) * u64::from(per_group) >= u64::from(max_flag) {
-                continue;
-            }
-            let block = match u32_at(&n, 0x28)? {
-                1 => blocks + block_size * u64::from(u32_at(&n, 0x30)?),
-                3 => u64_at(&n, 0x30)?,
-                _ => continue,
-            };
-            if block != 0 {
-                groups.insert(key, mem.bytes(block, per_group.div_ceil(8) as usize)?);
+            let Some(node) = manager.node(address)? else { continue };
+            pending.extend([node.below, node.above]);
+            let wanted = u64::from(node.group) * u64::from(per_group) < u64::from(max_flag);
+            if let Some(block) = node.block.filter(|_| wanted) {
+                groups.insert(node.group, mem.bytes(block, per_group.div_ceil(8) as usize)?);
             }
         }
         Some(Self {
@@ -163,33 +194,18 @@ impl Snapshot {
 
 /// Address and bit mask of one flag, if its group is loaded.
 pub fn locate(mem: &impl Memory, manager: u64, flag: u32) -> Option<(u64, u8)> {
-    let per_group = u32::try_from(mem.i32(manager + FLAGS_PER_GROUP)?)
-        .ok()
-        .filter(|n| *n > 0)?;
-    let (group, index) = (flag / per_group, flag % per_group);
-    let mut node = mem.ptr(mem.ptr(manager + TREE_HEAD)? + 8)?;
-    for _ in 0..64 {
-        let n = mem.bytes(node, 0x38)?;
-        if n[0x19] != 0 {
-            return None;
-        }
-        let block = match (group.cmp(&u32_at(&n, 0x20)?), u32_at(&n, 0x28)?) {
-            (Ordering::Less, _) => {
-                node = u64_at(&n, 0x00)?;
-                continue;
-            }
-            (Ordering::Greater, _) => {
-                node = u64_at(&n, 0x10)?;
-                continue;
-            }
-            (Ordering::Equal, 1) => {
-                let size = u64::try_from(mem.i32(manager + BLOCK_SIZE)?).ok()?;
-                mem.ptr(manager + BLOCKS)? + size * u64::from(u32_at(&n, 0x30)?)
-            }
-            (Ordering::Equal, 3) => u64_at(&n, 0x30).filter(|b| *b != 0)?,
-            _ => return None,
+    /// More than a balanced tree can have.
+    const MAX_DEPTH: usize = 64;
+    let manager = Manager::read(mem, manager)?;
+    let (group, index) = (flag / manager.flags_per_group, flag % manager.flags_per_group);
+    let mut address = manager.root;
+    for _ in 0..MAX_DEPTH {
+        let node = manager.node(address)??;
+        address = match group.cmp(&node.group) {
+            Ordering::Less => node.below,
+            Ordering::Greater => node.above,
+            Ordering::Equal => return Some((node.block? + u64::from(index / 8), 0x80 >> (index % 8))),
         };
-        return Some((block + u64::from(index / 8), 0x80 >> (index % 8)));
     }
     None
 }
@@ -242,19 +258,74 @@ const LABELS: &[(u32, &str)] = &[
     (6413, "Loghunt rank 13"), (6414, "Loghunt rank 14"), (6415, "Loghunt rank 15"),
 ];
 
-#[cfg(test)]
-impl Snapshot {
-    /// A snapshot with just these flags on.
-    pub(crate) fn of(flags: &[u32]) -> Self {
-        let mut groups = BTreeMap::new();
-        for f in flags {
-            let block = groups.entry(f / 1000).or_insert_with(|| vec![0u8; 125]);
-            block[(f % 1000 / 8) as usize] |= 0x80 >> (f % 1000 % 8);
+/// Flags for tests.
+#[cfg(any(test, feature = "fakes"))]
+pub mod fake {
+    use super::Snapshot;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    const PER_GROUP: u32 = 1000;
+    const BLOCK: usize = 125;
+
+    impl Snapshot {
+        /// A snapshot with just these flags on.
+        pub fn of(flags: &[u32]) -> Self {
+            let mut groups = BTreeMap::new();
+            for f in flags {
+                turn_on(groups.entry(f / PER_GROUP).or_insert_with(|| vec![0; BLOCK]), *f);
+            }
+            Self {
+                flags_per_group: PER_GROUP,
+                groups,
+            }
         }
-        Self {
-            flags_per_group: 1000,
-            groups,
+    }
+
+    fn turn_on(block: &mut [u8], flag: u32) {
+        let index = flag % PER_GROUP;
+        block[index as usize / 8] |= 0x80 >> (index % 8);
+    }
+
+    /// The memory of a flag manager that is at `base`, with the groups of these flags, all of which are on. From the
+    /// second group on, every other one has a pointer to its block instead of the block's number.
+    pub fn manager(base: u64, flags: &[u32]) -> Vec<u8> {
+        const HEAD: usize = 0x40;
+        const NODES: usize = 0x80;
+        const NODE: usize = 0x40;
+        let groups: BTreeSet<_> = flags.iter().map(|f| f / PER_GROUP).collect();
+        let blocks = NODES + NODE * groups.len();
+        let mut memory = vec![0; blocks + BLOCK * groups.len()];
+        for flag in flags {
+            let block = blocks + BLOCK * groups.range(..flag / PER_GROUP).count();
+            turn_on(&mut memory[block..block + BLOCK], *flag);
         }
+
+        let address = |offset: usize| base + offset as u64;
+        let (count, root) = (groups.len(), groups.len() / 2);
+        let node = |i: Option<usize>| match i.filter(|i| *i < count) {
+            Some(i) => address(NODES + NODE * i),
+            None => address(HEAD),
+        };
+        let mut put = |at: usize, value: u64| memory[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        put(0x18, u64::from(PER_GROUP) << 32);
+        put(0x20, BLOCK as u64);
+        put(0x28, address(blocks));
+        put(0x38, address(HEAD));
+        put(HEAD + 0x08, node(Some(root)));
+        put(HEAD + 0x18, 1 << 8);
+        for (i, group) in groups.iter().enumerate() {
+            let (kind, block) = match i % 2 {
+                0 => (1, i as u64),
+                _ => (3, address(blocks + BLOCK * i)),
+            };
+            let at = NODES + NODE * i;
+            put(at, node(i.checked_sub(1).filter(|_| i <= root)));
+            put(at + 0x10, node((i >= root).then_some(i + 1)));
+            put(at + 0x20, u64::from(*group));
+            put(at + 0x28, kind);
+            put(at + 0x30, block);
+        }
+        memory
     }
 }
 
@@ -263,69 +334,57 @@ mod tests {
     use super::*;
     use crate::memory::fake::{BASE, FakeMemory};
 
-    /// Manager at 0; head node at 0x100; root (group 3, indexed block 2) at 0x200;
-    /// left child (group 0, direct block) at 0x300; right child (group 500) at 0x400.
-    fn manager() -> FakeMemory {
-        let mut m = FakeMemory::new(0x2000);
-        m.put_i32(0x1C, 1000);
-        m.put_i32(0x20, 125);
-        m.put_ptr(0x28, 0x1000);
-        m.put_ptr(0x38, 0x100);
-        m.put(0x119, &[1]);
-        m.put_ptr(0x108, 0x200);
-        for (node, key, kind) in [(0x200, 3, 1), (0x300, 0, 3), (0x400, 500, 1)] {
-            m.put_ptr(node, 0x100);
-            m.put_ptr(node + 0x10, 0x100);
-            m.put_i32(node + 0x20, key);
-            m.put_i32(node + 0x28, kind);
-        }
-        m.put_ptr(0x200, 0x300);
-        m.put_ptr(0x210, 0x400);
-        m.put_i32(0x230, 2);
-        m.put_ptr(0x330, 0x1800);
-        m
+    fn with_flags(flags: &[u32]) -> FakeMemory {
+        FakeMemory(fake::manager(BASE, flags))
     }
 
-    const BLOCK_3000: usize = 0x1000 + 2 * 125;
-
     #[test]
-    fn reads_indexed_and_direct_blocks() {
-        let mut m = manager();
-        m.put(BLOCK_3000 + 400 / 8, &[0b1000_0000]); // 3400
-        m.put(0x1800, &[0b0000_0001]); // 7
-        let s = Snapshot::read(&m, BASE, 100_000).unwrap();
-        assert_eq!(s.set_flags(), [7, 3400]);
-        assert_eq!(s.group_count(), 2, "group 500 is above the limit");
+    fn reads_all_groups_below_a_limit() {
+        let flags = [7, 3400, 3409, 5011, 6401, 2_101_405_403];
+        let read = |limit| Snapshot::read(&with_flags(&flags), BASE, limit).unwrap();
+        assert_eq!(read(u32::MAX), Snapshot::of(&flags));
+        assert_eq!(read(6000).set_flags(), flags[..4]);
     }
 
     #[test]
     fn reports_changes_both_ways() {
-        let mut m = manager();
-        m.put(BLOCK_3000 + 400 / 8, &[0b1000_0000]);
-        let before = Snapshot::read(&m, BASE, 100_000).unwrap();
-        m.put(BLOCK_3000 + 400 / 8, &[0b0100_0000]);
-        let after = Snapshot::read(&m, BASE, 100_000).unwrap();
-        assert_eq!(after.changes_since(&before), [(3400, false), (3401, true)]);
+        let (before, after) = (Snapshot::of(&[3400, 5011]), Snapshot::of(&[3401, 5011, 6401]));
+        assert_eq!(
+            after.changes_since(&before),
+            [(3400, false), (3401, true), (6401, true)]
+        );
         assert!(after.changes_since(&after).is_empty());
     }
 
     #[test]
     fn unready_or_corrupt_manager_is_none() {
-        assert!(Snapshot::read(&FakeMemory::new(0x100), BASE, 100_000).is_none());
-        assert!(Snapshot::read(&manager(), 0, 100_000).is_none());
-        let mut cyclic = manager();
-        cyclic.put_ptr(0x300, 0x200);
-        assert!(Snapshot::read(&cyclic, BASE, 100_000).is_none());
+        let read = |m: &FakeMemory, at| Snapshot::read(m, at, u32::MAX);
+        assert_eq!(read(&FakeMemory::new(0x100), BASE), None);
+        let mut m = with_flags(&[7]);
+        assert_eq!(read(&m, 0), None);
+        assert!(read(&m, BASE).is_some());
+        let (head, node) = (0x38, 0x80);
+        let root = m.ptr(m.ptr(BASE + head).unwrap() + 8).unwrap();
+        assert_eq!(root, BASE + node);
+        m.put_ptr(node as usize, node as usize);
+        assert_eq!(read(&m, BASE), None, "it goes in circles");
+        assert_eq!(locate(&m, BASE, 7).map(|l| l.1), Some(0x01), "found before that");
     }
 
     #[test]
     fn locates_single_flags() {
-        let mut m = manager();
-        m.put(BLOCK_3000 + 400 / 8, &[0b0100_0000]); // 3401
-        let s = Snapshot::read(&m, BASE, 100_000).unwrap();
-        assert!(s.is_set(3401) && !s.is_set(3400) && !s.is_set(9999));
-        assert_eq!(locate(&m, BASE, 3401), Some((BASE + BLOCK_3000 as u64 + 50, 0x40)));
-        assert_eq!(locate(&m, BASE, 7), Some((BASE + 0x1800, 0x01)));
+        let flags = [7, 3401, 5011, 6401, 9999];
+        let mut m = with_flags(&flags);
+        for flag in flags {
+            let (address, mask) = locate(&m, BASE, flag).unwrap();
+            let byte = m.u8(address).unwrap();
+            assert_ne!(byte & mask, 0, "{flag}");
+            m.put((address - BASE) as usize, &[byte & !mask]);
+        }
+        let left = Snapshot::read(&m, BASE, u32::MAX).unwrap();
+        assert!(left.set_flags().is_empty());
+        assert_eq!(left.group_count(), flags.len());
+        assert!(!Snapshot::of(&flags).is_set(3400) && Snapshot::of(&flags).is_set(3401));
         assert_eq!(locate(&m, BASE, 4000), None);
         assert_eq!(locate(&FakeMemory::new(0x100), BASE, 7), None);
     }

@@ -61,7 +61,7 @@ file: the mod adds new settings and removes those it no longer knows. Comments o
 
 | Key for testing | Does |
 |---|---|
-| F1 | Gives a random part, in the garage or during a mission. Its popup shows in the garage |
+| F1 | Gives a random part, in the garage or during a mission after Illegal Entry. Its popup shows in the garage |
 | F2 | Wins the current mission |
 | F3 | Makes enemies and allies die in one hit, or stops that |
 | F4 | Resets your parts in the garage, as an ending does |
