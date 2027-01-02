@@ -1,6 +1,6 @@
 //! What the testing keys do, apart from F4 and F9, which the rules take care of.
 
-use crate::game::{Game, in_garage, set_flag};
+use crate::game::{EventFlags, Game, in_garage};
 use crate::rewards::Giver;
 use crate::{diagnostics, log};
 use ac6rl_core::esd::{self, Wait};
@@ -52,7 +52,7 @@ const RESULTS_PATIENCE: Duration = Duration::from_secs(5);
 
 impl Winner {
     pub fn win(&mut self, game: &Game) {
-        let Some((manager, flags)) = game.event_flag_man().zip(game.flags()) else {
+        let Some((event_flags, flags)) = game.event_flags().zip(game.flags()) else {
             log!("F2: ignored, the game is not ready");
             return;
         };
@@ -60,7 +60,7 @@ impl Winner {
             log!("F2: ignored, only works during missions");
             return;
         }
-        let done = set_flag(manager, WIN, true);
+        let done = event_flags.set(WIN, true);
         log!("F2: told the game to win the mission: {done}");
         if done {
             *self = Self::Asked;
@@ -68,11 +68,11 @@ impl Winner {
     }
 
     /// `machines` is the address of `EsdRepository`.
-    pub fn step(&mut self, manager: u64, flags: &Snapshot, machines: Option<u64>) {
+    pub fn step(&mut self, event_flags: EventFlags, flags: &Snapshot, machines: Option<u64>) {
         match self {
             Self::Asked if !mission::running(flags) => {
                 // Turn it off once it has done its work, so that it cannot win the next one too.
-                let reset = set_flag(manager, WIN, false);
+                let reset = event_flags.set(WIN, false);
                 log!("F2: the mission is over, flag reset: {reset}");
                 *self = Self::Ending(Some(Instant::now()));
             }

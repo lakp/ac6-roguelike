@@ -249,7 +249,7 @@ impl Recorder {
         }
         if self.scripts_due.take_if(|due| Instant::now() >= *due).is_some() && self.settings.save_scripts {
             self.save_scripts(&now.to_string());
-            if let Some(repository) = game.instance(&["EsdRepository"], None) {
+            if let Some(repository) = game.instance(&["EsdRepository"]) {
                 self.machines.run(repository);
             }
         }

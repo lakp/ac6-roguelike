@@ -36,7 +36,7 @@ pub fn opened(window: u64) {
 /// Logs the marks of every mission in the save's record, which are to stay as they are in a replay: 1 offered, 2 cleared, 16 seen in the list.
 pub fn log_marks(game: &Game) {
     const MOST: u64 = 0x100;
-    let record = game.instance(&["CSMissionFlagMan"], None);
+    let record = game.instance(&["CSMissionFlagMan"]);
     let Some((missions, count)) = record.and_then(|r| Process.ptr(r).zip(Process.i32(r + 8))) else {
         return;
     };

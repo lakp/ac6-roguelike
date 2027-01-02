@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// In `CSEventState`: the row of the current mission in `MissionParam`, or -1. The garage has one too.
 const CURRENT_MISSION: u64 = 0x24;
 /// In `GameDataMan`: the count of playthroughs, from 0.
-pub const PLAYTHROUGH: u64 = 0x170;
+const PLAYTHROUGH: u64 = 0x170;
 const IN_GARAGE: u32 = 5011;
 const SORTIE_LOADING: u32 = 5084;
 
@@ -37,6 +37,51 @@ impl PlayerData {
     pub fn parts(self) -> Result<Parts, String> {
         let address = self.address().ok_or("the player's data is not there")?;
         Parts::read(&Process, address).map_err(|e| e.to_string())
+    }
+
+    /// The count of playthroughs.
+    pub fn playthrough(self) -> Option<i32> {
+        playthrough(&Process, self.address()?)
+    }
+
+    /// Returns whether it could be set.
+    pub fn set_playthrough(self, count: i32) -> bool {
+        // SAFETY: the game's own counter, and nothing else.
+        self.address()
+            .is_some_and(|at| unsafe { Process.write(at + PLAYTHROUGH, &count.to_le_bytes()) })
+    }
+}
+
+/// Where the game keeps the pointer to `EventFlagMan`, which has the event flags.
+#[derive(Clone, Copy, Debug)]
+pub struct EventFlags(pub u64);
+
+impl EventFlags {
+    /// All of them.
+    pub fn read(self) -> Option<Snapshot> {
+        Snapshot::read(&Process, Process.ptr(self.0)?, u32::MAX)
+    }
+
+    pub fn is_on(self, flag: u32) -> Option<bool> {
+        let (address, mask) = self.locate(flag)?;
+        Some(Process.u8(address)? & mask != 0)
+    }
+
+    /// Returns whether it could be set.
+    pub fn set(self, flag: u32, on: bool) -> bool {
+        let Some((address, mask)) = self.locate(flag) else {
+            return false;
+        };
+        let new = |old: u8| if on { old | mask } else { old & !mask };
+        // SAFETY: changes one event flag, which the game's scripts do all the time.
+        Process
+            .u8(address)
+            .is_some_and(|old| unsafe { Process.write(address, &[new(old)]) })
+    }
+
+    /// The byte that a flag is in, and its bit there.
+    fn locate(self, flag: u32) -> Option<(u64, u8)> {
+        flags::locate(&Process, Process.ptr(self.0)?, flag)
     }
 }
 
@@ -87,41 +132,31 @@ impl Game {
         self.singletons.get(name).copied()
     }
 
-    /// An object, by the first of these names that is known. Failing that, by a pattern.
-    pub fn instance(&self, names: &[&str], site: Option<&str>) -> Option<u64> {
-        let named = names.iter().find_map(|n| self.slot(n));
-        let slot = named.or_else(|| self.found.get(site?)?.targets.first().copied())?;
-        Process.ptr(slot)
+    /// An object, by the first of these names that is known.
+    pub fn instance(&self, names: &[&str]) -> Option<u64> {
+        Process.ptr(names.iter().find_map(|n| self.slot(n))?)
     }
 
-    pub fn event_flag_man(&self) -> Option<u64> {
-        self.instance(&["CSEventFlagMan"], Some(EVENT_FLAG_MAN))
+    /// If its pattern leaves no doubt.
+    pub fn event_flags(&self) -> Option<EventFlags> {
+        self.found.get(EVENT_FLAG_MAN).and_then(Found::unique).map(EventFlags)
     }
 
-    pub fn flags(&self) -> Option<Snapshot> {
-        Snapshot::read(&Process, self.event_flag_man()?, u32::MAX)
-    }
-
-    pub fn flag_is_on(&self, flag: u32) -> bool {
-        let place = self.event_flag_man().and_then(|m| flags::locate(&Process, m, flag));
-        place.is_some_and(|(at, mask)| Process.u8(at).is_some_and(|b| b & mask != 0))
-    }
-
-    pub fn game_data_man(&self) -> Option<u64> {
-        self.instance(&["GameDataMan"], Some(GAME_DATA_MAN))
-    }
-
-    /// For what changes the player's data: only if the pattern leaves no doubt.
+    /// The same.
     pub fn player_data(&self) -> Option<PlayerData> {
         self.found.get(GAME_DATA_MAN).and_then(Found::unique).map(PlayerData)
     }
 
+    pub fn flags(&self) -> Option<Snapshot> {
+        self.event_flags()?.read()
+    }
+
     pub fn inventory(&self) -> Option<Inventory> {
-        Inventory::read(&Process, self.game_data_man()?)
+        self.player_data()?.inventory()
     }
 
     pub fn playthrough(&self) -> Option<i32> {
-        playthrough(&Process, self.game_data_man()?)
+        self.player_data()?.playthrough()
     }
 
     pub fn is_first_playthrough(&self) -> bool {
@@ -129,7 +164,7 @@ impl Game {
     }
 
     pub fn current_mission(&self) -> Option<i32> {
-        Process.i32(self.instance(&["CSEventState"], None)? + CURRENT_MISSION)
+        Process.i32(self.instance(&["CSEventState"])? + CURRENT_MISSION)
     }
 
     /// The count of playthroughs goes back to 0 there. An ending passes through the same row.
@@ -141,7 +176,7 @@ impl Game {
     pub fn tables(&self) -> Option<Tables> {
         Tables::read(
             &Process,
-            self.instance(&["CSRegulationManager", "SoloParamRepository"], None)?,
+            self.instance(&["CSRegulationManager", "SoloParamRepository"])?,
         )
     }
 
@@ -168,16 +203,4 @@ pub fn current_row() -> Option<i32> {
 
 pub fn in_garage(flags: &Snapshot) -> bool {
     flags.is_set(IN_GARAGE) && !flags.is_set(SORTIE_LOADING)
-}
-
-/// Returns whether it could be set.
-pub fn set_flag(manager: u64, flag: u32, on: bool) -> bool {
-    let Some((address, mask)) = flags::locate(&Process, manager, flag) else {
-        return false;
-    };
-    let new = |old: u8| if on { old | mask } else { old & !mask };
-    // SAFETY: changes one event flag, which the game's scripts do all the time.
-    Process
-        .u8(address)
-        .is_some_and(|old| unsafe { Process.write(address, &[new(old)]) })
 }

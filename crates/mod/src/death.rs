@@ -2,11 +2,9 @@
 
 use crate::game::PlayerData;
 use crate::log;
-use ac6rl_core::memory::Memory;
 use ac6rl_core::reset::{Progress, Restart};
-use ac6rl_core::start::{FIRST_MISSION, playthrough};
+use ac6rl_core::start::FIRST_MISSION;
 use ac6rl_game::game_thread;
-use ac6rl_game::process::Process;
 use ac6rl_game::story::Story;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
@@ -55,8 +53,7 @@ pub fn check_command(number: i32, values: &dyn Fn() -> Vec<Option<i32>>, row: im
 
 /// The count of playthroughs.
 fn count() -> Option<i32> {
-    let (_, player) = STORY.get()?;
-    playthrough(&Process, player.address()?)
+    STORY.get()?.1.playthrough()
 }
 
 /// Asks for a restart again on the game's thread, if one should have come by now and did not.

@@ -1,9 +1,8 @@
 //! The full wipe: resets what outlasts a new start of the story. That is chests, arena, Loghunt and OS Tuning.
 
-use crate::game::{Game, set_flag};
+use crate::game::{EventFlags, Game, PlayerData};
 use crate::log;
 use crate::rewards::ledger;
-use ac6rl_core::flags::Snapshot;
 use ac6rl_core::tuning::Tuning;
 use ac6rl_core::watch::ranges;
 use ac6rl_core::wipe::{chests, progress};
@@ -13,8 +12,7 @@ use ac6rl_game::records::Records;
 
 /// Everything that a full wipe takes. There is none unless all of it was found, so that it never stops halfway.
 pub struct Wipe {
-    /// Address of `CSEventFlagMan`.
-    manager: u64,
+    flags: EventFlags,
     /// Address of `GameDataMan`.
     game_data: u64,
     /// The flags of the chests with parts.
@@ -29,19 +27,21 @@ impl Wipe {
             return Err("the game's thread cannot be used");
         }
         let chests = game.tables().and_then(|t| chests(&Process, &t));
-        Self::new(game.event_flag_man(), game.game_data_man(), chests, records)
+        Self::new(game.event_flags(), game.player_data(), chests, records)
     }
 
     fn new(
-        manager: Option<u64>,
-        game_data: Option<u64>,
+        flags: Option<EventFlags>,
+        player: Option<PlayerData>,
         chests: Option<Vec<u32>>,
         records: Records,
     ) -> Result<Self, &'static str> {
-        let manager = manager.filter(|m| Snapshot::read(&Process, *m, u32::MAX).is_some());
-        let game_data = game_data.filter(|g| Tuning::read(&Process, *g).is_some());
+        let flags = flags.filter(|f| f.read().is_some());
+        let game_data = player
+            .and_then(PlayerData::address)
+            .filter(|g| Tuning::read(&Process, *g).is_some());
         Ok(Self {
-            manager: manager.ok_or("the flags cannot be read")?,
+            flags: flags.ok_or("the flags cannot be read")?,
             game_data: game_data.ok_or("the player's OS Tuning was not found")?,
             chests: chests.ok_or("the table of chests was not found")?,
             records,
@@ -51,8 +51,8 @@ impl Wipe {
     /// Resets what the story's new start has left. Only when the player has just arrived in the garage with their save.
     /// The garage's state machine has not begun yet then.
     pub fn apply(self) {
-        turn_off(self.manager, "chests with parts", &self.chests);
-        turn_off(self.manager, "arena, Loghunt and endings", &progress());
+        turn_off(self.flags, "chests with parts", &self.chests);
+        turn_off(self.flags, "arena, Loghunt and endings", &progress());
         // The windows of the loading screen are open by now.
         game_thread::run(Box::new(move || {
             // SAFETY: this is the game's thread, and the save is loaded.
@@ -64,11 +64,10 @@ impl Wipe {
     }
 }
 
-/// Turns off those of these flags that are on. `manager` is the address of `CSEventFlagMan`, and `what` is for the
-/// log.
-fn turn_off(manager: u64, what: &str, flags: &[u32]) {
+/// Turns off those of these flags that are on. `what` is for the log.
+fn turn_off(event_flags: EventFlags, what: &str, flags: &[u32]) {
     let on = || {
-        let state = Snapshot::read(&Process, manager, u32::MAX)?;
+        let state = event_flags.read()?;
         Some(flags.iter().copied().filter(|f| state.is_set(*f)).collect::<Vec<_>>())
     };
     let Some(before) = on() else {
@@ -76,7 +75,7 @@ fn turn_off(manager: u64, what: &str, flags: &[u32]) {
         return;
     };
     for flag in &before {
-        set_flag(manager, *flag, false);
+        event_flags.set(*flag, false);
     }
     log!(
         "WIPE: {what}: {} of {} flags were on: {}",
@@ -116,7 +115,8 @@ mod tests {
         manager[7] = head.as_ptr() as u64;
         // Any address will do, as no flag is in a block of this kind.
         manager[5] = head.as_ptr() as u64;
-        let address = std::hint::black_box(&mut manager).as_ptr() as u64;
+        let manager = std::hint::black_box(&mut manager).as_ptr() as u64;
+        let flags = EventFlags(std::hint::black_box(&manager) as *const u64 as u64);
         std::hint::black_box((&mut block, &mut head, &mut node));
 
         // If anything is missing, there is no wipe at all.
@@ -125,22 +125,26 @@ mod tests {
         let mut player = [0u64; 0x1370 / 8];
         player[0x1368 / 8] = std::hint::black_box(&tuning).as_ptr() as u64;
         let game_data = [0, std::hint::black_box(&player).as_ptr() as u64];
-        let data = std::hint::black_box(&game_data).as_ptr() as u64;
-        let wipe = |manager, game_data, chests| Wipe::new(manager, game_data, chests, records).is_ok();
-        assert!(wipe(Some(address), Some(data), Some(vec![4470])));
+        let game_data = std::hint::black_box(&game_data).as_ptr() as u64;
+        let data = PlayerData(std::hint::black_box(&game_data) as *const u64 as u64);
+        let wipe = |flags, player, chests| Wipe::new(flags, player, chests, records).is_ok();
+        assert!(wipe(Some(flags), Some(data), Some(vec![4470])));
         assert!(!wipe(None, Some(data), Some(vec![4470])));
         assert!(
-            !wipe(Some(0x10), Some(data), Some(vec![4470])),
+            !wipe(Some(EventFlags(0x10)), Some(data), Some(vec![4470])),
             "flags that cannot be read"
         );
-        assert!(!wipe(Some(address), None, Some(vec![4470])));
-        assert!(!wipe(Some(address), Some(0x10), Some(vec![4470])), "no OS Tuning");
-        assert!(!wipe(Some(address), Some(data), None));
+        assert!(!wipe(Some(flags), None, Some(vec![4470])));
+        assert!(
+            !wipe(Some(flags), Some(PlayerData(0x10)), Some(vec![4470])),
+            "no OS Tuning"
+        );
+        assert!(!wipe(Some(flags), Some(data), None));
 
-        turn_off(address, "a test", &[4000, 4470, 4472, 9000]);
-        let left = Snapshot::read(&Process, address, u32::MAX).unwrap();
+        turn_off(flags, "a test", &[4000, 4470, 4472, 9000]);
+        let left = flags.read().unwrap();
         assert_eq!(left.set_flags(), [4471, 4473]);
-        turn_off(0x10, "nothing", &[4471]);
+        turn_off(EventFlags(0x10), "nothing", &[4471]);
         assert_eq!(std::hint::black_box(&block)[58..60], [0b0000_0001, 0b0100_0000]);
     }
 }

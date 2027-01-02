@@ -1,6 +1,6 @@
 //! Logs what changes in the game's data: event flags, inventory, counters.
 
-use crate::game::Game;
+use crate::game::{Game, PlayerData};
 use crate::{death, log};
 use ac6rl_core::catalogue;
 use ac6rl_core::flags::{self, Snapshot};
@@ -250,11 +250,11 @@ impl State {
 
     /// Watches the start of the player's data to find counters such as the playthrough number.
     fn poll_words(&mut self, game: &Game) {
-        let game_data = game.game_data_man();
+        let game_data = game.player_data().and_then(PlayerData::address);
         let mut regions = vec![("GameDataMan", game_data), ("PlayerGameData", player_game_data(game))];
-        let popups = game.instance(&["MapItemMan"], None).map(|m| m + POPUPS);
+        let popups = game.instance(&["MapItemMan"]).map(|m| m + POPUPS);
         regions.push(("PartsToShow", popups));
-        regions.extend(STATE_SINGLETONS.map(|name| (name, game.instance(&[name], None))));
+        regions.extend(STATE_SINGLETONS.map(|name| (name, game.instance(&[name]))));
         for (region, base) in regions {
             let size = match region {
                 "CSMissionMan" => MISSION_MAN_BYTES,
@@ -365,7 +365,7 @@ fn log_params(game: &Game) -> Option<()> {
 }
 
 fn player_game_data(game: &Game) -> Option<u64> {
-    Process.ptr(game.game_data_man()? + 8)
+    Process.ptr(game.player_data()?.address()? + 8)
 }
 
 /// Number and name of a part of any kind.

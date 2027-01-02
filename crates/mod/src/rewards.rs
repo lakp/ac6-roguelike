@@ -1,21 +1,18 @@
 //! Gives parts: random ones for missions and in place of those in chests and for Loghunt and the arena, and those of a
 //! new start.
 
-use crate::game::PlayerData;
+use crate::game::{EventFlags, PlayerData};
 use crate::{detail, log};
 use ac6rl_core::config::Rewards;
-use ac6rl_core::flags;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::ledger::{Ledger, gifts_for};
 use ac6rl_core::loghunt::{Reached, Sources};
-use ac6rl_core::memory::Memory;
 use ac6rl_core::pool;
 use ac6rl_game::chest::{self, After};
 use ac6rl_game::grants;
 use ac6rl_game::loghunt::{self, Changes, Functions};
 use ac6rl_game::popup;
-use ac6rl_game::process::Process;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -151,19 +148,14 @@ impl Giver {
     }
 
     /// # Safety
-    /// The addresses must be those of the functions that `Functions` describes. `flags` must be where
-    /// the game keeps the pointer to `EventFlagMan`.
-    pub unsafe fn replace_loghunt(self, functions: Functions, flags: u64) -> Result<(), String> {
+    /// The addresses must be those of the functions that `Functions` describes.
+    pub unsafe fn replace_loghunt(self, functions: Functions, flags: EventFlags) -> Result<(), String> {
         let give = move |reached: &[Reached]| {
             // What is not given here comes in the garage.
             let Some(mut inventory) = self.inventory("LOGHUNT") else {
                 return Vec::new();
             };
-            let is_set = |flag| {
-                let (address, mask) = flags::locate(&Process, Process.ptr(flags)?, flag)?;
-                Some(Process.u8(address)? & mask != 0)
-            };
-            let due = ledger().during_results(reached, is_set);
+            let due = ledger().during_results(reached, |flag| flags.is_on(flag));
             let names: Vec<_> = reached.iter().map(|r| r.part.to_string()).collect();
             detail!(
                 "LOGHUNT results: {} reward(s) due, reached: [{}]",
@@ -212,6 +204,7 @@ mod tests {
     use super::*;
     use ac6rl_core::config::Ini;
     use ac6rl_core::flags::Snapshot;
+    use ac6rl_game::process::Process;
     use std::hint::black_box;
 
     /// The flags with only this one on, as the game keeps them.

@@ -3,7 +3,7 @@
 use crate::debug::{self, WeakEnemies, Winner};
 use crate::diagnostics::Recorder;
 use crate::dismiss::Dismisser;
-use crate::game::{Game, PLAYTHROUGH, in_garage};
+use crate::game::{Game, in_garage};
 use crate::rewards::{self, Giver, ledger};
 use crate::setup::{self, Setup};
 use crate::start::{self, Reset};
@@ -162,9 +162,9 @@ impl Rules {
     }
 
     fn follow_flags(&mut self, now: Snapshot) {
-        if let Some(manager) = self.game.event_flag_man() {
-            let machines = self.game.instance(&["EsdRepository"], None);
-            self.winner.step(manager, &now, machines);
+        if let Some(event_flags) = self.game.event_flags() {
+            let machines = self.game.instance(&["EsdRepository"]);
+            self.winner.step(event_flags, &now, machines);
         }
         if mission::results(&now) && !self.flags.as_ref().is_some_and(mission::results) {
             ledger().results_shown();
@@ -242,12 +242,7 @@ impl Rules {
         if !death::running() {
             return;
         }
-        let Some(((row, count), game_data)) = self
-            .game
-            .current_mission()
-            .zip(self.game.playthrough())
-            .zip(self.game.game_data_man())
-        else {
+        let Some((row, count)) = self.game.current_mission().zip(self.game.playthrough()) else {
             return;
         };
         let Some(old) = death::update(row, count) else {
@@ -260,9 +255,7 @@ impl Rules {
                 .ok()
         });
         let new = if wipe.is_some() { 0 } else { old };
-        // SAFETY: the count that the game itself had there, or that of a new game.
-        let written = unsafe { Process.write(game_data + PLAYTHROUGH, &new.to_le_bytes()) };
-        if written {
+        if self.game.player_data().is_some_and(|p| p.set_playthrough(new)) {
             log!("DEATH: the story has begun again, playthrough count {old} -> {count} -> {new}");
             if let Some(wipe) = wipe {
                 wipe.apply();
@@ -375,7 +368,8 @@ impl Rules {
             popup::announce(part);
         }
         // The garage may have turned on the flag for this just before its menu opened.
-        let needs_needle = pool::needle_due(|flag| self.game.flag_is_on(flag));
+        let event_flags = self.game.event_flags();
+        let needs_needle = pool::needle_due(|flag| event_flags.and_then(|f| f.is_on(flag)) == Some(true));
         if needs_needle || !ledger().is_empty() {
             game_thread::run(Box::new(move || giver.settle(needs_needle)));
         }

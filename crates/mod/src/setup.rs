@@ -15,8 +15,8 @@ use ac6rl_game::commands;
 use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
-    self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GIVE_FIXED, GIVE_LOGHUNT,
-    GROW_LIST, LOGHUNT_GROW, LOGHUNT_STATE, MISSION_MENU, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
+    self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, Found, GIVE_FIXED, GIVE_LOGHUNT, GROW_LIST,
+    LOGHUNT_GROW, LOGHUNT_STATE, MISSION_MENU, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
     SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
@@ -335,7 +335,7 @@ fn replace_rewards(game: &Game, giver: Giver) {
             state: needed(game, LOGHUNT_STATE)?,
             grow: needed(game, LOGHUNT_GROW)?,
         };
-        let flags = game.found.get(EVENT_FLAG_MAN).and_then(Found::unique);
+        let flags = game.event_flags();
         let flags = flags.ok_or("the event flags were not found with certainty")?;
         // SAFETY: as above.
         unsafe { giver.replace_loghunt(functions, flags) }
