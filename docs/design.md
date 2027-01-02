@@ -54,11 +54,12 @@ A kind is skipped once the player owns all of it. When nothing is left at all, r
 **Why there are odds and balancing.** The pool has 194 weapons, but only 84 frame parts and 36 internals. If every part were
 equally likely, players would end a playthrough with little choice for frame and internals. Simulated for 36 rewards:
 
-| | Weapons | Choices per frame slot | Choices per internal slot | Runs in which a frame or internal slot has 2 choices or fewer |
+| Odds | Choices per weapon slot | Choices per frame slot | Choices per internal slot | Runs in which a frame or internal slot has 2 choices or fewer |
 |---|---|---|---|---|
-| All parts equally likely | 24 | 3.4 | 2.3 | 99% |
-| 40/35/25, `balance_slots = false` | 15 | 4.1 | 4.0 | 75% |
-| 40/35/25, `balance_slots = true` | 15 | 4.2 | 4.0 | 11% |
+| All parts equally likely (194/84/36), `balance_slots = false` | 5.8 | 3.4 | 2.4 | 99% |
+| All parts equally likely (194/84/36), `balance_slots = true` | 5.8 | 3.4 | 2.4 | 84% |
+| 40/35/25, `balance_slots = false` | 3.8 | 4.1 | 4.0 | 75% |
+| 40/35/25, `balance_slots = true` | 3.8 | 4.2 | 4.0 | 11% |
 
 ### VE-60SNA before the Ice Worm
 
