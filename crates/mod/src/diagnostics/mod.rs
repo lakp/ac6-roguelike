@@ -15,7 +15,8 @@ use ac6rl_core::flags::Snapshot;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission::Place;
 use ac6rl_core::pause::Opening;
-use ac6rl_core::watch::{Muter, Verdict};
+use ac6rl_core::sync::lock;
+use ac6rl_core::watch::Muter;
 use ac6rl_game::locate::{
     ADD_FROM_CHEST, CLEAR_PROGRESS, EQUIP, Found, GET_UNLOCKS, GIVE_FIXED, GIVE_LOGHUNT, IS_BEATEN, NEW_GAME,
     REMOVE_ITEM, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW, SET_HEALTH, START_PHOTO,
@@ -29,7 +30,7 @@ pub use hooks::hits;
 use state::State;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Functions to save together with those they call, and how many levels of calls to follow:
@@ -146,9 +147,9 @@ impl Recorder {
         let last = Mutex::new((None, Muter::new(LOGGED)));
         move |step, row, opening| {
             // One that has to wait is asked about in each frame.
-            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut last = lock(&last);
             let again = last.0.replace((step, opening)) == Some((step, opening)) && opening == Opening::Wait;
-            if !again && last.1.check(opening) != Verdict::Skip {
+            if !again && last.1.check(opening).is_some() {
                 log!("MENU {MAIN_MENU} is about to open, mission row {row:?}: {opening:?}");
                 let _ = Process
                     .ptr(step + MAKER)
@@ -173,12 +174,12 @@ impl Recorder {
             if wanted {
                 let _ = menus.send((name.to_owned(), window));
             }
-            let mut muter = muter.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut muter = lock(&muter);
             if UNMUTE[1].swap(false, Relaxed) {
                 muter.reset();
             }
             // Different windows can be of the same class.
-            if muter.check(name.to_owned()) == Verdict::Skip {
+            if muter.check(name.to_owned()).is_none() {
                 return;
             }
             drop(muter);
@@ -277,7 +278,7 @@ impl Recorder {
     }
 
     fn code(&self) -> MutexGuard<'_, CodeSaver> {
-        self.code.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.code)
     }
 }
 

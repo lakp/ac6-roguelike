@@ -11,6 +11,7 @@ use ac6rl_core::mission::Place;
 use ac6rl_core::pause::{Gate, Opening, PauseButton};
 use ac6rl_core::photo::{Flags as PhotoFlags, START_BYTES};
 use ac6rl_core::pool;
+use ac6rl_core::sync::lock;
 use ac6rl_game::arena;
 use ac6rl_game::commands;
 use ac6rl_game::game_thread::{self, Window};
@@ -32,7 +33,7 @@ use ac6rl_game::trace;
 use ac6rl_game::window;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Version of the game's executable that the mod was made for and tested with: App Ver. 90.
@@ -273,7 +274,7 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
         // In missions, the command was replaced already if it can be.
         let fight = row.filter(|row| Place::of(*row) == Place::Arena && values[1] as i32 == 1);
         let hidden = fight.is_some_and(|row| death::begin(&format!("arena fight {row} was lost")));
-        let mut gate = asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut gate = lock(&asked);
         gate.failure_menu(row, hidden, Instant::now());
     };
     // SAFETY: the code for commands calls it with four whole numbers.
@@ -293,10 +294,7 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
             return Opening::Allow;
         }
         let row = current_row();
-        let opening = gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .open(row, Instant::now());
+        let opening = lock(&gate).open(row, Instant::now());
         record(step, row, opening);
         // Nothing is to hold up the way to the garage.
         if opening == Opening::Photo && !death::running() {

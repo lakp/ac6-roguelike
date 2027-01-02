@@ -5,7 +5,8 @@ use super::{UNMUTE, describe};
 use crate::game::Game;
 use crate::log;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::watch::{Muter, Verdict};
+use ac6rl_core::sync::lock;
+use ac6rl_core::watch::Muter;
 use ac6rl_game::calls::{self, Call, Layer};
 use ac6rl_game::crash::{self, Fault};
 use ac6rl_game::health::Hit;
@@ -15,7 +16,7 @@ use ac6rl_game::module::GameModule;
 use ac6rl_game::process::Process;
 use ac6rl_game::trace;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 pub fn install(game: &Game, code: &SharedSaver) {
     let module = &game.module;
@@ -62,8 +63,8 @@ fn observe_requests(game: &Game, code: &SharedSaver) {
     let record = trace_saver(&game.module, code, "MENU asked for by");
     let seen = Mutex::new((Muter::new(1), 0));
     let observer = move |_: [u64; 4], callers: Vec<u64>| {
-        let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen.1 < MOST && seen.0.check(callers.clone()) != Verdict::Skip {
+        let mut seen = lock(&seen);
+        if seen.1 < MOST && seen.0.check(callers.clone()).is_some() {
             seen.1 += 1;
             record(callers);
         }
@@ -87,23 +88,15 @@ fn observe_steps(module: &GameModule, function: u64, code: &SharedSaver) -> Resu
             if UNMUTE[2].swap(false, Relaxed) {
                 muter.reset();
             }
-            let verdict = muter.check(s.creator);
-            if verdict == Verdict::Skip {
-                continue;
-            }
+            let Some(last) = muter.check(s.creator) else { continue };
             let held: Vec<_> = s.held.iter().map(|v| describe(&game, *v)).collect();
             log!(
-                "MENU step {} made by +{:#x} from [{}]{}",
+                "MENU step {} made by +{:#x} from [{}]{last}",
                 describe(&game, s.step),
                 game.rva(s.creator),
-                held.join(", "),
-                if verdict == Verdict::LogLast {
-                    " (muted from now on)"
-                } else {
-                    ""
-                }
+                held.join(", ")
             );
-            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut code = lock(&code);
             code.save(&game, s.creator, 2);
             // The function that runs a step is the third in its table.
             if let Some(run) = Process.ptr(s.step).and_then(|table| Process.ptr(table + 0x10)) {
@@ -181,15 +174,11 @@ pub fn commands() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync +
     const LOGGED: u32 = 12;
     let muter = Mutex::new(Muter::new(LOGGED));
     move |number, values| {
-        let mut muter = muter.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut muter = lock(&muter);
         if UNMUTE[0].swap(false, Relaxed) {
             muter.reset();
         }
-        let last = match muter.check(number) {
-            Verdict::Skip => return,
-            Verdict::Log => "",
-            Verdict::LogLast => " (muted from now on)",
-        };
+        let Some(last) = muter.check(number) else { return };
         drop(muter);
         let text = |v: Option<i32>| v.map_or("?".into(), |v| v.to_string());
         let values: Vec<_> = values().into_iter().map(text).collect();
@@ -201,10 +190,9 @@ pub fn commands() -> impl Fn(i32, &dyn Fn() -> Vec<Option<i32>>) + Send + Sync +
 pub fn hits() -> impl Fn(Hit) + Send + Sync {
     let muter = Mutex::new(Muter::new(4));
     move |h| {
-        let verdict = muter.lock().map(|mut m| m.check(h.health));
-        if !matches!(verdict, Ok(Verdict::Skip)) {
+        if let Some(last) = lock(&muter).check(h.health) {
             log!(
-                "F3: hit {:x}: AP {} -> {}, normally {}",
+                "F3: hit {:x}: AP {} -> {}, normally {}{last}",
                 h.health,
                 h.before,
                 h.after,

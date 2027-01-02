@@ -10,7 +10,7 @@ use ac6rl_core::loghunt::Sources;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission::Place;
 use ac6rl_core::params::{self, Unlock};
-use ac6rl_core::watch::{Muter, Verdict, ranges};
+use ac6rl_core::watch::{Muter, ranges};
 use ac6rl_core::wipe as wiped;
 use ac6rl_game::process::Process;
 use std::collections::BTreeMap;
@@ -188,10 +188,8 @@ impl State {
                     log!("  now off: {}", ranges(&pick(false)));
                 } else {
                     for (flag, on) in changes {
-                        let last = match self.flag_muter.check(flag) {
-                            Verdict::Skip => continue,
-                            Verdict::Log => "",
-                            Verdict::LogLast => " (muted from now on)",
+                        let Some(last) = self.flag_muter.check(flag) else {
+                            continue;
                         };
                         let label = flags::label(flag).map(|l| format!("  <{l}>")).unwrap_or_default();
                         log!("FLAG {flag} {}{label}{last}", if on { "ON" } else { "off" });
@@ -211,11 +209,7 @@ impl State {
         let old = std::mem::replace(&mut self.flow, now);
         let words = old.as_chunks::<4>().0.iter().zip(self.flow.as_chunks::<4>().0);
         for (i, (old, new)) in words.enumerate().filter(|(_, (old, new))| old != new) {
-            let last = match self.flow_muter.check(i) {
-                Verdict::Skip => continue,
-                Verdict::Log => "",
-                Verdict::LogLast => " (muted from now on)",
-            };
+            let Some(last) = self.flow_muter.check(i) else { continue };
             let [old, new] = [old, new].map(|w| u32::from_le_bytes(*w));
             log!("FLOW +{:#x}: {old} -> {new}{last}", 4 * i);
         }
@@ -275,10 +269,8 @@ impl State {
                     log!("DATA {region}: {} values changed at once", changed.len());
                 } else {
                     for i in changed {
-                        let last = match self.word_muter.check((region, i)) {
-                            Verdict::Skip => continue,
-                            Verdict::Log => "",
-                            Verdict::LogLast => " (muted from now on)",
+                        let Some(last) = self.word_muter.check((region, i)) else {
+                            continue;
                         };
                         log!("DATA {region}+{i:#x}: {} -> {}{last}", word(old, i), word(&now, i));
                     }

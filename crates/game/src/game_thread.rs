@@ -8,10 +8,11 @@ use crate::hook::Slot;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::pause::Opening;
+use ac6rl_core::sync::lock;
 use ac6rl_core::windows::Windows;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// `u64* (Step*, u64* status, Clock*)`: does one frame's work.
 pub(crate) type Run = unsafe extern "system" fn(u64, *mut u64, *mut Clock, u64) -> u64;
@@ -64,7 +65,7 @@ static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 fn windows() -> MutexGuard<'static, Windows> {
-    WINDOWS.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&WINDOWS)
 }
 
 /// Has to be called once before anything else here works. `opened` is called for each window that opens.
@@ -86,7 +87,7 @@ pub fn is_available() -> bool {
 pub fn run(job: Job) -> bool {
     let available = is_available();
     if available {
-        JOBS.lock().unwrap_or_else(PoisonError::into_inner).push(job);
+        lock(&JOBS).push(job);
     }
     available
 }
@@ -138,7 +139,7 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
         let running = is_running(unsafe { status.read() });
         // First, so that a popup asked for by a job can open right away.
         // Not in the loop's head, where the lock would be held while a job adds another.
-        let jobs = std::mem::take(&mut *JOBS.lock().unwrap_or_else(PoisonError::into_inner));
+        let jobs = std::mem::take(&mut *lock(&JOBS));
         for job in jobs {
             let _ = catch_unwind(AssertUnwindSafe(job));
         }

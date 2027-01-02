@@ -7,9 +7,10 @@
 
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::sync::lock;
 use retour::RawDetour;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -138,13 +139,13 @@ impl<F: Function, S> Slot<F, S> {
 }
 
 fn remember(patch: Patch) {
-    PATCHES.lock().unwrap_or_else(PoisonError::into_inner).push(patch);
+    lock(&PATCHES).push(patch);
 }
 
 /// Makes the changes again that the game has undone, and returns where they are. Places that hold
 /// anything but their original contents are left alone.
 pub fn repair() -> Vec<u64> {
-    let patches = PATCHES.lock().unwrap_or_else(PoisonError::into_inner);
+    let patches = lock(&PATCHES);
     // SAFETY: the address was read before, and the game's executable is never unloaded.
     let word = |p: &Patch| unsafe { AtomicU64::from_ptr(p.address as *mut u64) };
     let undone = patches.iter().filter(|p| word(p).load(SeqCst) == p.before);

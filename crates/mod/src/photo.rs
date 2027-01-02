@@ -3,10 +3,11 @@
 use crate::{detail, log};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::photo::{Flags, PhotoMode, Step};
+use ac6rl_core::sync::lock;
 use ac6rl_game::game_thread;
 use ac6rl_game::locate;
 use ac6rl_game::process::Process;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 static FLAGS: OnceLock<Flags> = OnceLock::new();
@@ -27,7 +28,7 @@ pub fn open() {
         return;
     };
     let now = Instant::now();
-    if STATE.lock().unwrap_or_else(PoisonError::into_inner).press(now) {
+    if lock(&STATE).press(now) {
         follow(flags, slot);
     }
 }
@@ -44,10 +45,7 @@ fn step(flags: Flags, slot: u64) {
         // SAFETY: the game's own flag, which its code sets and clears in the same way.
         manager.is_some_and(|m| unsafe { Process.write(m + flags.wanted, &[value]) })
     };
-    let next = STATE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .update(is_set(flags.open), Instant::now());
+    let next = lock(&STATE).update(is_set(flags.open), Instant::now());
     match next {
         Step::Wait => {}
         Step::Ask => {

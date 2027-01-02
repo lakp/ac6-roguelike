@@ -5,11 +5,12 @@ use crate::game::Game;
 use crate::log;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{Tables, Unlock};
+use ac6rl_core::sync::lock;
 use ac6rl_game::locate::{IS_BEATEN, IS_UNLOCKED};
 use ac6rl_game::module::GameModule;
 use ac6rl_game::process::Process;
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock};
 
 /// The window with the list of opponents.
 pub const LIST: &str = "02_AcArena_Select";
@@ -58,7 +59,7 @@ pub fn poll(game: &Game) {
 
 /// The list has just opened. Runs on the game's thread. Returns the classes of its entries.
 pub fn opened(module: &GameModule, window: u64) -> BTreeSet<u64> {
-    *WINDOW.lock().unwrap_or_else(PoisonError::into_inner) = Process.ptr(window).map(|class| (window, class));
+    *lock(&WINDOW) = Process.ptr(window).map(|class| (window, class));
     // Read anew, in case the game has replaced its tables since the mod changed them.
     let tables = REPOSITORY
         .get()
@@ -87,7 +88,7 @@ pub fn log_list(module: &GameModule) -> BTreeSet<u64> {
     /// The one that can be fought.
     const NEXT: u64 = 0xCF8;
     const MOST: u64 = 50;
-    let window = *WINDOW.lock().unwrap_or_else(PoisonError::into_inner);
+    let window = *lock(&WINDOW);
     let Some((window, _)) = window.filter(|(window, class)| Process.ptr(*window) == Some(*class)) else {
         return BTreeSet::new();
     };

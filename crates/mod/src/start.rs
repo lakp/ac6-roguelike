@@ -7,11 +7,12 @@ use crate::{detail, log};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::{Change, Tables};
 use ac6rl_core::start::{self, Part, Parts};
+use ac6rl_core::sync::lock;
 use ac6rl_game::game_thread::Job;
 use ac6rl_game::locate;
 use ac6rl_game::process::Process;
 use ac6rl_game::start::{Functions, before_reset};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Makes every new game start with the kit.
@@ -97,7 +98,7 @@ impl Reset {
     }
 
     fn stage(&self) -> MutexGuard<'_, Stage> {
-        self.stage.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.stage)
     }
 
     /// The first mission of a new game was won. Only counts once for each save.

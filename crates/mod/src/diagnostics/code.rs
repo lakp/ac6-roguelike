@@ -2,6 +2,7 @@
 
 use crate::{log, photo};
 use ac6rl_core::memory::Memory;
+use ac6rl_core::sync::lock;
 use ac6rl_game::capture::Capture;
 use ac6rl_game::locate;
 use ac6rl_game::module::GameModule;
@@ -11,7 +12,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Write;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Saves from several threads.
@@ -68,7 +69,7 @@ pub fn class_saver(module: &GameModule, code: &SharedSaver) -> Sender<u64> {
         let mut seen = BTreeSet::new();
         for table in new_classes {
             if game.contains(table) && seen.insert(table) {
-                let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut code = lock(&code);
                 let saved = code.save_class(&game, table, 1);
                 log!("code of class +{:#x}: {saved} functions saved", game.rva(table));
             }
@@ -105,7 +106,7 @@ pub fn maker_saver(module: &GameModule, code: &SharedSaver) -> Sender<u64> {
                 list(&makers),
                 list(&callers)
             );
-            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut code = lock(&code);
             let mut saved = code.save_class(&game, table, 3);
             for function in makers.into_iter().take(MOST).chain(callers.into_iter().take(MOST)) {
                 saved += code.save(&game, function, 3);
@@ -124,7 +125,7 @@ pub fn save_list(module: &GameModule, code: &SharedSaver, offsets: impl Iterator
         let mut saved = 0;
         for at in offsets.filter(|at| *at < game.size) {
             // Others may be waiting for it.
-            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut code = lock(&code);
             saved += code.save(&game, game.base + at, 3);
         }
         let ms = started.elapsed().as_millis();
@@ -147,7 +148,7 @@ pub fn save_users(module: &GameModule, code: &SharedSaver, functions: Vec<(&'sta
             let mut saved = 0;
             for user in &all {
                 // Others may be waiting for it.
-                let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut code = lock(&code);
                 saved += code.save(&game, *user, 1);
             }
             let places: Vec<_> = users.iter().map(|u| format!("+{:#x}", game.rva(*u))).collect();
@@ -176,7 +177,7 @@ pub fn trace_saver(
             log!("{why} {}", places.join(" < "));
             for caller in callers {
                 // Others may be waiting for it.
-                let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut code = lock(&code);
                 code.save(&game, caller, 1);
             }
         }
@@ -197,7 +198,7 @@ pub fn save_menu_code(
     let save = |why: &str, functions: Vec<u64>, depth: u32| {
         let saved = functions.iter().map(|f| {
             // Others may be waiting for it.
-            let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut code = lock(code);
             code.save(&module, *f, depth)
         });
         let saved: usize = saved.sum();
@@ -247,7 +248,7 @@ pub fn save_menu_code(
         .and_then(|f| Process.ptr(f))
         .filter(|t| module.contains(*t))
     {
-        let mut code = code.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut code = lock(code);
         let saved = code.save_class(&module, table, 1);
         log!(
             "code of class +{:#x}, what follows a mission: {saved} functions saved",

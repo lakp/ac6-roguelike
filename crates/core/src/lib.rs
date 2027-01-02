@@ -25,6 +25,7 @@ pub mod reset;
 #[cfg(feature = "diagnostics")]
 pub mod script;
 pub mod start;
+pub mod sync;
 pub mod tuning;
 pub mod watch;
 pub mod windows;

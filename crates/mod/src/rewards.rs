@@ -9,20 +9,21 @@ use ac6rl_core::item::ItemId;
 use ac6rl_core::ledger::{Ledger, gifts_for};
 use ac6rl_core::loghunt::{Reached, Sources};
 use ac6rl_core::pool;
+use ac6rl_core::sync::lock;
 use ac6rl_game::chest::{self, After};
 use ac6rl_game::grants;
 use ac6rl_game::loghunt::{self, Changes, Functions};
 use ac6rl_game::popup;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 /// The chest and Loghunt functions of the game work with it too, on the game's thread.
 static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
 
 /// What the player has still to get. Must not be held while the game's own functions run.
 pub fn ledger() -> MutexGuard<'static, Ledger> {
-    LEDGER.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&LEDGER)
 }
 
 /// A random number.

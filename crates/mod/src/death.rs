@@ -4,9 +4,10 @@ use crate::game::PlayerData;
 use crate::log;
 use ac6rl_core::mission::FIRST_MISSION;
 use ac6rl_core::reset::{Progress, Restart};
+use ac6rl_core::sync::lock;
 use ac6rl_game::game_thread;
 use ac6rl_game::story::Story;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 /// What it takes: the game's function, and the player's data.
@@ -17,7 +18,7 @@ static RUNNING: Mutex<Option<Restart>> = Mutex::new(None);
 const RESULTS: i32 = 225;
 
 fn current() -> MutexGuard<'static, Option<Restart>> {
-    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&RUNNING)
 }
 
 pub fn prepare(story: Story, player: PlayerData) {

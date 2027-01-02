@@ -8,9 +8,10 @@ use crate::game_thread::{self, CLOSED, Clock, Ran, Run, WINDOW, is_running};
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::sync::lock;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 /// `Step** (Step** out, Parent*, const Vector* items)`: one popup for each item.
 type Create = unsafe extern "system" fn(*mut u64, u64, *const [u64; 4]) -> u64;
@@ -73,7 +74,7 @@ static CURRENT: AtomicU64 = AtomicU64::new(0);
 static UNWANTED: AtomicU64 = AtomicU64::new(0);
 
 fn state() -> MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&STATE)
 }
 
 /// Shows a popup for `item` as soon as one is allowed and a window is open.
