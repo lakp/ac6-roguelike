@@ -17,8 +17,10 @@ mod setup;
 mod start;
 mod wipe;
 
-use ac6rl_core::config::Config;
+use ac6rl_core::config::{Config, Ini};
 use std::ffi::c_void;
+use std::io::ErrorKind;
+use std::path::Path;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 
 const INI: &str = "ac6-roguelike.ini";
@@ -36,15 +38,9 @@ fn start() {
     let Some(dir) = ac6rl_game::module::own_directory() else {
         return;
     };
-    // The settings say whether there is a log, so what is wrong with them has to wait for it.
-    let (config, warnings) = match std::fs::read(dir.join(INI)) {
-        Ok(bytes) => Config::parse(&String::from_utf8_lossy(&bytes)),
-        Err(e) => {
-            let warning = format!("using default settings, could not read {INI}: {}", e.kind());
-            (Config::default(), vec![warning])
-        }
-    };
-    log::open(&dir, config.log);
+    // They say whether there is a log, so what is wrong with them has to wait for it.
+    let ini = settings(&dir.join(INI));
+    log::open(&dir, ini.config.log);
     std::panic::set_hook(Box::new(|p| log!("PANIC: {p}")));
 
     let build = if cfg!(feature = "diagnostics") {
@@ -53,9 +49,32 @@ fn start() {
         ""
     };
     log!("ac6-roguelike {}{build}", env!("CARGO_PKG_VERSION"));
-    for warning in warnings {
-        log!("WARNING: {warning}");
+    for problem in ini.problems {
+        log!("WARNING: {problem}");
     }
-    log!("{config:?}");
-    rules::run(&config);
+    log!("{:?}", ini.config);
+    rules::run(&ini.config);
+}
+
+/// Reads the settings. Repairs the file if it does not fit this version, for instance after an update.
+fn settings(path: &Path) -> Ini {
+    let mut ini = match std::fs::read(path) {
+        Ok(bytes) => Ini::read(&String::from_utf8_lossy(&bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ini {
+            problems: vec![format!("there is no {INI}")],
+            ..Ini::read("")
+        },
+        Err(e) => Ini {
+            config: Config::default(),
+            problems: vec![format!("using default settings, could not read {INI}: {}", e.kind())],
+            repaired: None,
+        },
+    };
+    if let Some(text) = &ini.repaired {
+        ini.problems.push(match std::fs::write(path, text) {
+            Ok(()) => format!("{INI} was written anew, with the settings that were valid"),
+            Err(e) => format!("could not repair {INI}: {}", e.kind()),
+        });
+    }
+    ini
 }

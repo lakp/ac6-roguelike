@@ -2,6 +2,8 @@
 
 use crate::catalogue;
 use crate::item::{Category, ItemId};
+use crate::start;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// VE-60SNA, right and left.
 const NEEDLES: [ItemId; 2] = [ItemId::from_lot(0, 30_270_000), ItemId::from_lot(0, 35_270_000)];
@@ -20,23 +22,20 @@ pub fn is_replaced(item: ItemId) -> bool {
     !may_be_fixed(item) && catalogue::name(item).is_some()
 }
 
-/// How likely each kind of part is, compared to the others.
+/// How the draw favors the slots that the player owns the fewest parts for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Odds {
-    pub weapon: u32,
-    pub frame: u32,
-    pub internal: u32,
-    /// Favor the slots the player owns the fewest parts for.
-    pub balance_slots: bool,
+pub struct Balance {
+    /// How often a part goes to one of these slots.
+    pub percent: u32,
+    /// The frame and internal parts that the player starts with do not count.
+    pub ignore_starting_parts: bool,
 }
 
-impl Default for Odds {
+impl Default for Balance {
     fn default() -> Self {
         Self {
-            weapon: 40,
-            frame: 35,
-            internal: 25,
-            balance_slots: true,
+            percent: 50,
+            ignore_starting_parts: true,
         }
     }
 }
@@ -56,10 +55,6 @@ enum Slot {
     Fcs,
 }
 
-const WEAPONS: &[Slot] = &[Slot::RightArm, Slot::LeftArm, Slot::RightBack, Slot::LeftBack];
-const FRAMES: &[Slot] = &[Slot::Head, Slot::Core, Slot::Arms, Slot::Legs];
-const INTERNALS: &[Slot] = &[Slot::Generator, Slot::Booster, Slot::Fcs];
-
 fn slot(part: ItemId) -> Option<Slot> {
     Some(match (part.category(), part.row() / 1_000_000) {
         (Category::Weapon, 10) => Slot::RightArm,
@@ -78,36 +73,27 @@ fn slot(part: ItemId) -> Option<Slot> {
     })
 }
 
-/// A part the player does not own, picked with random numbers. `None` if they own every part that
-/// the odds allow.
-pub fn draw(owned: impl Fn(ItemId) -> bool, odds: &Odds, mut random: impl FnMut() -> u64) -> Option<ItemId> {
-    let parts: Vec<_> = catalogue::all()
-        .iter()
-        .filter_map(|p| Some((slot(p.0)?, p.0, owned(p.0))))
-        .collect();
-    let left = |slots: &[Slot]| {
-        let left = parts.iter().filter(|(slot, _, owned)| slots.contains(slot) && !owned);
-        left.map(|p| p.1).collect::<Vec<_>>()
-    };
-    let mut kinds = vec![(WEAPONS, odds.weapon), (FRAMES, odds.frame), (INTERNALS, odds.internal)];
-    kinds.retain(|(slots, weight)| *weight > 0 && !left(slots).is_empty());
-    let total: u64 = kinds.iter().map(|k| u64::from(k.1)).sum();
-    let mut at = random().checked_rem(total)?;
-    let (kind, _) = kinds.into_iter().find(|(_, weight)| {
-        let here = at < u64::from(*weight);
-        at = at.saturating_sub(u64::from(*weight));
-        here
-    })?;
-
-    let mut slots = kind.to_vec();
-    if odds.balance_slots {
-        let count = |slot: &Slot| parts.iter().filter(|p| p.0 == *slot && p.2).count();
-        slots.retain(|s| !left(&[*s]).is_empty());
-        let fewest = slots.iter().map(count).min()?;
-        slots.retain(|s| count(s) == fewest);
-        slots = vec![pick(&slots, random())?];
+/// A part the player does not own, picked with random numbers. `None` if they own every part.
+pub fn draw(owned: impl Fn(ItemId) -> bool, balance: &Balance, mut random: impl FnMut() -> u64) -> Option<ItemId> {
+    let starting: Vec<_> = start::gear().filter(|_| balance.ignore_starting_parts).collect();
+    let mut left = Vec::new();
+    let mut counts = BTreeMap::new();
+    for (part, _) in catalogue::all() {
+        let Some(slot) = slot(*part) else { continue };
+        let count = counts.entry(slot).or_insert(0);
+        if !owned(*part) {
+            left.push((slot, *part));
+        } else if !starting.contains(part) {
+            *count += 1;
+        }
     }
-    pick(&left(&slots), random())
+    if random() % 100 < u64::from(balance.percent) {
+        let fewest = left.iter().map(|(slot, _)| counts[slot]).min()?;
+        let slots: BTreeSet<_> = left.iter().map(|l| l.0).filter(|s| counts[s] == fewest).collect();
+        let chosen = pick(&Vec::from_iter(slots), random())?;
+        left.retain(|(slot, _)| *slot == chosen);
+    }
+    pick(&left, random()).map(|(_, part)| part)
 }
 
 /// Whether the next mission is the one that needs VE-60SNA, Destroy the Ice Worm. `is_on` tells whether an event flag is
@@ -144,7 +130,6 @@ fn pick<T: Copy>(from: &[T], random: u64) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn no_part_may_be_fixed() {
@@ -176,14 +161,22 @@ mod tests {
         }
     }
 
-    /// Draws up to this many parts, one after another, and returns how many there are per slot.
-    fn collect(odds: &Odds, most: usize) -> (BTreeSet<ItemId>, BTreeMap<Slot, usize>) {
-        let (mut owned, mut slots, mut random) = (BTreeSet::new(), BTreeMap::new(), numbers());
-        while owned.len() < most
-            && let Some(part) = draw(|p| owned.contains(&p), odds, &mut random)
+    const fn balance(percent: u32, ignore_starting_parts: bool) -> Balance {
+        Balance {
+            percent,
+            ignore_starting_parts,
+        }
+    }
+
+    /// Draws up to this many parts after the starting gear, one after another. Returns everything the player owns then,
+    /// and the slots of the drawn parts in order.
+    fn collect(balance: &Balance, most: usize) -> (BTreeSet<ItemId>, Vec<Slot>) {
+        let (mut owned, mut slots, mut random) = (start::gear().collect::<BTreeSet<_>>(), Vec::new(), numbers());
+        while slots.len() < most
+            && let Some(part) = draw(|p| owned.contains(&p), balance, &mut random)
         {
             assert!(owned.insert(part), "{part} drawn twice");
-            *slots.entry(slot(part).unwrap()).or_default() += 1;
+            slots.push(slot(part).unwrap());
         }
         (owned, slots)
     }
@@ -195,12 +188,8 @@ mod tests {
 
     #[test]
     fn reaches_every_part() {
-        for balance_slots in [true, false] {
-            let odds = Odds {
-                balance_slots,
-                ..Odds::default()
-            };
-            let (owned, _) = collect(&odds, usize::MAX);
+        for percent in [0, 50, 100] {
+            let (owned, _) = collect(&balance(percent, true), usize::MAX);
             assert_eq!(owned.len(), catalogue::all().len());
             assert!(
                 owned.contains(&ItemId::from_lot(1, 50_000_300)),
@@ -211,43 +200,41 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_odds() {
-        let odds = Odds::default();
+    fn without_balancing_all_parts_are_equally_likely() {
         let mut random = numbers();
-        let mut drawn = [0; 3];
-        for _ in 0..4000 {
-            let slot = slot(draw(|_| false, &odds, &mut random).unwrap()).unwrap();
-            let kind = [WEAPONS, FRAMES, INTERNALS].iter().position(|k| k.contains(&slot));
-            drawn[kind.unwrap()] += 1;
-        }
-        for (count, percent) in drawn.into_iter().zip([40, 35, 25]) {
-            assert!((percent - 3..=percent + 3).contains(&(count / 40)), "{drawn:?}");
-        }
+        let weapons = (0..4000)
+            .filter_map(|_| draw(|_| false, &balance(0, true), &mut random))
+            .filter(|p| p.category() == Category::Weapon);
+        // 194 of 314 parts.
+        let percent = weapons.count() / 40;
+        assert!((59..=65).contains(&percent), "{percent}");
     }
 
     #[test]
-    fn zero_means_never() {
-        let odds = Odds {
-            weapon: 0,
-            frame: u32::MAX,
-            internal: u32::MAX,
-            balance_slots: false,
-        };
-        let (_, slots) = collect(&odds, usize::MAX);
-        assert_eq!(slots.values().sum::<usize>(), 84 + 36);
-        assert!(slots.keys().all(|s| !WEAPONS.contains(s)));
+    fn full_balancing_fills_all_slots_evenly() {
+        let (_, slots) = collect(&balance(100, true), 33);
+        for round in slots.chunks(11) {
+            assert_eq!(round.iter().collect::<BTreeSet<_>>().len(), 11, "{round:?}");
+        }
+        assert_ne!(slots[..11], slots[11..22], "the order is random");
     }
 
     #[test]
-    fn balancing_keeps_slots_level() {
-        let frames = Odds {
-            weapon: 0,
-            internal: 0,
-            ..Odds::default()
-        };
-        let (_, slots) = collect(&frames, 14);
-        assert_eq!(slots.len(), 4);
-        assert!(slots.values().all(|n| (3..=4).contains(n)), "{slots:?}");
+    fn starting_parts_can_count() {
+        let is_weapon = |s: &Slot| [Slot::RightArm, Slot::LeftArm, Slot::RightBack, Slot::LeftBack].contains(s);
+        let (_, slots) = collect(&balance(100, false), 15);
+        assert!(slots[..4].iter().all(is_weapon), "{slots:?}");
+        assert_eq!(slots[4..].iter().collect::<BTreeSet<_>>().len(), 11, "{slots:?}");
+    }
+
+    #[test]
+    fn half_of_the_parts_are_balanced_at_50() {
+        // Only the FCS slot has nothing. Of the other parts that are left, about 1 in 10 would go there by chance.
+        let owned = |p: ItemId| p.category() != Category::Fcs && p.row().is_multiple_of(200);
+        let mut random = numbers();
+        let drawn = (0..4000).filter_map(|_| draw(owned, &balance(50, true), &mut random));
+        let percent = drawn.filter(|p| p.category() == Category::Fcs).count() / 40;
+        assert!((50..=59).contains(&percent), "{percent}");
     }
 
     #[test]

@@ -7,7 +7,6 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 - [Settings](#settings)
 - [Status](#status)
 - [Version 0.17.0](#version-0170)
-- [Planned: version 1.2.0](#planned-version-120)
 
 ## Rules
 
@@ -46,21 +45,25 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 
 ### How a random part is chosen
 
-1. The kind (weapon, frame or internal) is drawn by the odds.
-2. With `balance_slots`, only the slots of that kind with the fewest owned parts stay in the draw, and one is picked.
-3. One of the parts left that the player does not own is drawn. All are equally likely.
+1. `balance_slots` is how often a part is balanced, in percent. A balanced part goes to the slot with the fewest owned parts,
+   of all 11. If several have the fewest, one of them is picked at random.
+2. One of the parts left that the player does not own is drawn, for that slot or for any. All are equally likely.
 
-A kind is skipped once the player owns all of it. When nothing is left at all, rewards stop.
+With `ignore_starting_parts`, the frame and internal parts of the starter kit do not count as owned in step 1. The starting
+weapon always does. Slots of which the player owns everything are skipped, and when nothing is left at all, rewards stop.
 
-**Why there are odds and balancing.** The pool has 194 weapons, but only 84 frame parts and 36 internals. If every part were
-equally likely, players would end a playthrough with little choice for frame and internals. Simulated for 36 rewards:
+**Why there is balancing.** The pool has 194 weapons, but only 84 frame parts and 36 internals. If every part were equally
+likely, players would end a playthrough with little choice for frame and internals. Simulated for 36 rewards, with
+`ignore_starting_parts = true` except in the last row. The choices include the starter kit:
 
-| Odds | Choices per weapon slot | Choices per frame slot | Choices per internal slot | Runs in which a frame or internal slot has 2 choices or fewer |
-|---|---|---|---|---|
-| All parts equally likely (194/84/36), `balance_slots = false` | 5.8 | 3.4 | 2.4 | 99% |
-| All parts equally likely (194/84/36), `balance_slots = true` | 5.8 | 3.4 | 2.4 | 84% |
-| 40/35/25, `balance_slots = false` | 3.8 | 4.1 | 4.0 | 75% |
-| 40/35/25, `balance_slots = true` | 3.8 | 4.2 | 4.0 | 11% |
+| `balance_slots` | Choices per weapon slot | Choices per frame slot | Choices per internal slot | Runs in which a frame or internal slot has 2 choices or fewer | Runs with no weapon in the first 3 parts |
+|---|---|---|---|---|---|
+| 0 | 5.9 | 3.4 | 2.3 | 99% | 5% |
+| 25 | 4.9 | 3.7 | 3.2 | 36% | 9% |
+| 50 | 4.1 | 4.0 | 3.9 | 1% | 14% |
+| 75 | 3.6 | 4.3 | 4.2 | 0% | 21% |
+| 100 | 3.4 | 4.4 | 4.4 | 0% | 29% |
+| 50, `ignore_starting_parts = false` | 4.6 | 3.7 | 3.5 | 4% | 1% |
 
 ### VE-60SNA before the Ice Worm
 
@@ -125,16 +128,21 @@ this: with `false`, they are locked again until the game unlocks them.
 | | `parts_per_chest` | 1 | The same. With 0, these chests are empty |
 | | `parts_per_loghunt_reward` | 1 | The same |
 | | `parts_per_arena_reward` | 1 | The same |
-| | `weapon_odds` | 40 | How likely the kind is, compared to the other two. 0 means never |
-| | `frame_odds` | 35 | The same |
-| | `internal_odds` | 25 | The same |
-| | `balance_slots` | `true` | Favors the slots with the fewest owned parts |
+| | `balance_slots` | 50 | How often a part is balanced, in percent, from 0 to 100, see [How a random part is chosen](#how-a-random-part-is-chosen) |
+| | `ignore_starting_parts` | `true` | The starting frame and internal parts do not count for balancing |
 | `[debug]` | `log` | `true` | Writes `ac6-roguelike.log`, one file that starts anew with each session. The developer build always does |
 | | `keys` | `false` | Turns on the keys below |
 | | `unlock_all` | `false` | Opens OS Tuning, the whole arena and every replay from the start, see [Locked menus](#locked-menus) |
 
-A value that makes no sense is reported in the log, and the default is used instead. So are odds that are all 0.
-With `log = false`, nothing is reported anywhere.
+If a setting is missing, unknown or makes no sense, the mod writes the file anew when the game starts:
+
+- Valid settings keep their values. Missing ones are added with their defaults, and so are those that made no sense.
+  Unknown ones are removed.
+- The descriptions are those of the current version. Comments of the player are lost, and there is no backup.
+- The log names every change, with the old value of what was removed or replaced. With `log = false`, nothing is reported
+  anywhere.
+- If there is no file, a new one is made. If it cannot be written, the game starts with the same settings anyway.
+- A file without any of these problems is not touched.
 
 | Debug key | Does |
 |---|---|
@@ -154,7 +162,7 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Feature | Since | Tried in the game |
 |---|---|---|
 | Random parts for missions, free parts blocked | 0.9.0 | Over a whole playthrough. Parts of DLCs are blocked since 0.14.2, in a new way since 1.0.0 |
-| Number of parts, odds, `balance_slots` | 0.10.0 | Yes |
+| Number of parts | 0.10.0 | Yes |
 | Random parts from chests and Loghunt | 0.11.1 | With 0 to 8 parts |
 | Arena rewards | 0.12.0 | Freud and STEEL HAZE ORTUS of the five opponents |
 | JAILBREAK start, random starting weapon | 0.12.1 | Yes |
@@ -168,6 +176,8 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
 | Log that can be turned off | 1.0.0 | Yes |
 | `unlock_all` | 1.1.1 | Yes, OS Tuning, arena fights in any order, and replays of missions that were never cleared |
+| `balance_slots` in percent, `ignore_starting_parts` | 1.2.0 | Not compiled or tested yet |
+| Repair of the `.ini` | 1.2.0 | Not compiled or tested yet |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
@@ -213,48 +223,9 @@ is different when something goes wrong:
   the start.
 - The setting `lock_menus` is gone. The shop and training are always locked, and mission replay is unless `unlock_all` is on.
 
-## Planned: version 1.2.0
+## Version 1.2.0
 
-Not built yet. The sections above describe 1.1.1.
-
-### Balancing
-
-`weapon_odds`, `frame_odds` and `internal_odds` go away. Two settings under `[rewards]` take their place:
-
-| Setting | Default | |
-|---|---|---|
-| `balance_slots` | 50 | How often a part is balanced, in percent, from 0 to 100 |
-| `ignore_starting_parts` | `true` | The frame and internal parts of the starter kit do not count for balancing. The starting weapon always does |
-
-- A balanced part goes to the slot with the fewest owned parts, of all 11. Ties are broken at random. Slots of which the
-  player owns everything are skipped.
-- Any other part is drawn from everything the player does not own, all equally likely.
-- The starting weapon and the VE-60SNA before the Ice Worm are drawn as before.
-
-Simulated for 36 rewards, with `ignore_starting_parts = true` except in the last row. The choices include the starter kit:
-
-| `balance_slots` | Choices per weapon slot | Choices per frame slot | Choices per internal slot | Runs in which a frame or internal slot has 2 choices or fewer | Runs with no weapon in the first 3 parts |
-|---|---|---|---|---|---|
-| 0 | 5.9 | 3.4 | 2.3 | 99% | 5% |
-| 25 | 4.9 | 3.7 | 3.2 | 36% | 9% |
-| 50 | 4.1 | 4.0 | 3.9 | 1% | 14% |
-| 75 | 3.6 | 4.3 | 4.2 | 0% | 21% |
-| 100 | 3.4 | 4.4 | 4.4 | 0% | 29% |
-| 50, `ignore_starting_parts = false` | 4.6 | 3.7 | 3.5 | 4% | 1% |
-
-### Repairing the `.ini`
-
-When the game starts, the mod rewrites an `.ini` that is out of date, with the descriptions of the current version:
-
-| In the file | After the repair |
-|---|---|
-| A valid setting | Keeps its value |
-| A missing setting | Added with its default |
-| An unknown setting | Removed |
-| A value that makes no sense, such as `balance_slots = true` | The default |
-| No file | A new one with the defaults |
-
-- A file without any of these problems is not touched.
-- The old file is kept as `ac6-roguelike.ini.bak`, in place of an earlier one. Comments of the player are only kept there.
-- The log names what was added, removed or replaced, with the old values.
-- If the file cannot be written, the log says so, and the settings are the same as after a repair.
+- `balance_slots` is a number from 0 to 100, and looks at all slots at once. The new setting `ignore_starting_parts` leaves the
+  starting frame and internal parts out of the count.
+- The settings `weapon_odds`, `frame_odds` and `internal_odds` are gone.
+- The mod repairs an `.ini` that does not fit its version. `balance_slots = true` or `false` from an older one becomes 50.

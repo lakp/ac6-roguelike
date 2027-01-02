@@ -45,7 +45,7 @@ impl Giver {
 
     fn give(&self, why: &str, parts: u32) {
         self.award
-            .give_random(why, &self.inventory(), &self.rewards.odds, parts);
+            .give_random(why, &self.inventory(), &self.rewards.balance, parts);
     }
 
     /// # Safety
@@ -57,7 +57,7 @@ impl Giver {
             let inventory = self.inventory();
             let owned = |p, drawn: &[ItemId]| inventory.items.contains_key(&p) || drawn.contains(&p);
             let new = lot.replace(self.rewards.parts_per_chest, |drawn| {
-                pool::draw(|p| owned(p, drawn), &self.rewards.odds, random)
+                pool::draw(|p| owned(p, drawn), &self.rewards.balance, random)
             })?;
             for part in &new.removed {
                 log!("CHEST: {part} BLOCKED");
@@ -97,10 +97,10 @@ impl Giver {
                 log!("LOGHUNT {part} BLOCKED, due for {reward}");
             }
             let due: Vec<_> = due.into_iter().map(|d| d.0).collect();
-            let odds = &self.rewards.odds;
+            let balance = &self.rewards.balance;
             let gifts = gifts_for(&self.rewards, &due).into_iter();
             gifts
-                .flat_map(|(why, parts)| self.award.add_random(why, &self.inventory(), odds, parts))
+                .flat_map(|(why, parts)| self.award.add_random(why, &self.inventory(), balance, parts))
                 .collect()
         };
         let unlisted = |parts: &[ItemId]| {

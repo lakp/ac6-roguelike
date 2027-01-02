@@ -12,15 +12,14 @@ game's module. Rows such as 9001 are rows of `MissionParam`, and flags are the g
 
 ### Drawing a part
 
-1. Draw the kind by the odds. Kinds with odds of 0, or of which the player owns everything, are left out.
-2. With `balance_slots`, keep only the slots of that kind for which the player owns the fewest parts and has some left to
-   get, and pick one of them at random. Weapons have four slots (each arm, each side of the back), frames four (head,
+1. In `balance_slots` percent of the draws, keep only the slots for which the player owns the fewest parts and has some left
+   to get, and pick one of them at random. Weapons have four slots (each arm, each side of the back), frames four (head,
    core, arms, legs) and internals three (generator, booster, FCS).
-3. Draw one of the parts left that the player does not own. All are equally likely.
+2. Draw one of the parts left that the player does not own. All are equally likely.
 
-Each part of a reward counts as owned when the next one is drawn. Rewards stop when the player owns every part they can
-get, which also bounds a huge number. The inventory says what the player owns, so there is nothing extra to save. The
-starting weapon is always a weapon and ignores the odds.
+Each part of a reward counts as owned when the next one is drawn. Rewards stop when the player owns every part,
+which also bounds a huge number. The inventory says what the player owns, so there is nothing extra to save. The
+starting weapon is always a weapon and is not balanced.
 
 The pool has 314 parts: 194 weapons, 84 frame parts and 36 internals.
 
@@ -58,7 +57,7 @@ So the flag comes on in every playthrough, and only the gift is skipped in later
 menu opens, and so before the mod hands out the reward.
 
 Right before handing out a reward, the mod checks: 3466 on, 3430 off, and neither 30270000 (R) nor 35270000 (L) in the
-inventory. If so, the first part is one of the two at random, whatever the odds say. The game's gift in state 15 is blocked
+inventory. If so, the first part is one of the two at random, without balancing. The game's gift in state 15 is blocked
 like every other.
 
 ### Chests

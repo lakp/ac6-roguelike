@@ -3,7 +3,7 @@
 use crate::log;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
-use ac6rl_core::pool::{self, Odds};
+use ac6rl_core::pool::{self, Balance};
 use ac6rl_game::grants;
 use ac6rl_game::popup;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -21,8 +21,8 @@ pub struct Award(pub u64);
 impl Award {
     /// Adds random parts the player does not own. Their popups show in the garage. Stops when there are none left.
     /// `why` is for the log.
-    pub fn give_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) {
-        for part in self.add_random(why, inventory, odds, parts) {
+    pub fn give_random(self, why: &str, inventory: &Inventory, balance: &Balance, parts: u32) {
+        for part in self.add_random(why, inventory, balance, parts) {
             popup::announce(part);
         }
     }
@@ -41,11 +41,11 @@ impl Award {
     }
 
     /// The same as `give_random` without popups. Returns the parts.
-    pub fn add_random(self, why: &str, inventory: &Inventory, odds: &Odds, parts: u32) -> Vec<ItemId> {
+    pub fn add_random(self, why: &str, inventory: &Inventory, balance: &Balance, parts: u32) -> Vec<ItemId> {
         let mut added = Vec::new();
         for _ in 0..parts {
             let owned = |p| inventory.items.contains_key(&p) || added.contains(&p);
-            let Some(part) = pool::draw(owned, odds, random) else {
+            let Some(part) = pool::draw(owned, balance, random) else {
                 log!("{why}: no part left that the player does not own");
                 break;
             };

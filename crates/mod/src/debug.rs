@@ -7,7 +7,7 @@ use ac6rl_core::flags::Snapshot;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
-use ac6rl_core::pool::Odds;
+use ac6rl_core::pool::Balance;
 use ac6rl_game::game_thread;
 use ac6rl_game::health;
 use ac6rl_game::locate::SET_HEALTH;
@@ -15,7 +15,7 @@ use ac6rl_game::process::Process;
 use std::time::{Duration, Instant};
 
 /// F1: adds a random part the player does not own. The popup for it shows in the garage.
-pub fn award_part(game: &Game, odds: &Odds) {
+pub fn award_part(game: &Game, balance: &Balance) {
     let Some(((award, game_data), flags)) = game.award().zip(game.game_data_man()).zip(game.flags()) else {
         log!("F1: ignored, the game is not ready or its add-item function was not found");
         return;
@@ -24,9 +24,9 @@ pub fn award_part(game: &Game, odds: &Odds) {
         log!("F1: ignored, only works in the garage and during missions");
         return;
     }
-    let odds = *odds;
+    let balance = *balance;
     let give = move || match Inventory::read(&Process, game_data) {
-        Some(inventory) => award.give_random("F1", &inventory, &odds, 1),
+        Some(inventory) => award.give_random("F1", &inventory, &balance, 1),
         None => log!("F1: ignored, the inventory cannot be read"),
     };
     if !game_thread::run(Box::new(give)) {

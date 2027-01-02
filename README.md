@@ -42,7 +42,8 @@ disable_arxan = true
 
 ## Settings
 
-They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start of the game.
+They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start of the game. After an update, you can keep your
+file: the mod adds new settings and removes those it no longer knows. Comments of your own are lost then.
 
 | Section | Setting | Default | Meaning |
 |---|---|---|---|
@@ -52,8 +53,8 @@ They are in `ac6-roguelike.ini`, next to the DLL, and count from the next start 
 | | `parts_per_chest` | 1 | Parts for each chest that holds one |
 | | `parts_per_loghunt_reward` | 1 | Parts for each Loghunt reward that is one |
 | | `parts_per_arena_reward` | 1 | Parts for each of the five arena opponents that give one |
-| | `weapon_odds`, `frame_odds`, `internal_odds` | 40, 35, 25 | How likely each kind of part is, compared to the others |
-| | `balance_slots` | `true` | Favors the slots you own the fewest parts for |
+| | `balance_slots` | 50 | How often a part goes to one of the slots you own the fewest parts for, in percent. With 0, every part is equally likely. With 100, all slots fill evenly |
+| | `ignore_starting_parts` | `true` | Leaves the frame and internal parts you start with out of that count |
 | `[debug]` | `log` | `true` | Writes a log next to the DLL, anew with each start of the game |
 | | `keys` | `false` | Turns on the keys below |
 | | `unlock_all` | `false` | For testing: opens OS Tuning, the arena with every opponent, and the replay of every mission, from the first visit to the garage |

@@ -817,19 +817,19 @@ mod host {
             "the hook must pass the chest's item through"
         );
 
-        // The ini asks for seven frame parts for each chest, and three for each Loghunt reward.
+        // The ini asks for seven parts for each chest, and three for each Loghunt reward.
         let (combat_log, nebula) = (0x40C6_B308, 10_150_200);
         assert_eq!(open_chest(&[combat_log]).1[0][0], combat_log);
         assert_eq!(granted(), (chest_item, 1), "nothing is added to other chests");
         let Lot(count, entries) = open_chest(&[combat_log, nebula]);
         assert_eq!((count, entries[0]), (6, [combat_log, 1, 9]));
-        let frames = entries[1..].iter().filter(|e| e[0] >> 28 == 1 && e[1..] == [1, 9]);
-        assert_eq!(frames.count(), 5, "the chest must give frame parts: {entries:x?}");
+        let parts = entries[1..].iter().filter(|e| e[0] >> 28 != 4 && e[1..] == [1, 9]);
+        assert_eq!(parts.count(), 5, "the chest must give parts: {entries:x?}");
         assert!(granted().0 < 0, "the others are given as rewards");
 
         let shown = results(&[combat_log, nebula]);
         assert_eq!((shown.len(), shown[0]), (4, combat_log), "other rewards stay");
-        assert!(shown[1..].iter().all(|i| i >> 28 == 1), "random parts: {shown:x?}");
+        assert!(shown[1..].iter().all(|i| i >> 28 != 4), "random parts: {shown:x?}");
         assert_eq!(granted(), (-shown[3], 1), "they are given as rewards");
         assert_eq!(
             results(&[combat_log, nebula]),

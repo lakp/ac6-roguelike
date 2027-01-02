@@ -33,7 +33,7 @@ wipe_ng_plus_progress=true
 parts_per_chest=7
 parts_per_loghunt_reward=3
 weapon_odds=0
-internal_odds=0
+balance_slots=100
 [debug]
 keys=true
 unlock_all=true
@@ -72,20 +72,23 @@ for build in public dev; do
     cat "$log"
     if grep -q PANIC "$log"; then fail "PANIC in the log of $build"; fi
     expect "$build" <<'WANT'
+WARNING: ini line 7: unknown setting: [rewards] weapon_odds = 0
+WARNING: using the default: [rewards] ignore_starting_parts = true
+WARNING: ac6-roguelike.ini was written anew, with the settings that were valid
 WARNING: this version of the game was not tested
 WARNING: copy protection is active
 ERROR: a new game starts as in the unmodded game, the tables are not loaded
 JAILBREAK" (0x1308ac20): BLOCKED
 "VE-60SNA (R)" (0x01cde230): BLOCKED
 was undone by the game, seen in the garage, installed again
-CHEST: gives Protector
-CHEST: adding Protector
-LOGHUNT: adding Protector
+CHEST: gives 
+CHEST: adding 
+LOGHUNT: adding 
 (0x009ae138) BLOCKED, due for Weapon 10150200
 F2: told the game to win the mission: true
 F2: the mission is over, flag reset: true
 F1: ignored, only works in the garage and during missions
-F1: adding Protector
+F1: adding 
 F4: ignored, only works in the garage
 F4: the parts go back to the starter kit
 ERROR: the parts stay, what removing them takes was not found with certainty
@@ -101,8 +104,15 @@ WANT
 done
 
 expect public <<'WANT'
-WARNING: ini line 13: unknown setting [diagnostics] save_code
+WARNING: ini line 13: unknown setting: [diagnostics] save_code = true
 WANT
+# The .ini has the settings from before, and the new ones.
+ini="$dir/public/ac6-roguelike.ini"
+for line in "pause_button = photo_mode" "parts_per_chest = 7" "balance_slots = 100" "ignore_starting_parts = true" "log = true"; do
+    grep -qxF -- "$line" "$ini" || fail "MISSING in the repaired .ini: $line"
+done
+if grep -q "weapon_odds\|save_code" "$ini"; then fail "the repaired .ini has unknown settings"; fi
+grep -qxF "log = false" "$dir/quiet/ac6-roguelike.ini" || fail "the repair turned the log on"
 # Nothing of the recording may be in the public build.
 for text in COMMAND FLAG INVENTORY WINDOW "CALL " "hook: installed" "singletons:"; do
     if grep -qF -- "] $text" "$dir/public/ac6-roguelike.log"; then fail "the public log has lines with $text"; fi

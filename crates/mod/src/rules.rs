@@ -384,7 +384,7 @@ impl Rules {
         }
         // VE-60SNA takes the place of the first part.
         let gifts = ledger().take(&self.rewards, needle);
-        let odds = self.rewards.odds;
+        let balance = self.rewards.balance;
         game_thread::run(Box::new(move || {
             if let Some(inventory) = Inventory::read(&Process, data).filter(|_| needle)
                 && let Some(part) = pool::draw_needle(|p| inventory.items.contains_key(&p), random())
@@ -393,7 +393,7 @@ impl Rules {
             }
             for (why, parts) in gifts {
                 match Inventory::read(&Process, data) {
-                    Some(inventory) => award.give_random(why, &inventory, &odds, parts),
+                    Some(inventory) => award.give_random(why, &inventory, &balance, parts),
                     None => log!("ERROR: a {why} was lost, the inventory cannot be read"),
                 }
             }
@@ -417,7 +417,7 @@ impl Rules {
     }
 
     fn award_part(&mut self) {
-        debug::award_part(&self.game, &self.rewards.odds);
+        debug::award_part(&self.game, &self.rewards.balance);
     }
 
     fn win_mission(&mut self) {
