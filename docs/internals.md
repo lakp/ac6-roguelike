@@ -116,12 +116,13 @@ same that a new game starts from, and 4200 lends 30000000. Apart from training, 
 
 ### Resetting the parts
 
-The first visit to the garage, an ending, a death and F4 all do the same, in three steps with half a second between them,
+The first visit to the garage, an ending, a death and F4 all do the same, in four steps with half a second between them,
 on the game's thread and in the garage:
 
 1. Add what is missing of the starter kit, without popups.
 2. Put the kit on the AC with the game's function for that (+0x46e9f0), and empty the weapon slots.
 3. Remove every other part (+0x475150), and give a random weapon with the large popup.
+4. Put that weapon on the AC, in the slot for its kind.
 
 **Core expansions** are hidden weapons, `EquipParamWeapon` rows 75000000, 75010000, 75020000 and 75030000. The game adds them
 to the inventory when they are bought. One whose OS Tuning level is 0, as after a full wipe, goes the same way as the parts.
@@ -129,8 +130,10 @@ to the inventory when they are bought. One whose OS Tuning level is 0, as after 
 **Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame is not where
 it must be. A part that is still on the AC stays. So do other hidden weapons and everything that is not a part.
 
-**Slots.** Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are where the AC has one now. Only tanks
-have no booster; the game numbers the three one after another, so its slot is the one before the generator's.
+**Slots.** Left arm, right arm, left back and right back are 0 to 3. That order is not confirmed in the game yet: the
+developer build logs the slots as `now on the AC`. Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are
+where the AC has one now. Only tanks have no booster; the game numbers the three one after another, so its slot is the one
+before the generator's.
 
 **Noticing an ending.** The playthrough count goes up by one while the won mission is still the current one, or a moment
 later. Loading a save sets it as well, but only from the title screen, where it is 0. So it counts as an ending if a won

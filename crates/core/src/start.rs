@@ -144,6 +144,9 @@ pub struct Parts {
 /// always has them.
 const FRAME: [(u32, u32); 4] = [(0x12, 50), (0x13, 51), (0x14, 52), (0x15, 53)];
 
+/// The same for weapons: left arm, right arm, left back and right back. Melee weapons and shields only go on the left arm.
+const WEAPONS: [(u32, u32); 6] = [(0, 15), (0, 20), (0, 25), (1, 10), (2, 35), (3, 30)];
+
 fn is_gear(part: &Part) -> bool {
     gear().any(|p| p == part.item)
 }
@@ -201,9 +204,14 @@ impl Parts {
 
     /// The parts of the kit, apart from its weapons, that are not on the AC, with the slot for each.
     pub fn to_equip(&self) -> Vec<(&Part, Result<u32, Unreadable>)> {
-        let off = gear().filter_map(|g| self.parts.iter().find(|p| p.item == g));
-        let off = off.filter(|p| p.slots.is_empty());
-        off.map(|p| (p, self.slot_for(p.item))).collect()
+        let owned = gear().filter_map(|g| self.find(g));
+        owned.filter(|(p, _)| p.slots.is_empty()).collect()
+    }
+
+    /// This part, with the slot for it. `None` if the player does not have it.
+    pub fn find(&self, item: ItemId) -> Option<(&Part, Result<u32, Unreadable>)> {
+        let part = self.parts.iter().find(|p| p.item == item)?;
+        Some((part, self.slot_for(item)))
     }
 
     /// The weapons on the AC.
@@ -218,7 +226,7 @@ impl Parts {
         self.parts.iter().rev().filter(|p| !is_gear(p))
     }
 
-    /// Where on the AC a frame part or internal goes. For internals, that is where there is one now.
+    /// Where on the AC a part goes. For internals, that is where there is one now.
     /// Only tanks have no booster. The game numbers booster, generator and FCS one after another.
     fn slot_for(&self, item: ItemId) -> Result<u32, Unreadable> {
         let holding = |kind: Category| {
@@ -226,8 +234,10 @@ impl Parts {
             let slots: Vec<_> = on_ac.flat_map(|p| p.slots.iter().copied()).collect();
             <[u32; 1]>::try_from(slots).ok().map(|[slot]| slot)
         };
+        let fixed = |slots: &[(u32, u32)]| slots.iter().find(|s| s.1 == item.row() / 1_000_000).map(|s| s.0);
         let slot = match item.category() {
-            Category::Protector => FRAME.iter().find(|f| f.1 == item.row() / 1_000_000).map(|f| f.0),
+            Category::Weapon => fixed(&WEAPONS),
+            Category::Protector => fixed(&FRAME),
             Category::Booster => holding(Category::Booster).or_else(|| {
                 let (generator, fcs) = (holding(Category::Generator)?, holding(Category::Fcs)?);
                 let slot = generator.checked_sub(1).filter(|_| fcs == generator + 1)?;
@@ -416,5 +426,26 @@ mod tests {
         let few = with_ac(&[(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67)], &entries[..8]);
         let few = Parts::read(&few, BASE).unwrap();
         assert_eq!(few.missing(), gear().skip(1).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn every_weapon_has_a_slot() {
+        let frame = [50, 51, 52, 53].map(|n| ItemId::from_lot(1, n * 1_000_000 + 900_000).0);
+        let on_ac = [(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67)];
+        let parts = Parts::read(&with_ac(&on_ac, &frame), BASE).unwrap();
+        const LEFT: [u32; 2] = [0, 2];
+        for (item, name) in catalogue::all().iter().filter(|p| p.0.category() == Category::Weapon) {
+            let slot = parts.slot_for(*item).unwrap();
+            if name.ends_with("(L)") {
+                assert!(LEFT.contains(&slot), "{name}: {slot}");
+            } else if name.ends_with("(R)") {
+                assert!(!LEFT.contains(&slot), "{name}: {slot}");
+            }
+        }
+        // RF-024 TURNER, HI-32: BU-TT/A, and VE-60SNA on both sides of the back.
+        let slots = [10_010_100, 20_010_000, 30_270_000, 35_270_000].map(|w| parts.slot_for(ItemId(w)).unwrap());
+        assert_eq!(slots, [1, 0, 3, 2]);
+        assert!(parts.slot_for(ItemId(75_000_000)).is_err(), "a core expansion");
+        assert!(parts.find(ItemId(10_010_100)).is_none(), "not owned");
     }
 }

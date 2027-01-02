@@ -9,12 +9,12 @@ Linux.
 ## The rules
 
 - **Start:** a new game begins with the JAILBREAK frame. On your first visit to the garage, after Illegal Entry, all your weapons are swapped for
-  a random one.
+  a random one, which is already on your AC.
 - **Winning a mission** gives a random part that you do not own. So do chests, Loghunt rewards and arena rewards that hold a part
   in the unmodded game.
 - **Nothing else gives parts.** The shop, training and mission replay are locked, and the game no longer gives parts for free.
 - **Death:** if you fail a mission or lose an arena fight, you lose your parts, and the story starts over in the garage after Illegal
-  Entry. Failing Illegal Entry itself is not a death.
+  Entry, with a new random weapon on your AC. Failing Illegal Entry itself is not a death.
 - **Reaching an ending** also resets your parts. Everything else carries over to the next playthrough.
 - **The Ice Worm:** if that mission is next and you own no VE-60SNA, your next part is one.
 
