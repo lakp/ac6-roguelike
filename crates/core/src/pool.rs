@@ -63,15 +63,13 @@ pub fn needle(is_on: impl Fn(u32) -> bool, owned: impl Fn(ItemId) -> bool, rando
     pick(&NEEDLES, random).filter(|_| needed)
 }
 
-/// The weapon for a new game: any but the shields and those that the start kit cannot power.
+/// The weapon for a new game: any that the player can fight with from the start.
 pub fn draw_start(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
-    const SHIELDS: u32 = 25;
-    const TOO_HUNGRY: [u32; 2] = [30_220_000, 35_220_000]; // VE-60LCA
-    let may_start = |part: &ItemId| {
-        part.category() == Category::Weapon
-            && part.row() / 1_000_000 != SHIELDS
-            && !TOO_HUNGRY.contains(&part.row())
-            && !owned(*part)
+    let may_start = |part: &ItemId| match part.row() {
+        25_000_000..=25_999_999 => false, // shields
+        10_080_000 | 15_080_000 => false, // KYORIKU does no damage
+        30_220_000 | 35_220_000 => false, // VE-60LCA needs more power than the start kit has
+        _ => part.category() == Category::Weapon && !owned(*part),
     };
     let weapons: Vec<_> = catalogue::all().iter().map(|p| p.0).filter(may_start).collect();
     pick(&weapons, random)
@@ -203,29 +201,27 @@ mod tests {
     }
 
     #[test]
-    fn starts_with_any_weapon_but_shields() {
+    fn starts_with_any_weapon_that_can_fight() {
         let count = catalogue::all().len() as u64;
         let drawn: BTreeSet<_> = (0..count).filter_map(|n| draw_start(|_| false, n)).collect();
-        let names: BTreeSet<_> = drawn.iter().filter_map(|p| catalogue::name(*p)).collect();
-        for name in [
-            "EULE/60D (R)",
-            "EULE/60D (L)",
-            "RF-024 TURNER (R)",
-            "HI-32: BU-TT/A",
-            "VE-60SNA (R)",
-        ] {
-            assert!(names.contains(name), "{name}");
-        }
-        for name in ["SI-24: SU-Q5", "VP-61PB", "VE-61PSA", "VE-60LCA (R)", "VE-60LCA (L)"] {
-            assert!(!names.contains(name), "{name}");
-        }
-        let weapons = |p: &&(ItemId, &str)| p.0.category() == Category::Weapon;
-        let shields = catalogue::all().iter().filter(|p| p.0.row() / 1_000_000 == 25).count();
-        assert_eq!(shields, 7);
-        assert_eq!(
-            drawn.len(),
-            catalogue::all().iter().filter(weapons).count() - shields - 2
-        );
+        assert!(drawn.iter().all(|p| p.category() == Category::Weapon));
+        let left_out = catalogue::all()
+            .iter()
+            .filter(|(part, _)| part.category() == Category::Weapon && !drawn.contains(part));
+        let expected = [
+            "MA-T-223 KYORIKU (R)",
+            "MA-T-223 KYORIKU (L)",
+            "VP-61PB",
+            "SI-24: SU-Q5",
+            "VP-61PS",
+            "SI-27: SU-R8",
+            "SI-29: SU-TT/C",
+            "IB-C03W4: NGI 028",
+            "VE-61PSA",
+            "VE-60LCA (R)",
+            "VE-60LCA (L)",
+        ];
+        assert!(left_out.map(|(_, name)| *name).eq(expected));
         let turner = ItemId(10_010_100);
         assert!(
             (0..count).all(|n| draw_start(|p| p == turner, n) != Some(turner)),
