@@ -77,16 +77,16 @@ impl Giver {
     }
 
     /// Gives the random weapon of a new start. Unlike other parts, it comes even if the inventory cannot be read: one
-    /// that the player owns is better than none.
-    pub fn give_weapon(&self) {
+    /// that the player owns is better than none. Returns the weapon.
+    pub fn give_weapon(&self) -> Option<ItemId> {
         let inventory = self.player.inventory().unwrap_or_default();
-        match pool::draw_start(|p| inventory.items.contains_key(&p), random()) {
-            Some(weapon) => {
-                self.add("START", weapon);
-                popup::announce(weapon);
-            }
-            None => log!("START: no weapon left that the player does not own"),
-        }
+        let Some(weapon) = pool::draw_start(|p| inventory.items.contains_key(&p), random()) else {
+            log!("START: no weapon left that the player does not own");
+            return None;
+        };
+        self.add("START", weapon);
+        popup::announce(weapon);
+        Some(weapon)
     }
 
     /// Adds this part, without a popup.

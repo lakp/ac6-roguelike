@@ -24,6 +24,7 @@ pub mod pool;
 pub mod reset;
 #[cfg(feature = "diagnostics")]
 pub mod script;
+mod slot;
 pub mod start;
 pub mod sync;
 pub mod tuning;

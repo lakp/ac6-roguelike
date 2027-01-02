@@ -1,9 +1,10 @@
 //! Starts a new game with the JAILBREAK frame, and resets the player's parts in the garage: to the
-//! starter kit, with one random weapon. That happens on the first visit and after an ending.
+//! starter kit, with one random weapon on the AC. That happens on the first visit, after an ending and after a death.
 
 use crate::game::{self, PlayerData};
 use crate::rewards::Giver;
 use crate::{detail, log};
+use ac6rl_core::item::ItemId;
 use ac6rl_core::params::Change;
 use ac6rl_core::start::{self, Part, Parts};
 use ac6rl_core::sync::lock;
@@ -63,6 +64,8 @@ enum Step {
     Equip,
     /// Remove everything else and give a random weapon.
     Remove,
+    /// Put this weapon on the AC.
+    Arm(ItemId),
 }
 
 /// How far the reset is.
@@ -147,62 +150,67 @@ impl Reset {
 
     /// Returns the step that follows.
     fn run(&self, step: Step, giver: &Giver) -> Option<Step> {
-        // The random weapon comes in any case.
-        let Some((functions, all)) = self.read(giver.player) else {
-            giver.give_weapon();
-            return None;
+        let (functions, all) = match self.read(giver.player) {
+            Ok(found) => found,
+            Err(e) => {
+                if let Step::Arm(weapon) = step {
+                    log!("ERROR: {weapon} stays off the AC, {e}");
+                } else {
+                    // The random weapon comes in any case.
+                    log!("ERROR: the parts stay, {e}");
+                    giver.give_weapon();
+                }
+                return None;
+            }
         };
+        let kit: Vec<_> = start::gear().collect();
         match step {
             Step::Complete => {
-                for part in all.missing() {
+                for part in all.missing(&kit) {
                     giver.add("START", part);
                 }
                 Some(Step::Equip)
             }
             Step::Equip => {
-                equip(giver.player, functions, &all);
+                put_on(functions, &all, &kit);
+                take_off_weapons(functions, &all);
+                show_ac(giver.player);
                 Some(Step::Remove)
             }
             Step::Remove => {
                 remove(giver.player, functions, &all);
-                giver.give_weapon();
+                giver.give_weapon().map(Step::Arm)
+            }
+            Step::Arm(weapon) => {
+                put_on(functions, &all, &[weapon]);
+                show_ac(giver.player);
                 None
             }
         }
     }
 
     /// The parts, and the functions to work on them.
-    fn read(&self, player: PlayerData) -> Option<(Functions, Parts)> {
-        let Some(functions) = self.functions else {
-            log!("ERROR: the parts stay, what removing them takes was not found with certainty");
-            return None;
-        };
-        match player.parts() {
-            Ok(parts) => Some((functions, parts)),
-            Err(e) => {
-                log!("ERROR: the parts stay, {e}");
-                None
-            }
-        }
+    fn read(&self, player: PlayerData) -> Result<(Functions, Parts), String> {
+        let missing = "what removing them takes was not found with certainty";
+        let functions = self.functions.ok_or(missing)?;
+        Ok((functions, player.parts()?))
     }
 }
 
-/// Puts the kit on the AC, and takes the weapons off it.
-fn equip(player: PlayerData, functions: Functions, all: &Parts) {
-    for part in all.missing() {
-        log!("ERROR: {part} could not be added, the AC keeps what it has in its place");
+/// Puts these parts on the AC. Like the functions below, only on the game's thread and right after `all` was read.
+fn put_on(functions: Functions, all: &Parts, wanted: &[ItemId]) {
+    for part in all.missing(wanted) {
+        log!("ERROR: {part} could not be added, its slot on the AC stays as it is");
     }
-    for (Part { item, index, entry, .. }, slot) in all.to_equip() {
-        match slot {
-            Ok(slot) => {
-                detail!("START: putting {item} from {index} in slot {slot:#x}");
-                // SAFETY: the pattern identified the function. This is the game's thread, the
-                // part was just read, and the slot is for its kind.
-                unsafe { functions.equip(all.equipment, slot, *entry, *index) };
-            }
-            Err(e) => log!("ERROR: {item} stays off the AC, {e}"),
-        }
+    for (Part { item, index, entry, .. }, slot) in all.to_equip(wanted) {
+        log!("START: putting {item} on the AC, from {index} in slot {slot:#x}");
+        // SAFETY: the pattern identified the function. This is the game's thread, the part was just
+        // read, and the slot is for its kind.
+        unsafe { functions.equip(all.equipment, slot, *entry, *index) };
     }
+}
+
+fn take_off_weapons(functions: Functions, all: &Parts) {
     for Part { item, index, slots, .. } in all.to_take_off() {
         detail!("START: {item} is at {index}, in slots {slots:x?}");
         for slot in slots {
@@ -211,6 +219,10 @@ fn equip(player: PlayerData, functions: Functions, all: &Parts) {
             unsafe { functions.empty(all.equipment, *slot) };
         }
     }
+}
+
+/// Logs what is on the AC, for developers.
+fn show_ac(player: PlayerData) {
     let on_ac = player.parts().map(|now| {
         let on_ac = now.parts.into_iter().filter(|p| !p.slots.is_empty());
         on_ac
@@ -253,7 +265,6 @@ fn remove(player: PlayerData, functions: Functions, all: &Parts) {
 mod tests {
     use super::*;
     use ac6rl_core::config::Ini;
-    use ac6rl_core::item::ItemId;
     use ac6rl_core::pool;
 
     const FIRST: usize = 64;
@@ -331,15 +342,20 @@ mod tests {
 
     /// Runs all steps, with the breaks between them.
     fn run(reset: &Reset, giver: &Giver) {
-        for step in 0..3 {
-            let (before, slots) = (player().items(), player().slots());
+        for step in 0..4 {
+            let before = player().items();
             assert!(reset.step(giver, now), "step {step}");
+            let after = player().items();
             if step < 2 {
-                let (after, same) = (player().items(), slots == player().slots());
-                assert!(reset.step(giver, never), "waits");
-                assert_eq!((player().items(), same), (after.clone(), same));
                 assert!(before.iter().all(|i| after.contains(i)), "nothing is removed yet");
+            }
+            if step < 3 {
+                let slots = player().slots();
+                assert!(reset.step(giver, never), "waits");
+                assert_eq!((player().items(), player().slots()), (after, slots));
                 std::thread::sleep(Duration::from_millis(600));
+            } else {
+                assert_eq!(after, before, "the weapon is only put on the AC");
             }
         }
         assert!(!reset.step(giver, never), "done");
@@ -395,13 +411,22 @@ mod tests {
             let index = *player().slot(slot) as usize;
             player().entries[index - FIRST][1]
         };
+        // Returns the slot of the one weapon that is on the AC.
+        let armed = || {
+            let slots: Vec<_> = (0..4).filter(|s| *player().slot(*s) != u32::MAX).collect();
+            let [slot] = slots[..] else {
+                panic!("one weapon on the AC: {slots:?}")
+            };
+            assert_eq!(on_ac(slot), weapon());
+            slot
+        };
 
         // The first visit: only the weapons change.
         assert!(!reset.step(giver, never), "nothing to do yet");
         reset.first_visit();
         run(&reset, giver);
         let used: Vec<_> = (0..0x34).filter(|s| *player().slot(*s) != u32::MAX).collect();
-        assert_eq!(used, [6, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19]);
+        assert_eq!(used, [armed(), 6, 0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19]);
         let first = weapon();
         reset.first_visit();
         assert!(!reset.step(giver, never), "only once");
@@ -416,7 +441,7 @@ mod tests {
         for (i, item) in others.iter().enumerate() {
             p.entries[12 + i] = [1, *item, 1, 0];
         }
-        for (slot, i) in [0x12, 0x13, 0x14, 0x15, 0x18, 0x19, 2].into_iter().zip(12..) {
+        for (slot, i) in [0x12, 0x13, 0x14, 0x15, 0x18, 0x19, 3].into_iter().zip(12..) {
             *p.slot(slot) = (FIRST + i) as u32;
         }
         *p.slot(0x17) = u32::MAX;
@@ -424,16 +449,23 @@ mod tests {
         reset.request();
         run(&reset, giver);
         assert!(GEAR_SLOTS.into_iter().map(on_ac).eq(gear.iter().copied()));
-        assert_eq!(*player().slot(2), u32::MAX);
-        assert_ne!(weapon(), 30_270_000);
+        armed();
         assert!(player().items().iter().filter(|i| **i == first).count() <= 1);
 
         // Without the functions, no part is touched. The new weapon still comes.
+        let (weapon_before, slots) = (weapon(), player().slots());
         let broken = Reset::new(None);
         broken.first_visit();
         assert!(broken.step(giver, now));
         assert!(!broken.step(giver, never));
         assert_eq!(player().items().len(), 10);
+        assert_eq!(player().slots(), slots, "the AC stays");
+
+        // If the weapon cannot be put on the AC, there is no second one.
+        *broken.stage() = Stage::Next(Step::Arm(ItemId(weapon_before)), None);
+        assert!(broken.step(giver, now));
+        assert!(!broken.step(giver, never));
+        assert_eq!((player().items().len(), player().slots()), (10, slots));
     }
 
     #[test]

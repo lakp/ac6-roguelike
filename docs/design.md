@@ -13,10 +13,11 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 ### A run
 
 1. **Start.** A new game starts with the JAILBREAK frame.
-2. **First garage visit.** After Illegal Entry, the player has the starter kit and one random weapon. Illegal Entry gives no
-   reward.
+2. **First garage visit.** After Illegal Entry, the player has the starter kit and one random weapon, both on the AC. Illegal
+   Entry gives no reward.
 3. **Winning any other mission** gives random parts the player does not own.
-4. **Reaching an ending** resets the parts to the starter kit and one random weapon. Everything else is kept.
+4. **Reaching an ending** resets the parts to the starter kit and one random weapon, both on the AC. Everything else
+   is kept.
 5. **A death** resets the parts in the same way, and the story starts again in the garage after Illegal Entry.
 
 | Term | Meaning |
@@ -181,6 +182,7 @@ without a full wipe.
 | `unlock_all` | 1.1.1 | Yes, OS Tuning, arena fights in any order, and replays of missions that were never cleared |
 | `balance_slots` in percent, `ignore_starting_parts` | 1.2.0 | Yes, with 50 and 100, and both ways of counting the starting parts |
 | Repair of the `.ini` | 1.2.0 | An unknown setting was removed, and a file without problems was left alone |
+| Random starting weapon is put on the AC | 1.3.0 | Yes, after Illegal Entry, after a failed mission and with F4, for both arms and both sides of the back. Also after a full wipe in NG+ with 311 parts to remove and every part of the AC to swap. Not after an ending |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
@@ -233,3 +235,8 @@ is different when something goes wrong:
 - The settings `weapon_odds`, `frame_odds` and `internal_odds` are gone.
 - The mod repairs an `.ini` that does not fit its version. `balance_slots = true` or `false` from an older one becomes 50.
 - The testing key F1 does nothing before the first garage visit, where the starting weapons are swapped.
+
+## Version 1.3.0
+
+- The random weapon is put on the AC, in the garage after Illegal Entry and after every reset. Before, the player had to do that
+  in Assembly.

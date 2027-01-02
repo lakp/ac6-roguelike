@@ -7,6 +7,7 @@ use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at};
 use crate::mission::FIRST_MISSION;
 use crate::params::{Change, Tables};
+use crate::slot::Slot;
 use crate::tuning::Tuning;
 use std::collections::BTreeSet;
 
@@ -136,13 +137,7 @@ pub struct Parts {
     /// Address of the inventory, `EquipInventoryData`.
     pub inventory: u64,
     pub parts: Vec<Part>,
-    /// For each slot of the AC, the place in the inventory of what is in it, or -1.
-    slots: Vec<u32>,
 }
-
-/// Head, core, arms and legs: the slot for each, and what the rows of its parts start with. An AC
-/// always has them.
-const FRAME: [(u32, u32); 4] = [(0x12, 50), (0x13, 51), (0x14, 52), (0x15, 53)];
 
 fn is_gear(part: &Part) -> bool {
     gear().any(|p| p == part.item)
@@ -165,15 +160,15 @@ impl Parts {
         let slots: Vec<_> = (0..SLOT_COUNT).filter_map(|i| u32_at(&slots, 4 * i)).collect();
         let entries = inventory::entries(mem, player)?;
 
-        for (slot, kind) in FRAME {
+        for slot in Slot::NEVER_EMPTY {
+            let number = slot.number();
             let part = entries
                 .iter()
-                .find(|e| slots.get(slot as usize) == Some(&e.index))
+                .find(|e| slots.get(number as usize) == Some(&e.index))
                 .map(|e| e.item);
-            let fits = |p: &ItemId| p.category() == Category::Protector && p.row() / 1_000_000 == kind;
-            if !part.as_ref().is_some_and(fits) {
+            if part.and_then(Slot::of) != Some(slot) {
                 let part = part.map_or("nothing".into(), |p| p.to_string());
-                return Err(Unreadable(format!("slot {slot:#x} of the AC holds {part}")));
+                return Err(Unreadable(format!("slot {number:#x} of the AC holds {part}")));
             }
         }
         // Hidden weapons and things that are no parts have no name.
@@ -189,21 +184,25 @@ impl Parts {
             equipment,
             inventory: player + INVENTORY,
             parts: parts.collect(),
-            slots,
         })
     }
 
-    /// The parts of the kit, apart from its weapons, that the player does not have.
-    pub fn missing(&self) -> Vec<ItemId> {
-        let has = |item| self.parts.iter().any(|p| p.item == item);
-        gear().filter(|p| !has(*p)).collect()
+    fn find(&self, item: ItemId) -> Option<&Part> {
+        self.parts.iter().find(|p| p.item == item)
     }
 
-    /// The parts of the kit, apart from its weapons, that are not on the AC, with the slot for each.
-    pub fn to_equip(&self) -> Vec<(&Part, Result<u32, Unreadable>)> {
-        let off = gear().filter_map(|g| self.parts.iter().find(|p| p.item == g));
-        let off = off.filter(|p| p.slots.is_empty());
-        off.map(|p| (p, self.slot_for(p.item))).collect()
+    /// Those of the wanted parts that the player does not have.
+    pub fn missing(&self, wanted: &[ItemId]) -> impl Iterator<Item = ItemId> {
+        wanted.iter().copied().filter(|w| self.find(*w).is_none())
+    }
+
+    /// Those of the wanted parts that the player has but that are not on the AC, with the slot for each.
+    pub fn to_equip(&self, wanted: &[ItemId]) -> impl Iterator<Item = (&Part, u32)> {
+        let off = wanted
+            .iter()
+            .filter_map(|w| self.find(*w))
+            .filter(|p| p.slots.is_empty());
+        off.filter_map(|p| Some((p, Slot::of(p.item)?.number())))
     }
 
     /// The weapons on the AC.
@@ -216,27 +215,6 @@ impl Parts {
     /// not move the others.
     pub fn to_remove(&self) -> impl Iterator<Item = &Part> {
         self.parts.iter().rev().filter(|p| !is_gear(p))
-    }
-
-    /// Where on the AC a frame part or internal goes. For internals, that is where there is one now.
-    /// Only tanks have no booster. The game numbers booster, generator and FCS one after another.
-    fn slot_for(&self, item: ItemId) -> Result<u32, Unreadable> {
-        let holding = |kind: Category| {
-            let on_ac = self.parts.iter().filter(|p| p.item.category() == kind);
-            let slots: Vec<_> = on_ac.flat_map(|p| p.slots.iter().copied()).collect();
-            <[u32; 1]>::try_from(slots).ok().map(|[slot]| slot)
-        };
-        let slot = match item.category() {
-            Category::Protector => FRAME.iter().find(|f| f.1 == item.row() / 1_000_000).map(|f| f.0),
-            Category::Booster => holding(Category::Booster).or_else(|| {
-                let (generator, fcs) = (holding(Category::Generator)?, holding(Category::Fcs)?);
-                let slot = generator.checked_sub(1).filter(|_| fcs == generator + 1)?;
-                (self.slots.get(slot as usize) == Some(&u32::MAX)).then_some(slot)
-            }),
-            kind @ (Category::Generator | Category::Fcs) => holding(kind),
-            _ => None,
-        };
-        slot.ok_or_else(|| Unreadable(format!("the slot for {item} is not known")))
     }
 }
 
@@ -314,22 +292,19 @@ mod tests {
         m
     }
 
+    /// The kit without its weapons: its slots from this place on, and its entries.
+    fn gear_on_ac(first: i32) -> ([(usize, i32); 7], Vec<u32>) {
+        let mut places = first..;
+        let slots = [0x12, 0x13, 0x14, 0x15, 0x17, 0x19, 0x18].map(|slot| (slot, places.next().unwrap()));
+        (slots, gear().map(|p| p.0).collect())
+    }
+
     #[test]
     fn finds_parts_and_their_slots() {
-        let frame = [50, 51, 52, 53].map(|n| ItemId::from_lot(1, n * 1_000_000 + 900_000).0);
-        let mut entries = vec![299_100, 10_010_100, 0, 20_010_000];
-        entries.extend(frame);
-        let slots = [
-            (0, 67),
-            (1, 65),
-            (4, 64),
-            (0x12, 68),
-            (0x13, 69),
-            (0x14, 70),
-            (0x15, 71),
-        ];
-        let m = with_ac(&slots, &entries);
-        let found = Parts::read(&m, BASE).unwrap();
+        let (gear_slots, gear_entries) = gear_on_ac(68);
+        let entries = [&[299_100, 10_010_100, 0, 20_010_000], &gear_entries[..]].concat();
+        let slots = [&[(0, 67), (1, 65), (4, 64)], &gear_slots[..]].concat();
+        let found = Parts::read(&with_ac(&slots, &entries), BASE).unwrap();
         assert_eq!((found.equipment, found.inventory), (BASE + 0x330, BASE + 0x700));
         let part = |item, index: u32, slots: &[u32]| Part {
             item: ItemId(item),
@@ -339,28 +314,34 @@ mod tests {
         };
         let weapons = [part(10_010_100, 65, &[1]), part(20_010_000, 67, &[0])];
         assert_eq!(found.parts[..2], weapons);
-        assert_eq!(found.parts.len(), 6, "the hidden one is left out");
+        assert_eq!(found.parts.len(), 9, "the hidden one is left out");
         assert!(found.to_take_off().eq(&weapons));
-        assert!(found.to_remove().eq(weapons.iter().rev()), "JAILBREAK stays");
-        assert!(found.to_equip().is_empty());
-
-        let wrong = Parts::read(&with_ac(&slots[..6], &entries), BASE).unwrap_err();
-        assert_eq!(wrong.to_string(), "slot 0x15 of the AC holds nothing");
-        let wrong = Parts::read(&with_ac(&[(0x12, 65)], &entries), BASE).unwrap_err();
-        assert!(wrong.to_string().contains("TURNER"));
+        assert!(found.to_remove().eq(weapons.iter().rev()), "the kit stays");
+        let kit: Vec<_> = gear().collect();
+        assert!(found.to_equip(&kit).next().is_none() && found.missing(&kit).next().is_none());
         assert!(Parts::read(&FakeMemory::new(0x20), BASE).is_err());
     }
 
     #[test]
+    fn rejects_an_ac_that_is_not_where_it_must_be() {
+        let (slots, mut entries) = gear_on_ac(64);
+        entries.push(10_010_100);
+        let error = |slots: &[_]| Parts::read(&with_ac(slots, &entries), BASE).unwrap_err().to_string();
+        assert_eq!(error(&slots[..3]), "slot 0x15 of the AC holds nothing");
+        assert_eq!(error(&slots[..6]), "slot 0x18 of the AC holds nothing");
+        assert!(error(&[(0x12, 71)]).contains("TURNER"));
+        let swapped = [&slots[..5], &[(0x19, 70), (0x18, 69)]].concat();
+        assert!(error(&swapped).contains("slot 0x18 of the AC holds Fcs"));
+    }
+
+    #[test]
     fn expansions_go_with_their_tuning() {
-        let mut entries = [50, 51, 52, 53]
-            .map(|n| ItemId::from_lot(1, n * 1_000_000 + 900_000).0)
-            .to_vec();
+        let (gear_slots, mut entries) = gear_on_ac(64);
         entries.extend([75_000_000, 75_010_000]);
-        let slots = [(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67), (0x1A, 68)];
+        let slots = [&gear_slots[..], &[(0x1A, 71)]].concat();
         let mut m = with_ac(&slots, &entries);
         let count = |m: &FakeMemory| Parts::read(m, BASE).unwrap().parts.len();
-        assert_eq!(count(&m), 4, "the levels are not there");
+        assert_eq!(count(&m), 7, "the levels are not there");
         m.put_ptr(0x100 + 0x1368, 0x1800);
         m.put_i32(0x1800 + 0x34, 1);
         let parts = Parts::read(&m, BASE).unwrap();
@@ -368,53 +349,40 @@ mod tests {
         let off: Vec<_> = parts.to_take_off().map(|p| (p.item.0, p.slots.clone())).collect();
         assert_eq!(off, [(75_000_000, vec![0x1A])]);
         m.put_i32(0x1800 + 0x30, 1);
-        assert_eq!(count(&m), 4);
+        assert_eq!(count(&m), 7);
     }
 
     #[test]
-    fn knows_where_the_kit_goes() {
-        let other = [50_010_000, 51_010_000, 52_010_000, 53_010_000].map(|p| ItemId::from_lot(1, p).0);
-        let others = other
-            .into_iter()
-            .chain([(6, 60_010_000), (5, 65_010_200), (7, 70_010_300)].map(|p| {
-                let item = ItemId::from_lot(p.0, p.1);
-                item.0
-            }));
-        let entries: Vec<_> = others.chain(gear().map(|p| p.0)).collect();
-        let on_ac = |slots: &[usize]| {
-            let slots: Vec<_> = slots.iter().copied().zip(64..).collect();
-            Parts::read(&with_ac(&slots, &entries), BASE).unwrap()
-        };
-        let slots = |parts: &Parts| {
-            let slots = parts
-                .to_equip()
-                .into_iter()
-                .map(|(p, slot)| (p.item.category(), slot.ok()));
-            slots.collect::<Vec<_>>()
-        };
-        let parts = on_ac(&[0x12, 0x13, 0x14, 0x15, 0x17, 0x18, 0x19]);
-        let frame = [0x12, 0x13, 0x14, 0x15].map(|s| (Category::Protector, Some(s)));
-        let internals = [
-            (Category::Booster, Some(0x17)),
-            (Category::Fcs, Some(0x19)),
-            (Category::Generator, Some(0x18)),
+    fn knows_where_parts_go() {
+        let others = [
+            (1, 50_010_000),
+            (1, 51_010_000),
+            (1, 52_010_000),
+            (1, 53_010_000),
+            (6, 60_010_000),
+            (7, 70_010_300),
+            (5, 65_010_200),
         ];
-        assert_eq!(slots(&parts), [&frame[..], &internals].concat());
-        assert!(parts.missing().is_empty() && parts.to_take_off().next().is_none());
-        let removed: Vec<_> = parts.to_remove().map(|p| p.index).collect();
-        assert_eq!(removed, [70, 69, 68, 67, 66, 65, 64]);
+        let others = others.map(|(category, row)| ItemId::from_lot(category, row).0);
+        let (mut slots, kit) = gear_on_ac(64);
+        let weapons = [10_010_100, 20_010_000, 30_270_000, 35_270_000];
+        let entries = [&others[..], &kit, &weapons].concat();
+        let wanted = [&kit[..], &weapons].concat();
+        let wanted: Vec<_> = wanted.into_iter().map(ItemId).collect();
+        let expected = [0x12, 0x13, 0x14, 0x15, 0x17, 0x19, 0x18, 1, 0, 3, 2];
+        let places = |slots: &[_]| {
+            let parts = Parts::read(&with_ac(slots, &entries), BASE).unwrap();
+            let places = parts.to_equip(&wanted).map(|(part, slot)| (part.item, slot));
+            places.collect::<Vec<_>>()
+        };
+        assert!(places(&slots).into_iter().eq(wanted.iter().copied().zip(expected)));
+        // A tank has no booster.
+        slots[4].1 = -1;
+        assert_eq!(places(&slots)[4], (wanted[4], 0x17));
 
-        // A tank: its booster is in the inventory only.
-        let mut m = with_ac(
-            &[(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67), (0x18, 69), (0x19, 70)],
-            &entries,
-        );
-        assert_eq!(slots(&Parts::read(&m, BASE).unwrap())[4..], internals);
-        m.put_i32(0x100 + 0x24C + 4 * 0x17, 40);
-        assert_eq!(slots(&Parts::read(&m, BASE).unwrap())[4], (Category::Booster, None));
-
-        let few = with_ac(&[(0x12, 64), (0x13, 65), (0x14, 66), (0x15, 67)], &entries[..8]);
-        let few = Parts::read(&few, BASE).unwrap();
-        assert_eq!(few.missing(), gear().skip(1).collect::<Vec<_>>());
+        let parts = Parts::read(&with_ac(&slots, &entries[..8]), BASE).unwrap();
+        assert!(parts.missing(&wanted).eq(wanted[1..].iter().copied()));
+        assert_eq!(parts.to_equip(&wanted).count(), 1, "only what the player has");
+        assert!(parts.to_remove().map(|p| p.index).eq((64..=70).rev()));
     }
 }
