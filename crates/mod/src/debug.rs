@@ -1,8 +1,8 @@
 //! What the testing keys do, apart from F4 and F9, which the rules take care of.
 
 use crate::game::{Game, in_garage, set_flag};
+use crate::rewards::Giver;
 use crate::{diagnostics, log};
-use ac6rl_core::config::Rewards;
 use ac6rl_core::esd::{self, Wait};
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::mission;
@@ -14,9 +14,9 @@ use ac6rl_game::process::Process;
 use std::time::{Duration, Instant};
 
 /// F1: adds a random part the player does not own. The popup for it shows in the garage.
-pub fn award_part(game: &Game, rewards: Rewards) {
-    let Some((giver, flags)) = game.giver(rewards).zip(game.flags()) else {
-        log!("F1: ignored, the game is not ready or its add-item function was not found");
+pub fn award_part(game: &Game, giver: Option<Giver>) {
+    let Some((giver, flags)) = giver.zip(game.flags()) else {
+        log!("F1: ignored, the game is not ready or what giving parts takes was not found");
         return;
     };
     if !in_garage(&flags) && !mission::running(&flags) {

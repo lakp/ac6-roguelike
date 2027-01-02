@@ -1,5 +1,6 @@
 //! Ends a run: the story starts anew, as after an ending, and the count of playthroughs is put back.
 
+use crate::game::PlayerData;
 use crate::log;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::reset::{Progress, Restart};
@@ -10,8 +11,8 @@ use ac6rl_game::story::Story;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-/// What it takes: the game's function, and the address of the pointer to `GameDataMan`.
-static STORY: OnceLock<(Story, u64)> = OnceLock::new();
+/// What it takes: the game's function, and the player's data.
+static STORY: OnceLock<(Story, PlayerData)> = OnceLock::new();
 static RUNNING: Mutex<Option<Restart>> = Mutex::new(None);
 
 /// The command that shows the results of a mission, or with 1 as its first value the failure menu.
@@ -21,8 +22,8 @@ fn current() -> MutexGuard<'static, Option<Restart>> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn prepare(story: Story, game_data: u64) {
-    let _ = STORY.set((story, game_data));
+pub fn prepare(story: Story, player: PlayerData) {
+    let _ = STORY.set((story, player));
 }
 
 /// The object that decides what follows a mission.
@@ -54,8 +55,8 @@ pub fn check_command(number: i32, values: &dyn Fn() -> Vec<Option<i32>>, row: im
 
 /// The count of playthroughs.
 fn count() -> Option<i32> {
-    let (_, game_data) = STORY.get()?;
-    playthrough(&Process, Process.ptr(*game_data)?)
+    let (_, player) = STORY.get()?;
+    playthrough(&Process, player.address()?)
 }
 
 /// Asks for a restart again on the game's thread, if one should have come by now and did not.
@@ -155,7 +156,7 @@ mod tests {
             restart: restart as *const () as u64,
             manager: &raw const pointers[0] as u64,
         };
-        prepare(story, &raw const pointers[1] as u64);
+        prepare(story, PlayerData(&raw const pointers[1] as u64));
         let wanted = |number, first, row| check_command(number, &|| vec![first, Some(0), Some(0)], || row);
         assert!(wanted(225, Some(0), Some(5020)), "the results");
         assert!(wanted(221, Some(1), Some(5020)), "another command");

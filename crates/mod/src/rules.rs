@@ -4,14 +4,14 @@ use crate::debug::{self, WeakEnemies, Winner};
 use crate::diagnostics::Recorder;
 use crate::dismiss::Dismisser;
 use crate::game::{Game, PLAYTHROUGH, in_garage};
-use crate::rewards::{self, ledger};
+use crate::rewards::{self, Giver, ledger};
+use crate::setup::{self, Setup};
 use crate::start::{self, Reset};
 use crate::wipe::Wipe;
-use crate::{death, log, setup};
-use ac6rl_core::config::{Config, Rewards};
+use crate::{death, log};
+use ac6rl_core::config::Config;
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::garage::Garage;
-use ac6rl_core::inventory::Inventory;
 use ac6rl_core::ledger::Due;
 use ac6rl_core::loghunt::Sources;
 use ac6rl_core::menus;
@@ -41,10 +41,10 @@ pub fn run(config: &Config) {
     const INPUT_INTERVAL: Duration = Duration::from_millis(30);
     const POLL_INTERVAL: Duration = Duration::from_millis(250);
     let mut recorder = Recorder::new(config);
-    let Some((game, records)) = setup::run(config, &mut recorder) else {
+    let Some(setup) = setup::run(config, &mut recorder) else {
         return;
     };
-    let mut rules = Rules::new(config, game, records, recorder);
+    let mut rules = Rules::new(config, setup, recorder);
     let mut keys: Vec<(Hotkey, Step)> = Vec::new();
     log!("--- ready");
     if config.debug_keys {
@@ -98,7 +98,7 @@ fn check_hooks(module: &GameModule, when: &str) {
 struct Rules {
     game: Game,
     recorder: Recorder,
-    rewards: Rewards,
+    giver: Option<Giver>,
     unlock_all: bool,
     /// What a full wipe clears, if a death is to be one.
     records: Option<Records>,
@@ -115,16 +115,17 @@ struct Rules {
 }
 
 impl Rules {
-    fn new(config: &Config, game: Game, records: Option<Records>, recorder: Recorder) -> Self {
+    fn new(config: &Config, setup: Setup, recorder: Recorder) -> Self {
         /// Where these are on 1.09.1, in case other functions look the same.
         const EQUIP_AT: u64 = 0x46_E9F0;
         const REMOVE_ITEM_AT: u64 = 0x47_5150;
+        let Setup { game, giver, records } = setup;
         let functions = game.known(EQUIP, EQUIP_AT).zip(game.known(REMOVE_ITEM, REMOVE_ITEM_AT));
         let functions = functions.map(|(equip, remove)| StartFunctions { equip, remove });
         Self {
             game,
             recorder,
-            rewards: config.rewards,
+            giver,
             unlock_all: config.unlock_all,
             records,
             flags: None,
@@ -208,10 +209,7 @@ impl Rules {
         let Some(missions) = ledger().follow_wins(row, flags) else {
             return;
         };
-        log!(
-            "REWARD: mission {row} won, rewards to give: {missions} of {} part(s)",
-            self.rewards.parts_per_mission
-        );
+        log!("REWARD: mission {row} won, rewards to give: {missions}");
         // Not when it is played again.
         if row == FIRST_MISSION && self.game.is_first_playthrough() && !is_cleared(flags) {
             self.reset.first_visit();
@@ -292,8 +290,7 @@ impl Rules {
 
     /// Tells whether the first mission is played with the right AC.
     fn check_start(&self) {
-        let inventory = self.game.game_data_man().and_then(|g| Inventory::read(&Process, g));
-        match inventory.map(|i| has_frame(&i)) {
+        match self.game.inventory().map(|i| has_frame(&i)) {
             Some(true) => log!("START: the player has the JAILBREAK frame"),
             Some(false) => log!("ERROR: the first mission began without the JAILBREAK frame"),
             None => log!("START: the inventory cannot be read yet"),
@@ -363,13 +360,13 @@ impl Rules {
         if death::running() || !game_thread::is_available() {
             return;
         }
-        let Some((giver, data)) = self.game.giver(self.rewards).zip(self.game.game_data_man()) else {
+        let Some(giver) = self.giver else {
             return;
         };
-        if self.missed_swap(data) {
+        if self.missed_swap() {
             self.reset.first_visit();
         }
-        if self.reset.step(giver.award, data, game_thread::run) {
+        if self.reset.step(giver, game_thread::run) {
             return;
         }
         let unshown = ledger().take_unshown();
@@ -377,40 +374,23 @@ impl Rules {
             log!("CHEST: the results screen did not show {part}");
             popup::announce(part);
         }
-        let needle = self.needle_due(data);
-        if (ledger().is_empty() && !needle) || Inventory::read(&Process, data).is_none() {
-            return;
+        // The garage may have turned on the flag for this just before its menu opened.
+        let needs_needle = pool::needle_due(|flag| self.game.flag_is_on(flag));
+        if needs_needle || !ledger().is_empty() {
+            game_thread::run(Box::new(move || giver.settle(needs_needle)));
         }
-        // VE-60SNA takes the place of the first part.
-        let gifts = ledger().take(&self.rewards, needle);
-        game_thread::run(Box::new(move || {
-            if needle {
-                giver.give_needle();
-            }
-            for (why, parts) in gifts {
-                giver.give(why, parts);
-            }
-        }));
-    }
-
-    /// Whether the player needs VE-60SNA for the next mission and has none. Reads the flags anew, as the garage may
-    /// have turned one on just before its menu opened.
-    fn needle_due(&self, data: u64) -> bool {
-        pool::needle_due(|flag| self.game.flag_is_on(flag))
-            && Inventory::read(&Process, data)
-                .is_some_and(|i| pool::draw_needle(|p| i.items.contains_key(&p), 0).is_some())
     }
 
     /// Whether the weapons are still to be swapped after quitting between the first mission and the
     /// garage.
-    fn missed_swap(&self, data: u64) -> bool {
+    fn missed_swap(&self) -> bool {
         self.game.current_mission() == Some(GARAGE)
             && self.game.is_first_playthrough()
-            && Inventory::read(&Process, data).is_some_and(|i| is_kit(&i))
+            && self.game.inventory().is_some_and(|i| is_kit(&i))
     }
 
     fn award_part(&mut self) {
-        debug::award_part(&self.game, self.rewards);
+        debug::award_part(&self.game, self.giver);
     }
 
     fn win_mission(&mut self) {

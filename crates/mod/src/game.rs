@@ -1,16 +1,12 @@
 //! Where the running game keeps what the rules go by.
 
-use crate::award::Award;
-use crate::rewards::Giver;
 use crate::{death, detail};
-use ac6rl_core::config::Rewards;
 use ac6rl_core::flags::{self, Snapshot};
-#[cfg(feature = "diagnostics")]
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::params::Tables;
-use ac6rl_core::start::playthrough;
-use ac6rl_game::locate::{self, ADD_ITEM, ANNOUNCE_ITEM, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
+use ac6rl_core::start::{Parts, playthrough};
+use ac6rl_game::locate::{self, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
 use ac6rl_game::module::GameModule;
 use ac6rl_game::process::Process;
 use std::collections::BTreeMap;
@@ -22,6 +18,27 @@ const CURRENT_MISSION: u64 = 0x24;
 pub const PLAYTHROUGH: u64 = 0x170;
 const IN_GARAGE: u32 = 5011;
 const SORTIE_LOADING: u32 = 5084;
+
+/// Where the game keeps the pointer to `GameDataMan`, which leads to all that the player has.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerData(pub u64);
+
+impl PlayerData {
+    /// Address of `GameDataMan`.
+    pub fn address(self) -> Option<u64> {
+        Process.ptr(self.0)
+    }
+
+    pub fn inventory(self) -> Option<Inventory> {
+        Inventory::read(&Process, self.address()?)
+    }
+
+    /// The parts, in the inventory and on the AC.
+    pub fn parts(self) -> Result<Parts, String> {
+        let address = self.address().ok_or("the player's data is not there")?;
+        Parts::read(&Process, address).map_err(|e| e.to_string())
+    }
+}
 
 pub struct Game {
     pub module: GameModule,
@@ -72,13 +89,9 @@ impl Game {
 
     /// An object, by the first of these names that is known. Failing that, by a pattern.
     pub fn instance(&self, names: &[&str], site: Option<&str>) -> Option<u64> {
-        Process.ptr(self.pointer(names, site)?)
-    }
-
-    /// Address of the pointer to it.
-    fn pointer(&self, names: &[&str], site: Option<&str>) -> Option<u64> {
         let named = names.iter().find_map(|n| self.slot(n));
-        named.or_else(|| self.found.get(site?)?.targets.first().copied())
+        let slot = named.or_else(|| self.found.get(site?)?.targets.first().copied())?;
+        Process.ptr(slot)
     }
 
     pub fn event_flag_man(&self) -> Option<u64> {
@@ -98,7 +111,11 @@ impl Game {
         self.instance(&["GameDataMan"], Some(GAME_DATA_MAN))
     }
 
-    #[cfg(feature = "diagnostics")]
+    /// For what changes the player's data: only if the pattern leaves no doubt.
+    pub fn player_data(&self) -> Option<PlayerData> {
+        self.found.get(GAME_DATA_MAN).and_then(Found::unique).map(PlayerData)
+    }
+
     pub fn inventory(&self) -> Option<Inventory> {
         Inventory::read(&Process, self.game_data_man()?)
     }
@@ -140,16 +157,6 @@ impl Game {
         let found = self.found.get(name)?;
         let expected = found.targets.contains(&expected).then_some(expected);
         self.function(name).or(expected.filter(|f| self.module.is_code(*f)))
-    }
-
-    /// What gives parts.
-    pub fn giver(&self, rewards: Rewards) -> Option<Giver> {
-        let award = [ANNOUNCE_ITEM, ADD_ITEM].iter().find_map(|name| self.function(name))?;
-        Some(Giver {
-            award: Award(award),
-            game_data: self.pointer(&["GameDataMan"], Some(GAME_DATA_MAN))?,
-            rewards,
-        })
     }
 }
 

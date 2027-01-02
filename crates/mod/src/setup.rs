@@ -1,7 +1,6 @@
 //! Finds what the rules need in the game, and replaces the functions that go against them. All of this happens
 //! once, before the player can start a game.
 
-use crate::award::Award;
 use crate::diagnostics::Recorder;
 use crate::game::{Game, current_row};
 use crate::rewards::Giver;
@@ -16,9 +15,9 @@ use ac6rl_game::commands;
 use ac6rl_game::game_thread::{self, Window};
 use ac6rl_game::grants;
 use ac6rl_game::locate::{
-    self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GAME_DATA_MAN, GIVE_FIXED,
-    GIVE_LOGHUNT, GROW_LIST, LOGHUNT_GROW, LOGHUNT_STATE, MISSION_MENU, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP,
-    RUN_WINDOW, SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
+    self, ANNOUNCE_ITEM, CLEAR_PROGRESS, DLC_PARTS, EMPTY_CHEST, EVENT_FLAG_MAN, Found, GIVE_FIXED, GIVE_LOGHUNT,
+    GROW_LIST, LOGHUNT_GROW, LOGHUNT_STATE, MISSION_MENU, OPPONENT_LOOK, RESET_PLAYER, REWARD_POPUP, RUN_WINDOW,
+    SELECTED_OPPONENT, SHOW_OPPONENT, START_PHOTO,
 };
 use ac6rl_game::loghunt::Functions;
 use ac6rl_game::module::{GameModule, game_version};
@@ -51,8 +50,16 @@ pub fn garage_menu_opened() -> bool {
     GARAGE_MENU_OPENED.swap(false, Relaxed)
 }
 
-/// Returns the game, and what a full wipe takes if there is to be one. `None` if this is no game.
-pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Records>)> {
+/// What the rules work with.
+pub struct Setup {
+    pub game: Game,
+    pub giver: Option<Giver>,
+    /// What a full wipe clears, if a death is to be one.
+    pub records: Option<Records>,
+}
+
+/// `None` if this is no game.
+pub fn run(config: &Config, recorder: &mut Recorder) -> Option<Setup> {
     /// How long to wait for the game's window, and then until the game has set itself up.
     const WINDOW: Duration = Duration::from_secs(120);
     const DELAY: Duration = Duration::from_secs(5);
@@ -93,7 +100,10 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Rec
     let handler = block_fixed_parts(&game, recorder);
     let story = handler.and_then(|h| prepare_deaths(&game, h));
     recorder.deaths(handler, story);
-    replace_rewards(&game, config.rewards);
+    let giver = find_giver(&game, config.rewards);
+    if let Some(giver) = giver {
+        replace_rewards(&game, giver);
+    }
     follow_windows(&game, recorder);
     if config.unlock_all {
         open_arena_list(&game);
@@ -111,7 +121,7 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<(Game, Option<Rec
         None => log!("ERROR: the pause menu opens as usual, and so does the arena's failure menu"),
     }
     let records = config.wipe_ng_plus_progress.then(|| find_records(&game)).flatten();
-    Some((game, records))
+    Some(Setup { game, giver, records })
 }
 
 /// Makes new games start with the kit. The game gets its start ready before the title screen, a few
@@ -218,14 +228,14 @@ fn find_records(game: &Game) -> Option<Records> {
 /// Finds what ends a run. `handler` is the function that handles the state machines' commands.
 fn prepare_deaths(game: &Game, handler: u64) -> Option<Story> {
     let story = Story::find(&game.module, handler);
-    let game_data = game.found.get(GAME_DATA_MAN).and_then(Found::unique);
-    match story.and_then(|s| Ok((s, game_data.ok_or("the player's data was not found")?))) {
-        Ok((story, game_data)) => {
+    let player = game.player_data();
+    match story.and_then(|s| Ok((s, player.ok_or("the player's data was not found")?))) {
+        Ok((story, player)) => {
             detail!(
                 "deaths: a lost mission starts the story anew, with +{:#x}",
                 game.module.rva(story.restart)
             );
-            death::prepare(story, game_data);
+            death::prepare(story, player);
             Some(story)
         }
         Err(e) => {
@@ -297,18 +307,24 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
     });
 }
 
-/// Makes chests and Loghunt give random parts.
-fn replace_rewards(game: &Game, rewards: Rewards) {
-    let game_data = game.found.get(GAME_DATA_MAN).and_then(Found::unique);
-    let Some((award, game_data)) = game.function(ANNOUNCE_ITEM).zip(game_data) else {
-        log!("ERROR: chests and Loghunt are unchanged, what giving parts takes was not found with certainty");
-        return;
+/// Finds what giving parts takes.
+fn find_giver(game: &Game, rewards: Rewards) -> Option<Giver> {
+    let Some((add_item, player)) = game.function(ANNOUNCE_ITEM).zip(game.player_data()) else {
+        log!(
+            "ERROR: no parts are given or reset, and chests and Loghunt are unchanged: what giving parts takes was not \
+             found with certainty"
+        );
+        return None;
     };
-    let giver = Giver {
-        award: Award(award),
-        game_data,
+    Some(Giver {
+        add_item,
+        player,
         rewards,
-    };
+    })
+}
+
+/// Makes chests and Loghunt give random parts.
+fn replace_rewards(game: &Game, giver: Giver) {
     let chests = || {
         // SAFETY: the pattern identified exactly one place, inside the game's code.
         unsafe { giver.replace_chests(needed(game, EMPTY_CHEST)?) }

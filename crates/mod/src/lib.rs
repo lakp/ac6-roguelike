@@ -1,7 +1,6 @@
 //! The DLL me3 loads.
 #![cfg(windows)]
 
-mod award;
 mod death;
 mod debug;
 /// Records what the game does. The public build has an empty version of it, so that the rest works the same.

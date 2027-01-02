@@ -47,9 +47,9 @@ impl Lot {
         &self.entries[..ROOM.min(self.count as usize)]
     }
 
-    /// Replaces all parts of the lot with `parts` new ones. `draw` picks each, given those already
-    /// picked. `None` if there is no part to replace.
-    pub fn replace(&self, parts: u32, mut draw: impl FnMut(&[ItemId]) -> Option<ItemId>) -> Option<Replaced> {
+    /// Replaces all parts of the lot with `parts` new ones. `draw` picks each. `None` if there is
+    /// no part to replace.
+    pub fn replace(&self, parts: u32, mut draw: impl FnMut() -> Option<ItemId>) -> Option<Replaced> {
         let is_replaced = |e: &Entry| pool::is_replaced(ItemId(e.item));
         if self.count as usize > ROOM {
             return None;
@@ -58,7 +58,7 @@ impl Lot {
         let (removed, mut entries): (Vec<_>, Vec<_>) = self.entries().iter().partition(|e| is_replaced(e));
         let (mut added, mut left) = (Vec::new(), parts);
         while left > 0 && entries.len() < ROOM {
-            let Some(part) = draw(&added) else {
+            let Some(part) = draw() else {
                 left = 0;
                 break;
             };
@@ -96,8 +96,9 @@ mod tests {
     }
 
     /// Parts with rising numbers.
-    fn next(drawn: &[ItemId]) -> Option<ItemId> {
-        Some(ItemId(100 + drawn.len() as u32))
+    fn next() -> impl FnMut() -> Option<ItemId> {
+        let mut numbers = 100..;
+        move || numbers.next().map(ItemId)
     }
 
     #[test]
@@ -107,7 +108,7 @@ mod tests {
 
     #[test]
     fn replaces_only_the_part() {
-        let new = lot(&[LOG, NEBULA]).replace(1, next).unwrap();
+        let new = lot(&[LOG, NEBULA]).replace(1, next()).unwrap();
         assert_eq!(new.lot, lot(&[LOG, 100]));
         assert_eq!((new.removed, new.added), (vec![ItemId(NEBULA)], vec![ItemId(100)]));
         assert_eq!(new.left, 0);
@@ -116,25 +117,25 @@ mod tests {
     #[test]
     fn leaves_other_chests_alone() {
         for items in [&[][..], &[LOG]] {
-            assert_eq!(lot(items).replace(1, next), None);
+            assert_eq!(lot(items).replace(1, next()), None);
         }
         let mut broken = lot(&[NEBULA]);
         broken.count = 7;
-        assert_eq!(broken.replace(1, next), None);
+        assert_eq!(broken.replace(1, next()), None);
     }
 
     #[test]
     fn zero_empties_it() {
-        assert_eq!(lot(&[NEBULA]).replace(0, next).unwrap().lot, lot(&[]));
-        assert_eq!(lot(&[LOG, NEBULA]).replace(0, next).unwrap().lot, lot(&[LOG]));
+        assert_eq!(lot(&[NEBULA]).replace(0, next()).unwrap().lot, lot(&[]));
+        assert_eq!(lot(&[LOG, NEBULA]).replace(0, next()).unwrap().lot, lot(&[LOG]));
     }
 
     #[test]
     fn says_what_did_not_fit() {
-        let new = lot(&[LOG, NEBULA]).replace(8, next).unwrap();
+        let new = lot(&[LOG, NEBULA]).replace(8, next()).unwrap();
         assert_eq!(new.lot, lot(&[LOG, 100, 101, 102, 103, 104]));
         assert_eq!(new.left, 3);
-        let new = lot(&[NEBULA]).replace(8, |_| None).unwrap();
+        let new = lot(&[NEBULA]).replace(8, || None).unwrap();
         assert_eq!((new.lot, new.left), (lot(&[]), 0), "every part is owned");
     }
 }
