@@ -35,10 +35,14 @@ impl Flags {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 enum State {
+    #[default]
     Closed,
-    Asked { since: Instant, last: Option<Instant> },
+    Asked {
+        since: Instant,
+        last: Option<Instant>,
+    },
     Open(Instant),
 }
 
@@ -58,15 +62,10 @@ pub enum Step {
 }
 
 /// Follows photo mode from the press of the button until it closes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PhotoMode(State);
 
 impl PhotoMode {
-    #[allow(clippy::new_without_default)]
-    pub const fn new() -> Self {
-        Self(State::Closed)
-    }
-
     /// The pause button was pressed. Returns whether photo mode is to open, and `update` is to be called from now on.
     pub fn press(&mut self, now: Instant) -> bool {
         if !matches!(self.0, State::Closed) {
@@ -134,7 +133,7 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let ms = Duration::from_millis;
-        let mut photo = PhotoMode::new();
+        let mut photo = PhotoMode::default();
         assert!(photo.press(at(0)));
         assert_eq!(photo.update(false, at(0)), Step::Ask);
         assert_eq!(photo.update(false, at(16)), Step::Wait);
@@ -150,7 +149,7 @@ mod tests {
     #[test]
     fn gives_up_if_the_game_does_not_open_it() {
         let start = Instant::now();
-        let mut photo = PhotoMode::new();
+        let mut photo = PhotoMode::default();
         assert!(photo.press(start));
         assert_eq!(photo.update(false, start), Step::Ask);
         let late = start + Duration::from_secs(1);

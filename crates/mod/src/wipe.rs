@@ -2,7 +2,6 @@
 
 use crate::game::{self, EventFlags, Game, PlayerData};
 use crate::log;
-use crate::rewards::ledger;
 use ac6rl_core::tuning::Tuning;
 use ac6rl_core::watch::ranges;
 use ac6rl_core::wipe::{chests, progress};
@@ -60,7 +59,6 @@ impl Wipe {
                 log!("WIPE: {line}");
             }
         }));
-        ledger().wiped();
     }
 }
 

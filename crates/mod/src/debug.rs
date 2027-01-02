@@ -14,7 +14,7 @@ use ac6rl_game::process::Process;
 use std::time::{Duration, Instant};
 
 /// F1: adds a random part the player does not own. The popup for it shows in the garage.
-pub fn award_part(game: &Game, giver: Option<Giver>) {
+pub fn award_part(game: &Game, giver: Option<&Giver>) {
     let Some((giver, flags)) = giver.zip(game.flags()) else {
         log!("F1: ignored, the game is not ready or what giving parts takes was not found");
         return;
@@ -23,6 +23,7 @@ pub fn award_part(game: &Game, giver: Option<Giver>) {
         log!("F1: ignored, only works in the garage and during missions");
         return;
     }
+    let giver = giver.clone();
     if !game_thread::run(Box::new(move || giver.give("F1", 1))) {
         log!("F1: ignored, the game's thread cannot be used");
     }

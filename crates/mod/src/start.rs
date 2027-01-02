@@ -117,7 +117,7 @@ impl Reset {
 
     /// Does the next step if there is one, with `run`, which has to run it on the game's thread. Only
     /// while the player is in the garage. Returns whether other parts have to wait.
-    pub fn step(&self, giver: Giver, run: impl FnOnce(Job) -> bool) -> bool {
+    pub fn step(&self, giver: &Giver, run: impl FnOnce(Job) -> bool) -> bool {
         /// Lets the game finish with the AC before the parts disappear.
         const PAUSE: Duration = Duration::from_millis(500);
         let mut stage = self.stage();
@@ -129,12 +129,12 @@ impl Reset {
         *stage = Stage::Running(step);
         // The tests run the job right here, and it changes the stage.
         drop(stage);
-        let reset = self.clone();
+        let (reset, giver) = (self.clone(), giver.clone());
         run(Box::new(move || {
             // Not if the player has left since, or if it is to start over.
             let wanted = || *reset.stage() == Stage::Running(step);
             if wanted() {
-                let next = reset.run(step, giver);
+                let next = reset.run(step, &giver);
                 let next = next.map_or(Stage::Done, |s| Stage::Next(s, Some(Instant::now())));
                 let mut stage = reset.stage();
                 if *stage == Stage::Running(step) {
@@ -146,7 +146,7 @@ impl Reset {
     }
 
     /// Returns the step that follows.
-    fn run(&self, step: Step, giver: Giver) -> Option<Step> {
+    fn run(&self, step: Step, giver: &Giver) -> Option<Step> {
         // The random weapon comes in any case.
         let Some((functions, all)) = self.read(giver.player) else {
             giver.give_weapon();
@@ -330,7 +330,7 @@ mod tests {
     }
 
     /// Runs all steps, with the breaks between them.
-    fn run(reset: &Reset, giver: Giver) {
+    fn run(reset: &Reset, giver: &Giver) {
         for step in 0..3 {
             let (before, slots) = (player().items(), player().slots());
             assert!(reset.step(giver, now), "step {step}");
@@ -372,10 +372,12 @@ mod tests {
         *PLAYER.lock().unwrap() = manager[1];
         type Equip = unsafe extern "system" fn(u64, u32, *const (u64, i32, i32), i32, i32) -> u64;
         let address = manager.as_ptr() as u64;
-        let giver = Giver {
+        let giver = &Giver {
             add_item: add as unsafe extern "system" fn(*const u32, i32) -> bool as *const () as u64,
             player: PlayerData(&raw const address as u64),
+            flags: None,
             rewards: Ini::read("").config.rewards,
+            ledger: Arc::default(),
         };
         let reset = Reset::new(Some(Functions {
             equip: equip as Equip as *const () as u64,
@@ -442,10 +444,12 @@ mod tests {
             true
         };
         // Nothing is at these addresses, so that a job that runs only changes the stage.
-        let giver = Giver {
+        let giver = &Giver {
             add_item: 0,
             player: PlayerData(0),
+            flags: None,
             rewards: Ini::read("").config.rewards,
+            ledger: Arc::default(),
         };
         let step = |reset: &Reset| reset.step(giver, later);
         let run_jobs = || jobs.lock().unwrap().drain(..).for_each(|job| job());

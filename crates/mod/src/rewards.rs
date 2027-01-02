@@ -6,8 +6,8 @@ use crate::{detail, log};
 use ac6rl_core::config::Rewards;
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
-use ac6rl_core::ledger::{Ledger, gifts_for};
-use ac6rl_core::loghunt::{Reached, Sources};
+use ac6rl_core::ledger::{Gift, Ledger, gifts_for};
+use ac6rl_core::loghunt::Reached;
 use ac6rl_core::pool;
 use ac6rl_core::sync::lock;
 use ac6rl_game::chest::{self, After};
@@ -15,16 +15,11 @@ use ac6rl_game::grants;
 use ac6rl_game::loghunt::{self, Changes, Functions};
 use ac6rl_game::popup;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
-/// The chest and Loghunt functions of the game work with it too, on the game's thread.
-static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
-
-/// What the player has still to get. Must not be held while the game's own functions run.
-pub fn ledger() -> MutexGuard<'static, Ledger> {
-    lock(&LEDGER)
-}
+/// What the player has still to get. The rules, and the chest and Loghunt functions of the game, all work with it. Must
+/// not be locked while the game's own functions run.
+pub type SharedLedger = Arc<Mutex<Ledger>>;
 
 /// A random number.
 fn random() -> u64 {
@@ -33,42 +28,51 @@ fn random() -> u64 {
 }
 
 /// Gives parts. Only on the game's thread, and while the player is in the garage or in a mission.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Giver {
     /// Address of the game's function that adds an item.
     pub add_item: u64,
     pub player: PlayerData,
+    /// They tell which mission is next, if they were found.
+    pub flags: Option<EventFlags>,
     pub rewards: Rewards,
+    pub ledger: SharedLedger,
 }
 
 impl Giver {
-    /// Gives what the player has earned, for one mission at a time. If the next mission is the one that `needs_needle`
-    /// and the player has no VE-60SNA, one takes the place of the first part. It all waits while the inventory cannot be
-    /// read.
-    pub fn settle(&self, needs_needle: bool) {
+    /// Whether there is anything to give.
+    pub fn owes(&self) -> bool {
+        // Without the inventory, the player may own it.
+        let owned = |part| self.player.inventory().is_none_or(|i| i.items.contains_key(&part));
+        !lock(&self.ledger).is_empty() || self.needle(owned).is_some()
+    }
+
+    /// Gives what the player has earned, for one mission at a time, with popups in the garage. It all waits while the
+    /// inventory cannot be read.
+    pub fn settle(&self) {
         let Some(mut inventory) = self.player.inventory() else {
             return;
         };
-        let needle = pool::draw_needle(|p| inventory.items.contains_key(&p), random()).filter(|_| needs_needle);
-        let gifts = ledger().take(&self.rewards, needle.is_some());
-        if let Some(part) = needle {
-            inventory.items.insert(part, 1);
-            self.add("REWARD before the Ice Worm", part);
+        let needle = self.needle(|part| inventory.items.contains_key(&part));
+        let gifts = lock(&self.ledger).take(&self.rewards, needle);
+        for part in self.add_gifts(&mut inventory, gifts) {
             popup::announce(part);
         }
-        for (why, parts) in gifts {
-            self.add_random(&mut inventory, why, parts)
-                .into_iter()
-                .for_each(popup::announce);
-        }
+    }
+
+    /// The VE-60SNA for the next mission, if the player needs one.
+    fn needle(&self, owned: impl Fn(ItemId) -> bool) -> Option<ItemId> {
+        let is_on = |flag| self.flags.and_then(|f| f.is_on(flag)) == Some(true);
+        pool::needle(is_on, owned, random())
     }
 
     /// Gives this many random parts, with popups in the garage. `why` is for the log.
     pub fn give(&self, why: &str, parts: u32) {
-        if let Some(mut inventory) = self.inventory(why) {
-            self.add_random(&mut inventory, why, parts)
-                .into_iter()
-                .for_each(popup::announce);
+        let Some(mut inventory) = self.inventory(why) else {
+            return;
+        };
+        for part in self.add_random(&mut inventory, why, parts) {
+            popup::announce(part);
         }
     }
 
@@ -90,6 +94,22 @@ impl Giver {
         log!("{why}: adding {part}");
         // SAFETY: the pattern identified the function, and the player is where it works.
         unsafe { grants::give(self.add_item, part) };
+    }
+
+    /// Adds all of this without popups, and returns the parts.
+    fn add_gifts(&self, inventory: &mut Inventory, gifts: Vec<Gift>) -> Vec<ItemId> {
+        let mut added = Vec::new();
+        for gift in gifts {
+            match gift {
+                Gift::Part(why, part) => {
+                    inventory.items.insert(part, 1);
+                    self.add(why, part);
+                    added.push(part);
+                }
+                Gift::Random(why, parts) => added.extend(self.add_random(inventory, why, parts)),
+            }
+        }
+        added
     }
 
     /// Adds random parts without popups, and returns them. Stops when the player owns every part.
@@ -136,10 +156,11 @@ impl Giver {
             for part in &new.added {
                 log!("CHEST: gives {part} instead");
             }
-            ledger().opened_chest(&new.added);
+            lock(&self.ledger).opened_chest(&new.added);
+            let giver = self.clone();
             let after: After = Box::new(move || {
                 if new.left > 0 {
-                    self.give("CHEST", new.left);
+                    giver.give("CHEST", new.left);
                 }
             });
             Some((new.lot, after))
@@ -150,13 +171,15 @@ impl Giver {
 
     /// # Safety
     /// The addresses must be those of the functions that `Functions` describes.
-    pub unsafe fn replace_loghunt(self, functions: Functions, flags: EventFlags) -> Result<(), String> {
+    pub unsafe fn replace_loghunt(self, functions: Functions) -> Result<(), String> {
+        let flags = self.flags.ok_or("the event flags were not found with certainty")?;
+        let ledger = Arc::clone(&self.ledger);
         let give = move |reached: &[Reached]| {
             // What is not given here comes in the garage.
             let Some(mut inventory) = self.inventory("LOGHUNT") else {
                 return Vec::new();
             };
-            let due = ledger().during_results(reached, |flag| flags.is_on(flag));
+            let due = lock(&self.ledger).during_results(reached, |flag| flags.is_on(flag));
             let names: Vec<_> = reached.iter().map(|r| r.part.to_string()).collect();
             detail!(
                 "LOGHUNT results: {} reward(s) due, reached: [{}]",
@@ -167,10 +190,7 @@ impl Giver {
                 log!("LOGHUNT {part} BLOCKED, due for {reward}");
             }
             let due: Vec<_> = due.into_iter().map(|d| d.0).collect();
-            let gifts = gifts_for(&self.rewards, &due).into_iter();
-            gifts
-                .flat_map(|(why, parts)| self.add_random(&mut inventory, why, parts))
-                .collect()
+            self.add_gifts(&mut inventory, gifts_for(&self.rewards, &due))
         };
         let unlisted = |parts: &[ItemId]| {
             for part in parts {
@@ -185,18 +205,8 @@ impl Giver {
         };
         // SAFETY: the caller vouches for the addresses.
         unsafe { loghunt::replace(functions, changes) }?;
-        LOGHUNT_REPLACED.store(true, Relaxed);
+        lock(&ledger).replace_loghunt();
         Ok(())
-    }
-}
-
-static LOGHUNT_REPLACED: AtomicBool = AtomicBool::new(false);
-
-/// Has to be called once the game has loaded its tables. Without this, or if the game gives these rewards itself, none
-/// is ever owed.
-pub fn set_sources(sources: Sources) {
-    if LOGHUNT_REPLACED.load(Relaxed) {
-        ledger().set_sources(sources);
     }
 }
 
@@ -212,10 +222,12 @@ mod tests {
         let giver = Giver {
             add_item: 0,
             player: PlayerData(0),
+            flags: None,
             rewards: Ini::read("").config.rewards,
+            ledger: SharedLedger::default(),
         };
-        assert_eq!(ledger().follow_wins(4030, &Snapshot::of(&[WON])), Some(1));
-        giver.settle(false);
-        assert!(!ledger().is_empty());
+        assert_eq!(lock(&giver.ledger).follow_wins(4030, &Snapshot::of(&[WON])), Some(1));
+        giver.settle();
+        assert!(giver.owes());
     }
 }

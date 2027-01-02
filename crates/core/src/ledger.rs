@@ -7,8 +7,19 @@ use crate::loghunt::{Given, Reached, Reward, Sources};
 use crate::mission::FIRST_MISSION;
 use crate::mission::Wins;
 
-/// A number of random parts, with a name for what they are given for.
-pub type Gift = (&'static str, u32);
+/// Something to give, with a name for what it is given for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gift {
+    Part(&'static str, ItemId),
+    /// A number of random parts, at least one.
+    Random(&'static str, u32),
+}
+
+impl Gift {
+    fn random(why: &'static str, parts: u32) -> Option<Self> {
+        (parts > 0).then_some(Self::Random(why, parts))
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Ledger {
@@ -21,6 +32,7 @@ pub struct Ledger {
     unshown: Vec<ItemId>,
     given: Given,
     sources: Sources,
+    replaces_loghunt: bool,
     /// Whether a full wipe was done and no mission has begun since.
     wiped: bool,
 }
@@ -35,21 +47,16 @@ pub enum Due {
 }
 
 impl Ledger {
-    pub const fn new() -> Self {
-        Self {
-            wins: Wins::new(),
-            missions: 0,
-            owed: Vec::new(),
-            unshown: Vec::new(),
-            given: Given::new(),
-            sources: Sources::none(),
-            wiped: false,
-        }
+    /// From now on, the mod gives the Loghunt and arena rewards. As long as the game does, none is ever owed.
+    pub fn replace_loghunt(&mut self) {
+        self.replaces_loghunt = true;
     }
 
     /// Says what Loghunt and arena rewards are given for. Before that, each part counts as a reward of its own.
     pub fn set_sources(&mut self, sources: Sources) {
-        self.sources = sources;
+        if self.replaces_loghunt {
+            self.sources = sources;
+        }
     }
 
     /// Notes a mission that was won. Each earns a reward, except the first: after that one the player gets a random
@@ -109,14 +116,18 @@ impl Ledger {
         self.missions == 0 && self.owed.is_empty()
     }
 
-    /// What to give now: what is owed, and the reward for one mission. If that mission's first part is `replaced` by a
-    /// certain one, there is one random part less.
-    pub fn take(&mut self, settings: &Rewards, replaced: bool) -> Vec<Gift> {
-        let mut gifts = gifts_for(settings, &std::mem::take(&mut self.owed));
+    /// What to give now: what is owed, and the reward for one mission. If the player needs a `needle`, it comes in any
+    /// case, and takes the place of the mission's first part.
+    pub fn take(&mut self, settings: &Rewards, needle: Option<ItemId>) -> Vec<Gift> {
+        let mut gifts: Vec<_> = needle
+            .map(|n| Gift::Part("REWARD before the Ice Worm", n))
+            .into_iter()
+            .collect();
+        gifts.extend(gifts_for(settings, &std::mem::take(&mut self.owed)));
         if self.missions > 0 {
             self.missions -= 1;
-            let parts = settings.parts_per_mission.saturating_sub(u32::from(replaced));
-            gifts.push(("REWARD", parts));
+            let parts = settings.parts_per_mission.saturating_sub(u32::from(needle.is_some()));
+            gifts.extend(Gift::random("REWARD", parts));
         }
         gifts
     }
@@ -148,12 +159,11 @@ pub fn gifts_for(settings: &Rewards, rewards: &[Reward]) -> Vec<Gift> {
         let of_kind = rewards.iter().filter(|r| matches!(r, Reward::Arena(_)) == arena);
         each.saturating_mul(u32::try_from(of_kind.count()).unwrap_or(u32::MAX))
     };
-    let mut kinds = vec![
-        ("LOGHUNT", parts(settings.parts_per_loghunt_reward, false)),
-        ("ARENA", parts(settings.parts_per_arena_reward, true)),
+    let kinds = [
+        Gift::random("LOGHUNT", parts(settings.parts_per_loghunt_reward, false)),
+        Gift::random("ARENA", parts(settings.parts_per_arena_reward, true)),
     ];
-    kinds.retain(|k| k.1 > 0);
-    kinds
+    kinds.into_iter().flatten().collect()
 }
 
 #[cfg(test)]
@@ -164,6 +174,7 @@ mod tests {
 
     const WON: [u32; 2] = [2_106_405_403, 2_108_605_403];
     const ALPHA: ItemId = ItemId(65_050_000);
+    const NEEDLE: ItemId = ItemId(30_270_000);
     const ONE_EACH: Rewards = Rewards {
         parts_per_mission: 1,
         parts_per_chest: 1,
@@ -177,7 +188,8 @@ mod tests {
 
     /// A ledger in which beating arena opponent 128 gives a part. Its flag is 6447.
     fn ledger() -> Ledger {
-        let mut ledger = Ledger::new();
+        let mut ledger = Ledger::default();
+        ledger.replace_loghunt();
         let beaten = Unlock {
             kind: 3,
             reference: 128,
@@ -205,7 +217,7 @@ mod tests {
     }
 
     fn holds_nothing(ledger: &mut Ledger) -> bool {
-        ledger.is_empty() && ledger.take(&ONE_EACH, false).is_empty() && ledger.take_unshown().is_empty()
+        ledger.is_empty() && ledger.take(&ONE_EACH, None).is_empty() && ledger.take_unshown().is_empty()
     }
 
     #[test]
@@ -220,13 +232,41 @@ mod tests {
         assert_eq!(win(&mut ledger, 4030, WON[0]), None, "same win");
         assert_eq!(win(&mut ledger, 4200, WON[1]), Some(2), "no garage in between");
         assert_eq!(
-            ledger.take(&settings, true),
-            [("REWARD", 1)],
+            ledger.take(&settings, Some(NEEDLE)),
+            [
+                Gift::Part("REWARD before the Ice Worm", NEEDLE),
+                Gift::Random("REWARD", 1)
+            ],
             "VE-60SNA takes the place of one"
         );
         assert!(!ledger.is_empty());
-        assert_eq!(ledger.take(&settings, false), [("REWARD", 2)]);
+        assert_eq!(ledger.take(&settings, None), [Gift::Random("REWARD", 2)]);
         assert!(holds_nothing(&mut ledger));
+    }
+
+    #[test]
+    fn a_needle_does_not_wait_for_a_mission() {
+        let needle = [Gift::Part("REWARD before the Ice Worm", NEEDLE)];
+        assert_eq!(ledger().take(&ONE_EACH, Some(NEEDLE)), needle);
+        let mut ledger = full();
+        let none = Rewards {
+            parts_per_mission: 0,
+            parts_per_arena_reward: 0,
+            ..ONE_EACH
+        };
+        assert_eq!(ledger.take(&none, Some(NEEDLE)), needle, "nor for the settings");
+        assert!(ledger.is_empty());
+    }
+
+    #[test]
+    fn what_the_game_gives_is_never_owed() {
+        let mut ledger = Ledger::default();
+        let beaten = Unlock {
+            kind: 3,
+            reference: 128,
+        };
+        ledger.set_sources(Sources::new(&[(ALPHA.row(), beaten)]));
+        assert_eq!(beat_opponent(&mut ledger), Due::Owed(vec![]));
     }
 
     #[test]
@@ -241,7 +281,7 @@ mod tests {
         let mut ledger = ledger();
         assert_eq!(beat_opponent(&mut ledger), Due::Owed(vec![Reward::Arena(128)]));
         assert_eq!(beat_opponent(&mut ledger), Due::Owed(vec![]), "only once");
-        assert_eq!(ledger.take(&ONE_EACH, false), [("ARENA", 1)]);
+        assert_eq!(ledger.take(&ONE_EACH, None), [Gift::Random("ARENA", 1)]);
         assert!(holds_nothing(&mut ledger));
 
         ledger.opened_chest(&[ALPHA]);
@@ -306,8 +346,11 @@ mod tests {
             ..ONE_EACH
         };
         let rewards = [Reward::Rank(1), Reward::Arena(128), Reward::Part(ItemId(1))];
-        assert_eq!(gifts_for(&settings, &rewards), [("LOGHUNT", 4), ("ARENA", 3)]);
-        assert_eq!(gifts_for(&settings, &rewards[1..2]), [("ARENA", 3)]);
+        assert_eq!(
+            gifts_for(&settings, &rewards),
+            [Gift::Random("LOGHUNT", 4), Gift::Random("ARENA", 3)]
+        );
+        assert_eq!(gifts_for(&settings, &rewards[1..2]), [Gift::Random("ARENA", 3)]);
         assert_eq!(gifts_for(&settings, &[]), []);
         let none = Rewards {
             parts_per_arena_reward: 0,

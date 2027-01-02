@@ -145,7 +145,8 @@ DATA GameDataMan+0x40: 0 -> 1
 "VE-60SNA (R)" (0x01cde230) x1 from +
 AddFromChest hook: installed
 Checks { intact: 1, disabled: 0 }
-fixed parts are blocked, in the table at +
+fixed parts are blocked
+the table for commands has its entry at +
 DlcParts hook: installed
 RunWindow hook: installed
 WINDOW 01_GarageTopMenu opened
@@ -157,7 +158,8 @@ LOGHUNT results: 0 reward(s) due, reached: [Weapon 10150200
 COMMAND 250 [1, 50900000, 1]
 COMMAND 251 [
 COMMAND 225 [1, 0, 1]
-deaths: a lost mission starts the story anew, with +
+deaths: a lost mission starts the story anew
+the story starts anew with +
 RequestMenu hook: skipped
 CALL AddItemAnnounced 
 CALL NewInventoryEntry x7 from +

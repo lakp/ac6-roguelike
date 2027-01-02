@@ -1,25 +1,26 @@
 //! The rules: when the player gets parts, and when they lose them.
 
+use crate::death::Deaths;
 use crate::debug::{self, WeakEnemies, Winner};
 use crate::diagnostics::Recorder;
 use crate::dismiss::Dismisser;
 use crate::game::{self, Game, current_mission};
-use crate::rewards::{self, Giver, ledger};
+use crate::log;
+use crate::rewards::{Giver, SharedLedger};
 use crate::setup::{self, Setup};
 use crate::start::{self, Reset};
 use crate::wipe::Wipe;
-use crate::{death, log};
 use ac6rl_core::config::Config;
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::garage::Garage;
-use ac6rl_core::ledger::Due;
+use ac6rl_core::ledger::{Due, Ledger};
 use ac6rl_core::loghunt::Sources;
 use ac6rl_core::menus;
 use ac6rl_core::mission::{self, FIRST_MISSION, Place};
 use ac6rl_core::params::Tables;
-use ac6rl_core::pool;
 use ac6rl_core::reset::Endings;
 use ac6rl_core::start::{has_frame, is_kit};
+use ac6rl_core::sync::lock;
 use ac6rl_game::game_thread;
 use ac6rl_game::hook;
 use ac6rl_game::locate::{EQUIP, REMOVE_ITEM};
@@ -31,6 +32,8 @@ use ac6rl_game::replay;
 use ac6rl_game::start::Functions as StartFunctions;
 use ac6rl_game::window::Hotkey;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_F2, VK_F3, VK_F4, VK_F9};
 
@@ -44,6 +47,7 @@ pub fn run(config: &Config) {
     let Some(setup) = setup::run(config, &mut recorder) else {
         return;
     };
+    let garage_menu_opened = Arc::clone(&setup.garage_menu_opened);
     let mut rules = Rules::new(config, setup, recorder);
     let mut keys: Vec<(Hotkey, Step)> = Vec::new();
     log!("--- ready");
@@ -68,7 +72,7 @@ pub fn run(config: &Config) {
         std::thread::sleep(INPUT_INTERVAL);
         dismisser.step();
         run(Rules::poll_restart);
-        if setup::garage_menu_opened() {
+        if garage_menu_opened.swap(false, Relaxed) {
             run(Rules::enter_garage);
         }
         if Instant::now() >= next_poll {
@@ -99,6 +103,8 @@ struct Rules {
     game: Game,
     recorder: Recorder,
     giver: Option<Giver>,
+    ledger: SharedLedger,
+    deaths: Arc<Deaths>,
     unlock_all: bool,
     /// What a full wipe clears, if a death is to be one.
     records: Option<Records>,
@@ -116,13 +122,22 @@ struct Rules {
 
 impl Rules {
     fn new(config: &Config, setup: Setup, recorder: Recorder) -> Self {
-        let Setup { game, giver, records } = setup;
+        let Setup {
+            game,
+            giver,
+            ledger,
+            deaths,
+            records,
+            ..
+        } = setup;
         let functions = game.function(EQUIP).ok().zip(game.function(REMOVE_ITEM).ok());
         let functions = functions.map(|(equip, remove)| StartFunctions { equip, remove });
         Self {
             game,
             recorder,
             giver,
+            ledger,
+            deaths,
             unlock_all: config.unlock_all,
             records,
             flags: None,
@@ -137,15 +152,19 @@ impl Rules {
         }
     }
 
+    fn ledger(&self) -> MutexGuard<'_, Ledger> {
+        lock(&self.ledger)
+    }
+
     fn poll(&mut self) {
         let flags = self.game.flags();
         self.recorder.poll(&self.game, flags.as_ref());
         if let Some(flags) = flags {
             self.follow_flags(flags);
         }
-        if self.game.at_title() && !death::running() {
+        if self.game.at_title() && !self.deaths.running() {
             // What another save gave does not matter any more.
-            ledger().forget_save();
+            self.ledger().forget_save();
             self.reset.forget_save();
         }
         self.poll_wins();
@@ -162,10 +181,10 @@ impl Rules {
             self.winner.step(event_flags, &now);
         }
         if mission::results(&now) && !self.flags.as_ref().is_some_and(mission::results) {
-            ledger().results_shown();
+            self.ledger().results_shown();
         }
         if let Some(old) = &self.flags {
-            let due = ledger().without_results(old, &now);
+            let due = self.ledger().without_results(old, &now);
             match due {
                 Due::Owed(rewards) => {
                     for reward in rewards {
@@ -186,7 +205,7 @@ impl Rules {
     fn read_tables(&mut self) -> Option<()> {
         let tables = game::tables()?;
         match Sources::conditions(&Process, &tables) {
-            Some(conditions) => rewards::set_sources(Sources::new(&conditions)),
+            Some(conditions) => self.ledger().set_sources(Sources::new(&conditions)),
             None => log!("ERROR: the conditions for Loghunt and arena rewards were not found, they may come twice"),
         }
         self.change_menus(&tables);
@@ -198,7 +217,7 @@ impl Rules {
         let Some((row, flags)) = current_mission().zip(self.flags.as_ref()) else {
             return;
         };
-        let Some(missions) = ledger().follow_wins(row, flags) else {
+        let Some(missions) = self.ledger().follow_wins(row, flags) else {
             return;
         };
         log!("REWARD: mission {row} won, rewards to give: {missions}");
@@ -219,21 +238,21 @@ impl Rules {
 
     /// Has the parts reset on the next visit to the garage. The last mission's own rewards would not survive it.
     fn reset_soon(&self) {
-        ledger().drop_pending();
+        self.ledger().drop_pending();
         self.reset.request();
         log!("RESET: the parts go back to the starter kit in the garage");
     }
 
     /// Follows the story's new start, and puts back the count of playthroughs. Runs often.
     fn poll_restart(&mut self) {
-        self.recorder.follow(&self.game);
-        if !death::running() {
+        self.recorder.follow(&self.game, self.deaths.running());
+        if !self.deaths.running() {
             return;
         }
         let Some((row, count)) = current_mission().zip(self.game.playthrough()) else {
             return;
         };
-        let Some(old) = death::update(row, count) else {
+        let Some(old) = self.deaths.update(row, count) else {
             return;
         };
         // Everything it takes is there, or the wipe does not begin.
@@ -247,6 +266,7 @@ impl Rules {
             log!("DEATH: the story has begun again, playthrough count {old} -> {count} -> {new}");
             if let Some(wipe) = wipe {
                 wipe.apply();
+                self.ledger().wiped();
             }
         } else {
             log!("ERROR: the playthrough count stays at {count}, and only the parts are reset");
@@ -261,7 +281,7 @@ impl Rules {
         };
         self.mission = Some(now);
         if Place::of(now) != Place::Garage {
-            ledger().left_garage();
+            self.ledger().left_garage();
         }
         check_hooks(&self.game.module, &format!("when row {now} began"));
         if now == FIRST_MISSION {
@@ -308,8 +328,8 @@ impl Rules {
         self.garage.menu_opened(Instant::now());
         popup::allow(true);
         // If the player should have got here by a new start and did not, one from here may still work.
-        if death::running() {
-            death::retry_soon();
+        if self.deaths.running() {
+            self.deaths.retry_soon();
         }
         self.recorder.arrived(&self.game);
         self.give_reward();
@@ -338,10 +358,10 @@ impl Rules {
     /// Resets the parts if that is due, and then hands out what the player has earned.
     fn give_reward(&mut self) {
         // Everything waits until the story has begun anew. Parts are only given on the game's thread.
-        if death::running() || !game_thread::is_available() {
+        if self.deaths.running() || !game_thread::is_available() {
             return;
         }
-        let Some(giver) = self.giver else {
+        let Some(giver) = &self.giver else {
             return;
         };
         if current_mission().map(Place::of) == Some(Place::Garage) && self.has_start() {
@@ -350,16 +370,14 @@ impl Rules {
         if self.reset.step(giver, game_thread::run) {
             return;
         }
-        let unshown = ledger().take_unshown();
+        let unshown = self.ledger().take_unshown();
         for part in unshown {
             log!("CHEST: the results screen did not show {part}");
             popup::announce(part);
         }
-        // The garage may have turned on the flag for this just before its menu opened.
-        let event_flags = self.game.event_flags();
-        let needs_needle = pool::needle_due(|flag| event_flags.and_then(|f| f.is_on(flag)) == Some(true));
-        if needs_needle || !ledger().is_empty() {
-            game_thread::run(Box::new(move || giver.settle(needs_needle)));
+        if giver.owes() {
+            let giver = giver.clone();
+            game_thread::run(Box::new(move || giver.settle()));
         }
     }
 
@@ -376,7 +394,7 @@ impl Rules {
             log!("F1: ignored, only works once the garage has swapped the starting weapons");
             return;
         }
-        debug::award_part(&self.game, self.giver);
+        debug::award_part(&self.game, self.giver.as_ref());
     }
 
     fn win_mission(&mut self) {

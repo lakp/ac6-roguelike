@@ -30,7 +30,7 @@ impl Recorder {
     pub fn windows(&self, _: &GameModule) -> impl Fn(&str, u64, u64, u64) + Send + Sync + use<> {
         |_, _, _, _| {}
     }
-    pub fn follow(&mut self, _: &Game) {}
+    pub fn follow(&mut self, _: &Game, _restarting: bool) {}
     pub fn arrived(&mut self, _: &Game) {}
     pub fn poll(&mut self, _: &Game, _flags: Option<&Snapshot>) {}
     pub fn marker(&mut self, _: &Game) {}

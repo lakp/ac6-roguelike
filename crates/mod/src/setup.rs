@@ -1,10 +1,12 @@
 //! Finds what the rules need in the game, and replaces the functions that go against them. All of this happens
 //! once, before the player can start a game.
 
+use crate::death::Deaths;
 use crate::diagnostics::Recorder;
 use crate::game::{Game, current_mission};
-use crate::rewards::Giver;
-use crate::{death, detail, log, photo, start};
+use crate::photo::Photo;
+use crate::rewards::{Giver, SharedLedger};
+use crate::{detail, log, start};
 use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::memory::Memory;
 use ac6rl_core::mission::Place;
@@ -31,7 +33,7 @@ use ac6rl_game::replay;
 use ac6rl_game::story::{self, Story};
 use ac6rl_game::trace;
 use ac6rl_game::window;
-use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,20 +46,31 @@ const GARAGE_MENU: &str = "01_GarageTopMenu";
 const MAIN_MENU: &str = "01_MainMenu";
 /// The one with the results of a mission. It adds the COAM earned.
 const RESULTS: &str = "02_MissionResult";
-/// Set when the garage's window opens.
-static GARAGE_MENU_OPENED: AtomicBool = AtomicBool::new(false);
-
-/// Whether the garage's menu has opened since the last call.
-pub fn garage_menu_opened() -> bool {
-    GARAGE_MENU_OPENED.swap(false, Relaxed)
-}
 
 /// What the rules work with.
 pub struct Setup {
     pub game: Game,
     pub giver: Option<Giver>,
+    pub ledger: SharedLedger,
+    pub deaths: Arc<Deaths>,
+    /// Set each time the garage's menu opens.
+    pub garage_menu_opened: Arc<AtomicBool>,
     /// What a full wipe clears, if a death is to be one.
     pub records: Option<Records>,
+}
+
+/// Logs how it went: what was `done`, for developers, or how the game plays `without` it, and why.
+fn report<T>(done: impl Display, without: &str, result: Result<T, String>) -> Option<T> {
+    match result {
+        Ok(found) => {
+            detail!("{done}");
+            Some(found)
+        }
+        Err(e) => {
+            log!("ERROR: {without}, {e}");
+            None
+        }
+    }
 }
 
 /// `None` if this is no game.
@@ -83,7 +96,16 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<Setup> {
     while !window::exists() && start.elapsed() < WINDOW {
         std::thread::sleep(Duration::from_millis(250));
     }
-    let reset = replace_start(&module, recorder, DELAY);
+    // The game gets its start ready before the title screen, a few seconds after its window opens, so this cannot wait
+    // for the rest.
+    let start = Instant::now();
+    let reset = find_reset(&module, DELAY);
+    report(
+        format_args!("{RESET_PLAYER} hook: installed"),
+        "a new game starts as in the unmodded game",
+        replace_start(&module, &reset, recorder),
+    );
+    std::thread::sleep(DELAY.saturating_sub(start.elapsed()));
 
     let started = Instant::now();
     let mut found = locate::scan(&module);
@@ -98,83 +120,129 @@ pub fn run(config: &Config, recorder: &mut Recorder) -> Option<Setup> {
     if checks.active() {
         log!("WARNING: copy protection is active. Set disable_arxan = true in the .me3 file");
     }
-    hide_dlc_parts(&game);
-    let handler = block_fixed_parts(&game, recorder);
-    let story = handler.and_then(|h| prepare_deaths(&game, h));
+    report(
+        format_args!("{DLC_PARTS} hook: installed"),
+        "the parts of DLCs are not blocked",
+        hide_dlc_parts(&game),
+    );
+    let deaths = Arc::new(Deaths::default());
+    let handler = report(
+        "fixed parts are blocked",
+        "fixed parts are not blocked",
+        block_fixed_parts(&game, recorder, &deaths),
+    );
+    let commands = handler.ok_or_else(|| "what handles commands was not found".to_owned());
+    let story = report(
+        "deaths: a lost mission starts the story anew",
+        "deaths: the failure menu stays",
+        commands.clone().and_then(|c| prepare_deaths(&game, c, &deaths)),
+    );
     recorder.deaths(handler, story);
-    let giver = find_giver(&game, config.rewards);
-    if let Some(giver) = giver {
-        replace_rewards(&game, giver);
+
+    let ledger = SharedLedger::default();
+    let giver = report(
+        "parts can be given",
+        "no parts are given or reset, and chests and Loghunt are unchanged",
+        find_giver(&game, config.rewards, &ledger),
+    );
+    if let Some(giver) = &giver {
+        report(
+            format_args!("{EMPTY_CHEST} hook: installed, its parts are replaced"),
+            "chests give their own parts",
+            replace_chests(&game, giver),
+        );
+        report(
+            format_args!("{GIVE_LOGHUNT} hook: installed, its parts are replaced"),
+            "Loghunt and arena give their own parts",
+            replace_loghunt(&game, giver),
+        );
     }
-    follow_windows(&game, recorder);
+    let garage_menu_opened = Arc::default();
+    report(
+        format_args!("{RUN_WINDOW} hook: installed"),
+        "missions earn no parts, parts are not reset, and the pause menu opens as usual",
+        follow_windows(&game, recorder, &garage_menu_opened),
+    );
     if config.unlock_all {
-        open_arena_list(&game);
-        open_replay_list(&game);
+        report(
+            format_args!("{SHOW_OPPONENT} hook: installed, opponents can be fought in any order"),
+            "the arena's opponents still have to be beaten in order",
+            open_arena_list(&game),
+        );
+        report(
+            format_args!("{MISSION_MENU} hook: installed, every mission can be replayed"),
+            "only missions that were cleared can be replayed",
+            open_replay_list(&game),
+        );
     }
-    prepare_popups(&game);
+    report(
+        "popup: ready",
+        "popup: new parts are given without one",
+        prepare_popups(&game),
+    );
     recorder.install(&game);
-    match handler {
-        Some(handler) => {
-            if config.pause_button == PauseButton::PhotoMode {
-                prepare_photo(&game.found);
-            }
-            guard_menus(&game.module, handler, recorder, config.pause_button);
-        }
-        None => log!("ERROR: the pause menu opens as usual, and so does the arena's failure menu"),
-    }
-    let records = config.wipe_ng_plus_progress.then(|| find_records(&game)).flatten();
-    Some(Setup { game, giver, records })
+    let photo = (config.pause_button == PauseButton::PhotoMode).then(|| {
+        report(
+            "photo mode: opens instead of the pause menu",
+            "photo mode does not open instead of the pause menu",
+            find_photo(&game),
+        )
+    });
+    report(
+        "failure menu hook: installed",
+        "the pause menu opens as usual",
+        commands.and_then(|c| guard_menus(&game.module, c, recorder, config.pause_button, photo.flatten(), &deaths)),
+    );
+    let records = config.wipe_ng_plus_progress.then(|| {
+        report(
+            "a full wipe clears arena and Loghunt",
+            "a death is no full wipe, only the parts are reset",
+            find_records(&game),
+        )
+    });
+    Some(Setup {
+        game,
+        giver,
+        ledger,
+        deaths,
+        garage_menu_opened,
+        records: records.flatten(),
+    })
 }
 
-/// Makes new games start with the kit. The game gets its start ready before the title screen, a few
-/// seconds after its window opens, so this cannot wait for the rest. Takes as long as `delay`.
-fn replace_start(module: &GameModule, recorder: &mut Recorder, delay: Duration) -> Found {
+/// Finds the function that gives a new game its start. Keeps looking for as long as `patience`.
+fn find_reset(module: &GameModule, patience: Duration) -> Found {
     const RETRY: Duration = Duration::from_millis(250);
     let start = Instant::now();
-    let left = || delay.saturating_sub(start.elapsed());
-    let found = loop {
+    loop {
         let found = locate::find(module, RESET_PLAYER);
-        if found.unique().is_some() || left().is_zero() {
-            break found;
+        let left = patience.saturating_sub(start.elapsed());
+        if found.unique().is_some() || left.is_zero() {
+            return found;
         }
-        std::thread::sleep(RETRY.min(left()));
-    };
-    match found.unique().filter(|f| module.is_code(*f)) {
-        Some(function) => {
-            recorder.before_start(module, function);
-            // SAFETY: the pattern identified exactly one place, inside the game's code.
-            match unsafe { start::replace_start(function) } {
-                Ok(()) => detail!("{RESET_PLAYER} hook: installed"),
-                Err(e) => log!("ERROR: {RESET_PLAYER} hook: failed, {e}"),
-            }
-        }
-        None => log!("ERROR: a new game starts as in the unmodded game, {RESET_PLAYER} was not found with certainty"),
+        std::thread::sleep(RETRY.min(left));
     }
-    std::thread::sleep(left());
-    found
+}
+
+/// Makes new games start with the kit.
+fn replace_start(module: &GameModule, reset: &Found, recorder: &mut Recorder) -> Result<(), String> {
+    let function = reset.function(module, RESET_PLAYER)?;
+    recorder.before_start(module, function);
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    unsafe { start::replace_start(function) }
 }
 
 /// Keeps the game from giving the parts of DLCs in the garage.
-fn hide_dlc_parts(game: &Game) {
-    let function = game.function(DLC_PARTS);
+fn hide_dlc_parts(game: &Game) -> Result<(), String> {
     // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match function.and_then(|f| unsafe { grants::hide_dlc_parts(f) }) {
-        Ok(()) => detail!("{DLC_PARTS} hook: installed"),
-        Err(e) => log!("ERROR: the parts of DLCs are not blocked, {e}"),
-    }
+    unsafe { grants::hide_dlc_parts(game.function(DLC_PARTS)?) }
 }
 
-/// Stops the game from giving parts at fixed points in the story. Returns the function that handles
-/// the state machines' commands, if those are filtered now.
-fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
+/// Stops the game from giving parts at fixed points in the story. Returns the function that handles the state machines'
+/// commands, which are filtered now.
+fn block_fixed_parts(game: &Game, recorder: &Recorder, deaths: &Arc<Deaths>) -> Result<u64, String> {
     let module = &game.module;
-    let function = match game.function(GIVE_FIXED) {
-        Ok(function) => function,
-        Err(e) => {
-            log!("ERROR: fixed parts are not blocked, {e}");
-            return None;
-        }
-    };
+    let function = game.function(GIVE_FIXED)?;
     let allow = |item| {
         let allowed = pool::may_be_fixed(item);
         match allowed {
@@ -183,110 +251,81 @@ fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
         }
         allowed
     };
-    let record = recorder.commands();
+    let (record, deaths) = (recorder.commands(), Arc::clone(deaths));
     let observer = move |number, values: &dyn Fn() -> Vec<Option<i32>>| {
         record(number, values);
-        death::check_command(number, values, current_mission)
+        deaths.check_command(number, values, current_mission)
     };
     // This changes no code, so the game cannot undo it.
     // SAFETY: the pattern identified exactly one place, inside the game's code.
-    let filtered = unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(observer)) };
-    match &filtered {
-        Ok(at) => {
-            detail!(
-                "fixed parts are blocked, in the table at +{:#x} for +{:#x}",
-                module.rva(at.entry),
-                module.rva(at.handler)
-            );
-            let others: Vec<_> = at.others.iter().map(|f| format!("+{:#x}", module.rva(*f))).collect();
-            if !others.is_empty() {
-                detail!("{GIVE_FIXED} has other callers too: {}", others.join(", "));
-            }
-            return Some(at.handler);
-        }
-        Err(e) => log!("ERROR: fixed parts: the command could not be filtered, {e}"),
-    }
-    None
+    let at = unsafe { commands::filter_items(module, function, Box::new(allow), Box::new(observer)) }?;
+    let places = [at.entry, at.handler].map(|a| format!("+{:#x}", module.rva(a)));
+    let others: Vec<_> = at.others.iter().map(|f| format!("+{:#x}", module.rva(*f))).collect();
+    detail!(
+        "the table for commands has its entry at {}, other callers of {GIVE_FIXED}: [{}]",
+        places.join(" for "),
+        others.join(", ")
+    );
+    Ok(at.handler)
 }
 
 /// Finds what clears the arena record and the Loghunt.
-fn find_records(game: &Game) -> Option<Records> {
-    let module = &game.module;
-    match game.function(CLEAR_PROGRESS).and_then(|f| Records::find(module, f)) {
-        Ok(records) => {
-            let at = records.functions().map(|f| format!("+{:#x}", module.rva(f)));
-            detail!("a full wipe clears arena and Loghunt with {}", at.join(" "));
-            Some(records)
-        }
-        Err(e) => {
-            log!("ERROR: a death is no full wipe, only the parts are reset, {e}");
-            None
-        }
-    }
+fn find_records(game: &Game) -> Result<Records, String> {
+    let records = Records::find(&game.module, game.function(CLEAR_PROGRESS)?)?;
+    let at = records.functions().map(|f| format!("+{:#x}", game.module.rva(f)));
+    detail!("the functions that clear records are {}", at.join(" "));
+    Ok(records)
 }
 
 /// Finds what ends a run. `handler` is the function that handles the state machines' commands.
-fn prepare_deaths(game: &Game, handler: u64) -> Option<Story> {
-    let story = Story::find(&game.module, handler);
-    let player = game.player_data();
-    match story.and_then(|s| Ok((s, player.ok_or("the player's data was not found")?))) {
-        Ok((story, player)) => {
-            detail!(
-                "deaths: a lost mission starts the story anew, with +{:#x}",
-                game.module.rva(story.restart)
-            );
-            death::prepare(story, player);
-            Some(story)
-        }
-        Err(e) => {
-            log!("ERROR: deaths: the failure menu stays, {e}");
-            None
-        }
-    }
+fn prepare_deaths(game: &Game, handler: u64, deaths: &Deaths) -> Result<Story, String> {
+    let story = Story::find(&game.module, handler)?;
+    let player = game.player_data().ok_or("the player's data was not found")?;
+    detail!("the story starts anew with +{:#x}", game.module.rva(story.restart));
+    deaths.prepare(story, player);
+    Ok(story)
 }
 
 /// Finds what opens photo mode, which takes the place of the pause menu.
-fn prepare_photo(found: &BTreeMap<&str, Found>) {
-    let code = found.get(START_PHOTO).and_then(Found::unique);
+fn find_photo(game: &Game) -> Result<Photo, String> {
+    let code = game.found.get(START_PHOTO).and_then(Found::unique);
     let flags = code.and_then(|at| PhotoFlags::read(&Process.bytes(at, START_BYTES)?));
-    match flags {
-        Some(flags) => {
-            detail!("photo mode: opens instead of the pause menu, with {flags:x?}");
-            photo::prepare(flags);
-        }
-        None => log!("ERROR: photo mode does not open instead of the pause menu, its flag was not found"),
-    }
+    let flags = flags.ok_or("its flag was not found")?;
+    detail!("the flags for photo mode are {flags:x?}");
+    Ok(Photo::new(flags))
 }
 
 /// Keeps the pause menu from opening, if that is wanted, and the results after a death. Starts the story anew when
 /// an arena fight is lost, instead of showing the failure menu. No command opens that one in the arena.
-fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: PauseButton) {
-    let Some(&function) = story::results_and_menu(module, handler).get(1) else {
-        log!("ERROR: the pause menu opens as usual, the failure menu's function was not found");
-        return;
-    };
+fn guard_menus(
+    module: &GameModule,
+    handler: u64,
+    recorder: &Recorder,
+    button: PauseButton,
+    photo: Option<Photo>,
+    deaths: &Arc<Deaths>,
+) -> Result<(), String> {
+    let function = story::results_and_menu(module, handler).get(1).copied();
+    let function = function.ok_or("the failure menu's function was not found")?;
     let gate = Arc::new(Mutex::new(Gate::new(button)));
     let record = recorder.failure_menu(module);
-    let asked = Arc::clone(&gate);
+    let (asked, lost) = (Arc::clone(&gate), Arc::clone(deaths));
     let observer = move |values: [u64; 4], callers| {
         let row = current_mission();
         record(values, callers, row);
         // In missions, the command was replaced already if it can be.
         let fight = row.filter(|row| Place::of(*row) == Place::Arena && values[1] as i32 == 1);
-        let hidden = fight.is_some_and(|row| death::begin(&format!("arena fight {row} was lost")));
-        let mut gate = lock(&asked);
-        gate.failure_menu(row, hidden, Instant::now());
+        let hidden = fight.is_some_and(|row| lost.begin(&format!("arena fight {row} was lost")));
+        lock(&asked).failure_menu(row, hidden, Instant::now());
     };
+    // Without it, the two menus cannot be told apart.
     // SAFETY: the code for commands calls it with four whole numbers.
-    match unsafe { trace::observe::<0>(function, Box::new(observer)) } {
-        Ok(()) => detail!("failure menu hook: installed at +{:#x}", module.rva(function)),
-        // Without it, the two menus cannot be told apart.
-        Err(e) => return log!("ERROR: the pause menu opens as usual, the failure menu hook failed, {e}"),
-    }
-    let record = recorder.menus(module);
+    unsafe { trace::observe::<0>(function, Box::new(observer)) }?;
+    detail!("the failure menu's function is +{:#x}", module.rva(function));
+    let (record, deaths) = (recorder.menus(module), Arc::clone(deaths));
     game_thread::guard(move |step| {
         let name = window_name(step);
-        if name == RESULTS && death::hides_results() {
+        if name == RESULTS && deaths.hides_results() {
             detail!("MENU {RESULTS} stays closed, mission row {:?}", current_mission());
             return Opening::Refuse;
         }
@@ -297,109 +336,81 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
         let opening = lock(&gate).open(row, Instant::now());
         record(step, row, opening);
         // Nothing is to hold up the way to the garage.
-        if opening == Opening::Photo && !death::running() {
-            photo::open();
+        if let Some(photo) = &photo
+            && opening == Opening::Photo
+            && !deaths.running()
+        {
+            photo.open();
         }
         opening
     });
+    Ok(())
 }
 
 /// Finds what giving parts takes.
-fn find_giver(game: &Game, rewards: Rewards) -> Option<Giver> {
-    let Some((add_item, player)) = game.function(ANNOUNCE_ITEM).ok().zip(game.player_data()) else {
-        log!(
-            "ERROR: no parts are given or reset, and chests and Loghunt are unchanged: what giving parts takes was not \
-             found with certainty"
-        );
-        return None;
-    };
-    Some(Giver {
-        add_item,
-        player,
+fn find_giver(game: &Game, rewards: Rewards, ledger: &SharedLedger) -> Result<Giver, String> {
+    Ok(Giver {
+        add_item: game.function(ANNOUNCE_ITEM)?,
+        player: game.player_data().ok_or("the player's data was not found")?,
+        flags: game.event_flags(),
         rewards,
+        ledger: Arc::clone(ledger),
     })
 }
 
-/// Makes chests and Loghunt give random parts.
-fn replace_rewards(game: &Game, giver: Giver) {
-    let chests = || {
-        // SAFETY: the pattern identified exactly one place, inside the game's code.
-        unsafe { giver.replace_chests(game.function(EMPTY_CHEST)?) }
+/// Makes chests give random parts.
+fn replace_chests(game: &Game, giver: &Giver) -> Result<(), String> {
+    let function = game.function(EMPTY_CHEST)?;
+    // SAFETY: the pattern identified exactly one place, inside the game's code.
+    unsafe { giver.clone().replace_chests(function) }
+}
+
+/// Makes Loghunt and the arena give random parts.
+fn replace_loghunt(game: &Game, giver: &Giver) -> Result<(), String> {
+    let functions = Functions {
+        give_all: game.function(GIVE_LOGHUNT)?,
+        state: game.function(LOGHUNT_STATE)?,
+        grow: game.function(LOGHUNT_GROW)?,
     };
-    let loghunt = || {
-        let functions = Functions {
-            give_all: game.function(GIVE_LOGHUNT)?,
-            state: game.function(LOGHUNT_STATE)?,
-            grow: game.function(LOGHUNT_GROW)?,
-        };
-        let flags = game.event_flags();
-        let flags = flags.ok_or("the event flags were not found with certainty")?;
-        // SAFETY: as above.
-        unsafe { giver.replace_loghunt(functions, flags) }
-    };
-    for (name, result) in [(EMPTY_CHEST, chests()), (GIVE_LOGHUNT, loghunt())] {
-        match result {
-            Ok(()) => detail!("{name} hook: installed, its parts are replaced"),
-            Err(e) => log!("ERROR: {name} hook: failed, {e}"),
-        }
-    }
+    // SAFETY: each pattern identified exactly one place, inside the game's code.
+    unsafe { giver.clone().replace_loghunt(functions) }
 }
 
 /// Lets the player fight the arena's opponents in any order.
-fn open_arena_list(game: &Game) {
-    let open = || {
-        let functions = arena::Functions {
-            show: game.function(SHOW_OPPONENT)?,
-            selected: game.function(SELECTED_OPPONENT)?,
-            look: game.function(OPPONENT_LOOK)?,
-        };
-        // SAFETY: each pattern identified exactly one place, inside the game's code.
-        unsafe { arena::open_list(functions) }
+fn open_arena_list(game: &Game) -> Result<(), String> {
+    let functions = arena::Functions {
+        show: game.function(SHOW_OPPONENT)?,
+        selected: game.function(SELECTED_OPPONENT)?,
+        look: game.function(OPPONENT_LOOK)?,
     };
-    match open() {
-        Ok(()) => detail!("{SHOW_OPPONENT} hook: installed, opponents can be fought in any order"),
-        Err(e) => log!("ERROR: the arena's opponents still have to be beaten in order, {e}"),
-    }
+    // SAFETY: each pattern identified exactly one place, inside the game's code.
+    unsafe { arena::open_list(functions) }
 }
 
 /// Lets the player replay any mission, once the rules know them all.
-fn open_replay_list(game: &Game) {
-    let open = || {
-        let (menu, grow) = (game.function(MISSION_MENU)?, game.function(GROW_LIST)?);
-        // SAFETY: each pattern identified one place, inside the game's code.
-        unsafe { replay::open_list(menu, grow) }
-    };
-    match open() {
-        Ok(()) => detail!("{MISSION_MENU} hook: installed, every mission can be replayed"),
-        Err(e) => log!("ERROR: only missions that were cleared can be replayed, {e}"),
-    }
+fn open_replay_list(game: &Game) -> Result<(), String> {
+    let (menu, grow) = (game.function(MISSION_MENU)?, game.function(GROW_LIST)?);
+    // SAFETY: each pattern identified one place, inside the game's code.
+    unsafe { replay::open_list(menu, grow) }
 }
 
 /// Follows the windows that open. Nearly everything that the rules do on the game's thread depends on that.
-fn follow_windows(game: &Game, recorder: &Recorder) {
-    const WITHOUT: &str = "missions earn no parts, parts are not reset, and the pause menu opens as usual";
-    let record = recorder.windows(&game.module);
+fn follow_windows(game: &Game, recorder: &Recorder, garage_menu_opened: &Arc<AtomicBool>) -> Result<(), String> {
+    let (record, garage_menu_opened) = (recorder.windows(&game.module), Arc::clone(garage_menu_opened));
     let opened = move |Window { step, window, parent }| {
         let name = window_name(step);
         if name == GARAGE_MENU {
-            GARAGE_MENU_OPENED.store(true, Relaxed);
+            garage_menu_opened.store(true, Relaxed);
         }
         record(&name, step, window, parent);
     };
-    let run = game.function(RUN_WINDOW);
     // SAFETY: the pattern identified one place, inside the game's code.
-    match run.and_then(|run| unsafe { game_thread::install(run, opened) }) {
-        Ok(()) => detail!("{RUN_WINDOW} hook: installed"),
-        Err(e) => log!("ERROR: {WITHOUT}: {e}"),
-    }
+    unsafe { game_thread::install(game.function(RUN_WINDOW)?, opened) }
 }
 
 /// Finds what shows new parts to the player.
-fn prepare_popups(game: &Game) {
-    let create = match game.function(REWARD_POPUP) {
-        Ok(create) => create,
-        Err(e) => return log!("ERROR: popup: not available, {e}"),
-    };
+fn prepare_popups(game: &Game) -> Result<(), String> {
+    let create = game.function(REWARD_POPUP)?;
     let module = game.module.clone();
     let observer = move |event| match event {
         popup::Event::Opened { item, parent } => {
@@ -411,7 +422,7 @@ fn prepare_popups(game: &Game) {
     };
     // SAFETY: the pattern identified exactly one place, inside the game's code.
     unsafe { popup::install(create, observer) };
-    detail!("popup: ready");
+    Ok(())
 }
 
 /// Name of the file with the graphics of a step's window.

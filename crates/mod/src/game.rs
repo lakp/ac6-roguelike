@@ -140,8 +140,9 @@ impl Game {
 
     /// One of the game's functions, or why it cannot be used.
     pub fn function(&self, name: &str) -> Result<u64, String> {
-        let found = self.found.get(name).and_then(Found::unique);
-        let function = found.filter(|f| self.module.is_code(*f));
-        function.ok_or_else(|| format!("{name} was not found with certainty"))
+        self.found
+            .get(name)
+            .unwrap_or(&Found::default())
+            .function(&self.module, name)
     }
 }

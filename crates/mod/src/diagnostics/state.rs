@@ -1,7 +1,7 @@
 //! Logs what changes in the game's data: event flags, inventory, counters.
 
 use crate::game::{self, Game, PlayerData};
-use crate::{death, log};
+use crate::log;
 use ac6rl_core::catalogue;
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
@@ -14,6 +14,7 @@ use ac6rl_core::start::{Equipment, LOADOUT};
 use ac6rl_core::watch::{Muter, ranges};
 use ac6rl_core::wipe as wiped;
 use ac6rl_game::process::Process;
+use ac6rl_game::story::Story;
 use std::collections::BTreeMap;
 
 /// Mute a value after this many changes.
@@ -63,6 +64,8 @@ pub struct State {
     inventory: Option<Inventory>,
     words: BTreeMap<&'static str, Vec<u8>>,
     word_muter: Muter<(&'static str, usize)>,
+    /// What leads to the object that decides what follows a mission, once it is found.
+    pub story: Option<Story>,
     flow: Vec<u8>,
     flow_muter: Muter<usize>,
     params_logged: bool,
@@ -81,6 +84,7 @@ impl State {
             inventory: None,
             words: BTreeMap::new(),
             word_muter: Muter::new(MUTE_AFTER),
+            story: None,
             flow: Vec::new(),
             flow_muter: Muter::new(MUTE_AFTER),
             params_logged: false,
@@ -103,9 +107,8 @@ impl State {
     }
 
     /// Runs often.
-    pub fn follow(&mut self, game: &Game) {
+    pub fn follow(&mut self, game: &Game, restarting: bool) {
         self.poll_flow();
-        let restarting = death::running();
         if restarting && !self.restarting {
             self.note_before(game);
         }
@@ -204,7 +207,7 @@ impl State {
     /// Logs changes of the object that decides what follows a mission.
     fn poll_flow(&mut self) {
         const SIZE: usize = 0x200;
-        let Some(now) = death::flow().and_then(|f| Process.bytes(f, SIZE)) else {
+        let Some(now) = self.story.and_then(|s| s.flow()).and_then(|f| Process.bytes(f, SIZE)) else {
             return;
         };
         let old = std::mem::replace(&mut self.flow, now);

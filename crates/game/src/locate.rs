@@ -326,6 +326,12 @@ impl Found {
             _ => self.known.filter(|known| self.targets.contains(known)),
         }
     }
+
+    /// The same for a function called `name`, or why it cannot be used.
+    pub fn function(&self, module: &GameModule, name: &str) -> Result<u64, String> {
+        let function = self.unique().filter(|f| module.is_code(*f));
+        function.ok_or_else(|| format!("{name} was not found with certainty"))
+    }
 }
 
 /// Searches the game's code for every known site.

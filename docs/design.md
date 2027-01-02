@@ -230,3 +230,4 @@ is different when something goes wrong:
   starting frame and internal parts out of the count.
 - The settings `weapon_odds`, `frame_odds` and `internal_odds` are gone.
 - The mod repairs an `.ini` that does not fit its version. `balance_slots = true` or `false` from an older one becomes 50.
+- The testing key F1 does nothing before the first garage visit, where the starting weapons are swapped.

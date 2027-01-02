@@ -241,7 +241,7 @@ pub fn save_menu_code(
     save("the mission's state", users.into_iter().take(2 * MOST).collect(), 0);
     save("the commands", vec![handler], 1);
     // One of these sets the flag that opens it.
-    let users = photo::slot().map(|slot| locate::users(&module, &[slot]));
+    let users = locate::singleton(photo::MANAGER).map(|slot| locate::users(&module, &[slot]));
     save("photo mode", users.into_iter().flatten().take(MOST).collect(), 0);
     if let Some(table) = story
         .flow()

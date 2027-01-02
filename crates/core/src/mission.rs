@@ -100,10 +100,6 @@ pub struct Wins {
 }
 
 impl Wins {
-    pub const fn new() -> Self {
-        Self { last: None }
-    }
-
     /// `row` is that of the current mission in `MissionParam`. Returns whether there was a new win.
     pub fn update(&mut self, row: i32, flags: &Snapshot) -> bool {
         let won = |f: &u32| *f >= MISSIONS && *f % PER_MISSION == WON;
@@ -171,7 +167,7 @@ mod tests {
 
     #[test]
     fn notices_each_story_win_once() {
-        let mut wins = Wins::new();
+        let mut wins = Wins::default();
         let mut update = |row, events: &[u32]| wins.update(row, &Snapshot::of(events));
         assert!(!update(4030, &[2_106_405_401]));
         assert!(update(4030, &[2_106_405_403]));
@@ -185,7 +181,7 @@ mod tests {
 
     #[test]
     fn losing_training_and_loading_are_no_wins() {
-        let mut wins = Wins::new();
+        let mut wins = Wins::default();
         for (row, flag) in [(2050, 2_102_605_413), (9200, 2_109_005_403), (9001, 2_102_605_403)] {
             assert!(!wins.update(row, &Snapshot::of(&[flag])));
         }

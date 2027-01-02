@@ -64,10 +64,6 @@ impl std::fmt::Display for Reward {
 pub struct Sources(BTreeMap<u32, Reward>);
 
 impl Sources {
-    pub const fn none() -> Self {
-        Self(BTreeMap::new())
-    }
-
     /// Each part on sale with the condition for getting it as a reward, if it has one.
     pub fn conditions(mem: &impl Memory, tables: &Tables) -> Option<Vec<(u32, Unlock)>> {
         const PART: u64 = 0x0;
@@ -135,10 +131,6 @@ pub struct Reached {
 pub struct Given(BTreeSet<Reward>);
 
 impl Given {
-    pub const fn new() -> Self {
-        Self(BTreeSet::new())
-    }
-
     pub fn forget(&mut self) {
         self.0.clear();
     }
@@ -249,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_rank_gives_one_reward_until_its_flag_is_on() {
-        let (sources, mut given) = (sources(1), Given::new());
+        let (sources, mut given) = (sources(1), Given::default());
         let all = reached(&[MIND_ALPHA, JVLN_RIGHT, JVLN_LEFT], true);
         let mut due = |reached: &[Reached], on: &[u32]| {
             let due = given.during_results(&sources, reached, |f| Some(on.contains(&f)));
@@ -266,14 +258,14 @@ mod tests {
 
     #[test]
     fn owning_the_part_does_not_cost_the_reward() {
-        let due = |flag| Given::new().during_results(&sources(1), &reached(&[MIND_ALPHA], false), |_| flag);
+        let due = |flag| Given::default().during_results(&sources(1), &reached(&[MIND_ALPHA], false), |_| flag);
         assert_eq!(due(Some(false)), [(Reward::Rank(1), MIND_ALPHA)]);
         assert_eq!(due(None), [], "without the flag, the inventory decides");
     }
 
     #[test]
     fn other_parts_go_by_the_inventory() {
-        let mut given = Given::new();
+        let mut given = Given::default();
         let mut due = |missing| given.during_results(&sources(1), &reached(&[OTHER], missing), |_| Some(false));
         assert_eq!(due(false), []);
         assert_eq!(due(true), [(Reward::Part(OTHER), OTHER)]);
@@ -282,7 +274,7 @@ mod tests {
 
     #[test]
     fn ranks_without_results_are_noticed_in_the_garage() {
-        let (sources, mut given) = (sources(1), Given::new());
+        let (sources, mut given) = (sources(1), Given::default());
         let mut new =
             |old: &[u32], now: &[u32]| given.without_results(&sources, &Snapshot::of(old), &Snapshot::of(now));
         assert_eq!(new(&[], &[3122, 6401]), [], "a save was loaded");
@@ -298,7 +290,7 @@ mod tests {
     fn beating_an_opponent_gives_one_reward_until_its_flag_is_on() {
         let flags = OPPONENTS.map(|o| Reward::Arena(o.0).flag());
         assert_eq!(flags, [6447, 6448, 6449, 6450, 6451].map(Some));
-        let (sources, mut given) = (sources(1), Given::new());
+        let (sources, mut given) = (sources(1), Given::default());
         let both = reached(&[REDSHIFT_RIGHT, REDSHIFT_LEFT], true);
         let due = given.during_results(&sources, &both, |_| Some(false));
         assert_eq!(due, [(Reward::Arena(211), REDSHIFT_RIGHT)], "both parts are one reward");

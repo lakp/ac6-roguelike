@@ -88,14 +88,11 @@ pub fn draw(owned: impl Fn(ItemId) -> bool, balance: &Balance, mut random: impl 
     pick(&left, random()).map(|(_, part)| part)
 }
 
-/// Whether the next mission is the one that needs VE-60SNA. `is_on` tells whether an event flag is on.
-pub fn needle_due(is_on: impl Fn(u32) -> bool) -> bool {
-    is_on(ICE_WORM_NEXT) && !is_on(ICE_WORM_CLEARED)
-}
-
-/// One of the two VE-60SNA, if the player has neither.
-pub fn draw_needle(owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
-    pick(&NEEDLES, random).filter(|_| !NEEDLES.into_iter().any(owned))
+/// One of the two VE-60SNA, if the next mission needs one and the player has neither. `is_on` tells whether an event flag
+/// is on.
+pub fn needle(is_on: impl Fn(u32) -> bool, owned: impl Fn(ItemId) -> bool, random: u64) -> Option<ItemId> {
+    let needed = is_on(ICE_WORM_NEXT) && !is_on(ICE_WORM_CLEARED) && !NEEDLES.into_iter().any(owned);
+    pick(&NEEDLES, random).filter(|_| needed)
 }
 
 /// The weapon for a new game: any but the shields and those that the start kit cannot power.
@@ -228,15 +225,15 @@ mod tests {
 
     #[test]
     fn gives_a_needle_only_before_the_ice_worm() {
-        let due = |on: &[u32]| needle_due(|f| on.contains(&f));
-        assert!(due(&[3429, 3466]));
-        assert!(!due(&[3429]) && !due(&[3430, 3466]), "too early, and over");
-        let draw = |owned: ItemId, n| draw_needle(|p| p == owned, n);
-        assert_eq!([0, 1].map(|n| draw(ItemId(10_010_100), n)), NEEDLES.map(Some));
-        assert!(
-            NEEDLES.iter().all(|n| draw(*n, 0).is_none() && draw(*n, 1).is_none()),
-            "one is enough"
-        );
+        const NEXT: [u32; 2] = [3429, 3466];
+        let draw = |on: &[u32], owned: ItemId, n| needle(|f| on.contains(&f), |p| p == owned, n);
+        let other = ItemId(10_010_100);
+        assert_eq!([0, 1].map(|n| draw(&NEXT, other, n)), NEEDLES.map(Some));
+        assert_eq!(draw(&[3429], other, 0), None, "too early");
+        assert_eq!(draw(&[3430, 3466], other, 0), None, "over");
+        for owned in NEEDLES {
+            assert_eq!([0, 1].map(|n| draw(&NEXT, owned, n)), [None, None], "one is enough");
+        }
         for needle in NEEDLES {
             assert!(catalogue::name(needle).is_some_and(|n| n.starts_with("VE-60SNA")));
         }

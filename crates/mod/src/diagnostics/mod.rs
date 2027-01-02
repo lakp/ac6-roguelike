@@ -121,6 +121,7 @@ impl Recorder {
     /// `handler` is the function that handles the state machines' commands.
     pub fn deaths(&mut self, handler: Option<u64>, story: Option<Story>) {
         self.menu_code = handler.zip(story);
+        self.state.story = story;
     }
 
     pub fn install(&mut self, game: &Game) {
@@ -216,9 +217,9 @@ impl Recorder {
         }
     }
 
-    /// Runs often.
-    pub fn follow(&mut self, game: &Game) {
-        self.state.follow(game);
+    /// Runs often. `restarting` tells whether the story is beginning anew.
+    pub fn follow(&mut self, game: &Game, restarting: bool) {
+        self.state.follow(game, restarting);
     }
 
     /// The garage's menu has just opened, and the parts were not reset yet.
