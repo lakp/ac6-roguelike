@@ -8,7 +8,7 @@ Linux.
 
 ## The rules
 
-- **Start:** a new game begins with the JAILBREAK frame. On your first visit to the garage, after Illegal Entry, all your weapons are swapped for
+- **Start:** a new game begins with the JAILBREAK frame. On your first visit to the garage, after Illegal Entry, all your weapons are removed in exchange for
   a random one, which is already on your AC.
 - **Winning a mission** gives a random part that you do not own. So do chests, Loghunt rewards and arena rewards that hold a part
   in the unmodded game.
