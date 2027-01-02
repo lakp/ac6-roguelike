@@ -23,7 +23,7 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 | Term | Meaning |
 |---|---|
 | Starter kit | JAILBREAK head, core, arms and legs, BST-G1/P10 booster, FCS-G1/P01, AG-J-098 JOSO generator |
-| Random starting weapon | Any weapon but a shield. EULE/60D counts as a weapon. VE-60LCA is left out, as the starter kit cannot power it |
+| Random starting weapon | Any weapon but a shield. EULE/60D counts as a weapon. KYORIKU is left out, as it does no damage, and VE-60LCA, as the starter kit cannot power it |
 | Death | Failing a mission in any way, or losing an arena fight. Not Illegal Entry, see [Death](#death) |
 | Full wipe | What a death does with `wipe_ng_plus_progress = true` |
 
@@ -240,3 +240,7 @@ is different when something goes wrong:
 
 - The random weapon is put on the AC, in the garage after Illegal Entry and after every reset. Before, the player had to do that
   in Assembly.
+
+## Version 1.3.1
+
+- The random starting weapon is never KYORIKU, which does no damage. It can still come from every other source of parts.
