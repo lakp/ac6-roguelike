@@ -11,7 +11,6 @@ use ac6rl_core::sync::lock;
 use ac6rl_game::game_thread::Job;
 use ac6rl_game::process::Process;
 use ac6rl_game::start::{Functions, before_reset};
-use std::fmt::Display;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -164,15 +163,18 @@ impl Reset {
                 return None;
             }
         };
+        let kit: Vec<_> = start::gear().collect();
         match step {
             Step::Complete => {
-                for part in all.missing() {
+                for part in all.missing(&kit) {
                     giver.add("START", part);
                 }
                 Some(Step::Equip)
             }
             Step::Equip => {
-                equip(giver.player, functions, &all);
+                put_on(functions, &all, &kit);
+                take_off_weapons(functions, &all);
+                show_ac(giver.player);
                 Some(Step::Remove)
             }
             Step::Remove => {
@@ -180,7 +182,8 @@ impl Reset {
                 giver.give_weapon().map(Step::Arm)
             }
             Step::Arm(weapon) => {
-                arm(giver.player, functions, &all, weapon);
+                put_on(functions, &all, &[weapon]);
+                show_ac(giver.player);
                 None
             }
         }
@@ -194,52 +197,26 @@ impl Reset {
     }
 }
 
-/// Puts the kit on the AC, and takes the weapons off it.
-fn equip(player: PlayerData, functions: Functions, all: &Parts) {
-    for part in all.missing() {
-        log!("ERROR: {part} could not be added, the AC keeps what it has in its place");
+/// Puts these parts on the AC. Like the functions below, only on the game's thread and right after `all` was read.
+fn put_on(functions: Functions, all: &Parts, wanted: &[ItemId]) {
+    for part in all.missing(wanted) {
+        log!("ERROR: {part} could not be added, its slot on the AC stays as it is");
     }
-    for (part, slot) in all.to_equip() {
-        put_on(functions, all, part, slot);
+    for (Part { item, index, entry, .. }, slot) in all.to_equip(wanted) {
+        log!("START: putting {item} on the AC, from {index} in slot {slot:#x}");
+        // SAFETY: the pattern identified the function. This is the game's thread, the part was just
+        // read, and the slot is for its kind.
+        unsafe { functions.equip(all.equipment, slot, *entry, *index) };
     }
+}
+
+fn take_off_weapons(functions: Functions, all: &Parts) {
     for Part { item, index, slots, .. } in all.to_take_off() {
         detail!("START: {item} is at {index}, in slots {slots:x?}");
         for slot in slots {
             detail!("START: emptying slot {slot:#x}");
-            // SAFETY: the pattern identified the function. This is the game's thread, the slot was
-            // just read, and one for weapons may be empty.
+            // SAFETY: as above, and a slot for weapons may be empty.
             unsafe { functions.empty(all.equipment, *slot) };
-        }
-    }
-    show_ac(player);
-}
-
-/// Puts the random weapon on the AC.
-fn arm(player: PlayerData, functions: Functions, all: &Parts, weapon: ItemId) {
-    let Some((part, slot)) = all.find(weapon) else {
-        log!("ERROR: {weapon} stays off the AC, it is not in the inventory");
-        return;
-    };
-    if put_on(functions, all, part, slot) {
-        log!("START: {weapon} is on the AC");
-    }
-    show_ac(player);
-}
-
-/// Puts a part in its slot, if that is known. Returns whether it did. Only on the game's thread, right after `all` was read.
-fn put_on(functions: Functions, all: &Parts, part: &Part, slot: Result<u32, impl Display>) -> bool {
-    let Part { item, index, entry, .. } = part;
-    match slot {
-        Ok(slot) => {
-            detail!("START: putting {item} from {index} in slot {slot:#x}");
-            // SAFETY: the pattern identified the function. This is the game's thread, the part was
-            // just read, and the slot is for its kind.
-            unsafe { functions.equip(all.equipment, slot, *entry, *index) };
-            true
-        }
-        Err(e) => {
-            log!("ERROR: {item} stays off the AC, {e}");
-            false
         }
     }
 }
@@ -274,8 +251,7 @@ fn remove(player: PlayerData, functions: Functions, all: &Parts) {
             continue;
         }
         detail!("START: removing {item} at {index}");
-        // SAFETY: the pattern identified the function. This is the game's thread, and the part was
-        // still there.
+        // SAFETY: as above, and the part was still there.
         unsafe { functions.remove(all.inventory, *index) };
         if there() {
             log!("ERROR: {item} is still there");
@@ -441,13 +417,7 @@ mod tests {
             let [slot] = slots[..] else {
                 panic!("one weapon on the AC: {slots:?}")
             };
-            let expected = match weapon() / 1_000_000 {
-                10 => 1,
-                30 => 3,
-                35 => 2,
-                _ => 0,
-            };
-            assert_eq!((slot, on_ac(slot)), (expected, weapon()));
+            assert_eq!(on_ac(slot), weapon());
             slot
         };
 

@@ -127,13 +127,19 @@ on the game's thread and in the garage:
 **Core expansions** are hidden weapons, `EquipParamWeapon` rows 75000000, 75010000, 75020000 and 75030000. The game adds them
 to the inventory when they are bought. One whose OS Tuning level is 0, as after a full wipe, goes the same way as the parts.
 
-**Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame is not where
-it must be. A part that is still on the AC stays. So do other hidden weapons and everything that is not a part.
+**Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame, generator and
+FCS are not where they must be. A part that is still on the AC stays. So do other hidden weapons and everything that is not a
+part.
 
-**Slots.** Left arm, right arm, left back and right back are 0 to 3. The game itself puts the weapons of a new game in 0, 1
-and 3, and 2 takes weapons for the left back. Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are
-where the AC has one now. Only tanks have no booster; the game numbers the three one after another, so its slot is the one
-before the generator's.
+**Slots.** Every kind of part has a fixed one. The game's code for a new game (+0x480380) puts its parts there:
+
+| Slot | Part |
+|---|---|
+| 0, 1 | Left arm, right arm |
+| 2, 3 | Left back, right back |
+| 0x12 to 0x15 | Head, core, arms, legs |
+| 0x17 | Booster. Empty for tanks |
+| 0x18, 0x19 | Generator, FCS |
 
 **Noticing an ending.** The playthrough count goes up by one while the won mission is still the current one, or a moment
 later. Loading a save sets it as well, but only from the title screen, where it is 0. So it counts as an ending if a won

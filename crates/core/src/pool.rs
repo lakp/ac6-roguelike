@@ -3,6 +3,7 @@
 use crate::catalogue;
 use crate::flags::{ICE_WORM_CLEARED, ICE_WORM_NEXT};
 use crate::item::{Category, ItemId};
+use crate::slot::Slot;
 use crate::start;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,46 +33,13 @@ pub struct Balance {
     pub ignore_starting_parts: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Slot {
-    RightArm,
-    LeftArm,
-    RightBack,
-    LeftBack,
-    Head,
-    Core,
-    Arms,
-    Legs,
-    Generator,
-    Booster,
-    Fcs,
-}
-
-fn slot(part: ItemId) -> Option<Slot> {
-    Some(match (part.category(), part.row() / 1_000_000) {
-        (Category::Weapon, 10) => Slot::RightArm,
-        // Melee weapons and shields only go on the left.
-        (Category::Weapon, 15 | 20 | 25) => Slot::LeftArm,
-        (Category::Weapon, 30) => Slot::RightBack,
-        (Category::Weapon, 35) => Slot::LeftBack,
-        (Category::Protector, 50) => Slot::Head,
-        (Category::Protector, 51) => Slot::Core,
-        (Category::Protector, 52) => Slot::Arms,
-        (Category::Protector, 53) => Slot::Legs,
-        (Category::Generator, _) => Slot::Generator,
-        (Category::Booster, _) => Slot::Booster,
-        (Category::Fcs, _) => Slot::Fcs,
-        _ => return None,
-    })
-}
-
 /// A part the player does not own, picked with random numbers. `None` if they own every part.
 pub fn draw(owned: impl Fn(ItemId) -> bool, balance: &Balance, mut random: impl FnMut() -> u64) -> Option<ItemId> {
     let starting: Vec<_> = start::gear().filter(|_| balance.ignore_starting_parts).collect();
     let mut left = Vec::new();
     let mut counts = BTreeMap::new();
     for (part, _) in catalogue::all() {
-        let Some(slot) = slot(*part) else { continue };
+        let Some(slot) = Slot::of(*part) else { continue };
         let count = counts.entry(slot).or_insert(0);
         if !owned(*part) {
             left.push((slot, *part));
@@ -162,14 +130,9 @@ mod tests {
             && let Some(part) = draw(|p| owned.contains(&p), balance, &mut random)
         {
             assert!(owned.insert(part), "{part} drawn twice");
-            slots.push(slot(part).unwrap());
+            slots.push(Slot::of(part).unwrap());
         }
         (owned, slots)
-    }
-
-    #[test]
-    fn every_part_has_a_slot() {
-        assert!(catalogue::all().iter().all(|p| slot(p.0).is_some()));
     }
 
     #[test]
