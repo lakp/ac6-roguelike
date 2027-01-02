@@ -4,7 +4,7 @@
 //! that other work can follow right after a window, where it cannot get in the way of the game's own. There are windows
 //! in menus and loading screens as well as during missions.
 
-use crate::hook;
+use crate::hook::Slot;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use ac6rl_core::pause::Opening;
@@ -52,14 +52,10 @@ pub(crate) struct Ran<'a> {
 
 type Follower = Box<dyn Fn(&Ran) + Send + Sync>;
 type Guard = Box<dyn Fn(u64) -> Opening + Send + Sync>;
+type Opened = Box<dyn Fn(Window) + Send + Sync>;
 pub type Job = Box<dyn FnOnce() + Send>;
 
-struct Hook {
-    original: Run,
-    opened: Box<dyn Fn(Window) + Send + Sync>,
-}
-
-static HOOK: OnceLock<Hook> = OnceLock::new();
+static HOOK: Slot<Run, Opened> = Slot::new();
 static FOLLOWER: OnceLock<Follower> = OnceLock::new();
 static GUARD: OnceLock<Guard> = OnceLock::new();
 static WINDOWS: Mutex<Windows> = Mutex::new(Windows::new());
@@ -76,22 +72,13 @@ fn windows() -> MutexGuard<'static, Windows> {
 /// # Safety
 /// `address` must be that of the function that runs window steps.
 pub unsafe fn install(address: u64, opened: impl Fn(Window) + Send + Sync + 'static) -> Result<(), String> {
-    if is_available() {
-        return Err("already hooked".into());
-    }
-    let prepare = |original| {
-        // SAFETY: the original has this signature, with one parameter less.
-        let original = unsafe { std::mem::transmute::<*const (), Run>(original) };
-        let opened = Box::new(opened);
-        let _ = HOOK.set(Hook { original, opened });
-    };
     // SAFETY: the caller vouches for the function.
-    unsafe { hook::install(address, replacement as *const (), prepare) }
+    unsafe { HOOK.install(address, replacement, Box::new(opened)) }
 }
 
 /// Whether jobs can run at all. If not, they never will.
 pub fn is_available() -> bool {
-    HOOK.get().is_some()
+    HOOK.is_installed()
 }
 
 /// Runs `job` right after the next window has run. A job can add another, which then runs after the window after that.
@@ -155,29 +142,28 @@ unsafe extern "system" fn replacement(step: u64, status: *mut u64, clock: *mut C
         for job in jobs {
             let _ = catch_unwind(AssertUnwindSafe(job));
         }
-        let _ = catch_unwind(AssertUnwindSafe(|| hook.ran(step, running, now)));
+        let _ = catch_unwind(AssertUnwindSafe(|| ran(&hook.state, step, running, now)));
         BUSY.store(false, Relaxed);
     }
     result
 }
 
-impl Hook {
-    fn ran(&self, step: u64, running: bool, now: Clock) {
-        let mut windows = windows();
-        let window = Process.ptr(step + WINDOW).filter(|_| running);
-        let parent = window.and_then(|_| Process.ptr(step + PARENT)).unwrap_or_default();
-        let is_new = windows.ran(step, window.is_some());
-        if let Some(window) = window.filter(|_| is_new) {
-            (self.opened)(Window { step, window, parent });
-        }
-        if let Some(follower) = FOLLOWER.get() {
-            follower(&Ran {
-                step,
-                parent,
-                now,
-                windows: &windows,
-            });
-        }
+/// Follows a window whose step has just run.
+fn ran(opened: &Opened, step: u64, running: bool, now: Clock) {
+    let mut windows = windows();
+    let window = Process.ptr(step + WINDOW).filter(|_| running);
+    let parent = window.and_then(|_| Process.ptr(step + PARENT)).unwrap_or_default();
+    let is_new = windows.ran(step, window.is_some());
+    if let Some(window) = window.filter(|_| is_new) {
+        opened(Window { step, window, parent });
+    }
+    if let Some(follower) = FOLLOWER.get() {
+        follower(&Ran {
+            step,
+            parent,
+            now,
+            windows: &windows,
+        });
     }
 }
 

@@ -3,11 +3,10 @@
 //! A menu is a chain of steps. Many are only created once the ones before are done, by a stored
 //! function that returns the new step.
 
-use crate::hook;
+use crate::hook::Slot;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 
 /// `Step** (const StdFunction*, Step** out, ...)`: calls a stored function.
 type CreateStep = unsafe extern "system" fn(u64, u64, u64, u64) -> u64;
@@ -27,26 +26,17 @@ pub struct Step {
     pub step: u64,
 }
 
-struct Hook {
-    original: CreateStep,
-    observer: Box<dyn Fn(Step) + Send + Sync>,
-}
+type Observer = Box<dyn Fn(Step) + Send + Sync>;
 
-static HOOK: OnceLock<Hook> = OnceLock::new();
+static HOOK: Slot<CreateStep, Observer> = Slot::new();
 
 /// Calls `observer`, on the game's thread, after each step is created.
 ///
 /// # Safety
 /// `address` must be that of the function described above.
 pub unsafe fn observe(address: u64, observer: impl Fn(Step) + Send + Sync + 'static) -> Result<(), String> {
-    let prepare = |original| {
-        // SAFETY: the original has this signature, or fewer parameters.
-        let original = unsafe { std::mem::transmute::<*const (), CreateStep>(original) };
-        let observer = Box::new(observer);
-        let _ = HOOK.set(Hook { original, observer });
-    };
     // SAFETY: the caller vouches for the function.
-    unsafe { hook::install(address, replacement as *const (), prepare) }
+    unsafe { HOOK.install(address, replacement, Box::new(observer)) }
 }
 
 unsafe extern "system" fn replacement(function: u64, out: u64, a3: u64, a4: u64) -> u64 {
@@ -65,7 +55,7 @@ unsafe extern "system" fn replacement(function: u64, out: u64, a3: u64, a4: u64)
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if let Ok(Some((creator, held))) = before {
             let step = Process.u64(out).unwrap_or(0);
-            (hook.observer)(Step { creator, held, step });
+            (hook.state)(Step { creator, held, step });
         }
     }));
     result

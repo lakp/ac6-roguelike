@@ -1,12 +1,11 @@
 //! Observes calls to the game's functions that add items to the inventory.
 
-use crate::hook;
+use crate::hook::Slot;
 use crate::process::Process;
 use crate::trace::callers;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 
 /// The functions that are observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,12 +42,9 @@ pub struct Call {
 /// caller's stack and back, which is harmless.
 type Function = unsafe extern "system" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u64;
 
-struct Hook {
-    original: Function,
-    observer: Box<dyn Fn(Call) + Send + Sync>,
-}
+type Observer = Box<dyn Fn(Call) + Send + Sync>;
 
-static HOOKS: [OnceLock<Hook>; 4] = [const { OnceLock::new() }; 4];
+static HOOKS: [Slot<Function, Observer>; 4] = [const { Slot::new() }; 4];
 
 /// Calls `observer`, on the calling game thread, before each call to the function.
 ///
@@ -65,18 +61,8 @@ pub unsafe fn observe(
         Layer::AddFromChest => detoured::<2>,
         Layer::NewEntry => detoured::<3>,
     };
-    let slot = &HOOKS[layer as usize];
-    if slot.get().is_some() {
-        return Err("already hooked".into());
-    }
-    let prepare = |original| {
-        // SAFETY: the original has this signature, or fewer parameters.
-        let original = unsafe { std::mem::transmute::<*const (), Function>(original) };
-        let observer = Box::new(observer);
-        let _ = slot.set(Hook { original, observer });
-    };
     // SAFETY: the caller vouches for `address`.
-    unsafe { hook::install(address, replacement as *const (), prepare) }
+    unsafe { HOOKS[layer as usize].install(address, replacement, Box::new(observer)) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,7 +85,7 @@ unsafe extern "system" fn detoured<const LAYER: usize>(
             }
             Layer::NewEntry => (None, a3),
         };
-        (hook.observer)(Call {
+        (hook.state)(Call {
             layer,
             item,
             quantity: quantity as i32,

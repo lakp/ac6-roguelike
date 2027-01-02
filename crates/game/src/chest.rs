@@ -1,11 +1,10 @@
 //! Changes what chests hold, just before the game hands it out.
 
-use crate::hook;
+use crate::hook::Slot;
 use crate::process::Process;
 use ac6rl_core::chest::Lot;
 use ac6rl_core::memory::Memory;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 
 /// `void (MapItemMan*, const Lot*, ...)`. Adds each item of the lot, and notes it for the small
 /// popup and the results screen.
@@ -15,28 +14,15 @@ type HandOut = unsafe extern "system" fn(u64, *const Lot, u64, u64) -> u64;
 pub type After = Box<dyn FnOnce()>;
 type Change = Box<dyn Fn(&Lot) -> Option<(Lot, After)> + Send + Sync>;
 
-struct Hook {
-    original: HandOut,
-    change: Change,
-}
-
-static HOOK: OnceLock<Hook> = OnceLock::new();
+static HOOK: Slot<HandOut, Change> = Slot::new();
 
 /// Lets `change`, called on the game's thread, replace each lot before it is handed out.
 ///
 /// # Safety
 /// `address` must be that of the function described above.
 pub unsafe fn change_lots(address: u64, change: Change) -> Result<(), String> {
-    if HOOK.get().is_some() {
-        return Err("already hooked".into());
-    }
-    let prepare = |original| {
-        // SAFETY: the original has this signature, or fewer parameters.
-        let original = unsafe { std::mem::transmute::<*const (), HandOut>(original) };
-        let _ = HOOK.set(Hook { original, change });
-    };
     // SAFETY: the caller vouches for `address`.
-    unsafe { hook::install(address, replacement as *const (), prepare) }
+    unsafe { HOOK.install(address, replacement, change) }
 }
 
 unsafe extern "system" fn replacement(manager: u64, lot: *const Lot, a3: u64, a4: u64) -> u64 {
@@ -46,7 +32,7 @@ unsafe extern "system" fn replacement(manager: u64, lot: *const Lot, a3: u64, a4
         // SAFETY: just checked, and any contents are valid.
         readable
             .then(|| unsafe { lot.read_unaligned() })
-            .and_then(|l| (hook.change)(&l))
+            .and_then(|l| (hook.state)(&l))
     }));
     let Some((new, after)) = changed.unwrap_or(None) else {
         // SAFETY: forwards the game's own arguments.

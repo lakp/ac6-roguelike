@@ -1,10 +1,9 @@
 //! Makes everything but the player's AC die in one hit.
 
-use crate::hook;
+use crate::hook::Slot;
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// `(Health*, int newAp, ...)`. Runs when anyone's AP changes.
@@ -23,14 +22,13 @@ pub struct Hit {
 /// Current AP in `Health`.
 const CURRENT: u64 = 0x278;
 
-struct Hook {
-    original: SetHealth,
+struct State {
     /// Where the pointer to `WorldChrMan` is.
     characters: u64,
     observer: Box<dyn Fn(Hit) + Send + Sync>,
 }
 
-static HOOK: OnceLock<Hook> = OnceLock::new();
+static HOOK: Slot<SetHealth, State> = Slot::new();
 static ONE_HIT: AtomicBool = AtomicBool::new(false);
 
 /// Turns it on or off. Applies to allies too. The first `observer` is told of each hit, on the
@@ -46,21 +44,15 @@ pub unsafe fn one_hit_kills(
     observer: impl Fn(Hit) + Send + Sync + 'static,
 ) -> Result<(), String> {
     ONE_HIT.store(on, Relaxed);
-    if !on || HOOK.get().is_some() {
+    if !on || HOOK.is_installed() {
         return Ok(());
     }
-    let prepare = |original| {
-        // SAFETY: the original has this signature, or fewer parameters.
-        let original = unsafe { std::mem::transmute::<*const (), SetHealth>(original) };
-        let observer = Box::new(observer);
-        let _ = HOOK.set(Hook {
-            original,
-            characters,
-            observer,
-        });
+    let state = State {
+        characters,
+        observer: Box::new(observer),
     };
     // SAFETY: the caller vouches for the function.
-    unsafe { hook::install(set_health, replacement as *const (), prepare) }
+    unsafe { HOOK.install(set_health, replacement, state) }
 }
 
 /// The player's `Health`.
@@ -73,7 +65,7 @@ unsafe extern "system" fn replacement(health: u64, new: i32, a3: u64, a4: u64) -
     let Some(hook) = HOOK.get() else { return 0 };
     let ap = || Process.i32(health + CURRENT);
     let before = ap().filter(|before| ONE_HIT.load(Relaxed) && new < *before);
-    let fatal = before.filter(|_| player(hook.characters).is_some_and(|p| p != health));
+    let fatal = before.filter(|_| player(hook.state.characters).is_some_and(|p| p != health));
     // SAFETY: the game's own arguments, except for a valid amount of AP.
     let result = unsafe { (hook.original)(health, if fatal.is_some() { 0 } else { new }, a3, a4) };
     if let Some((before, after)) = fatal.zip(ap()) {
@@ -83,7 +75,7 @@ unsafe extern "system" fn replacement(health: u64, new: i32, a3: u64, a4: u64) -
             normal: new,
             after,
         };
-        let _ = catch_unwind(AssertUnwindSafe(|| (hook.observer)(hit)));
+        let _ = catch_unwind(AssertUnwindSafe(|| (hook.state.observer)(hit)));
     }
     result
 }

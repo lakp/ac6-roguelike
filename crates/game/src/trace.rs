@@ -1,8 +1,7 @@
 //! Observes calls to some of the game's functions.
 
-use crate::hook;
+use crate::hook::Slot;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
 /// A function with up to six parameters, none of which is a fraction. The last two are on the stack, where
@@ -13,7 +12,7 @@ pub type Observer = Box<dyn Fn([u64; 4], Vec<u64>) + Send + Sync>;
 
 /// How many functions can be observed.
 const MOST: usize = 2;
-static HOOKS: [OnceLock<(Function, Observer)>; MOST] = [const { OnceLock::new() }; MOST];
+static HOOKS: [Slot<Function, Observer>; MOST] = [const { Slot::new() }; MOST];
 
 /// Calls `observer`, on the game's thread, before each call to the function. `SLOT` has to be a different
 /// one for each function.
@@ -22,25 +21,15 @@ static HOOKS: [OnceLock<(Function, Observer)>; MOST] = [const { OnceLock::new() 
 /// `address` must be that of such a function.
 pub unsafe fn observe<const SLOT: usize>(address: u64, observer: Observer) -> Result<(), String> {
     const { assert!(SLOT < MOST) };
-    if HOOKS[SLOT].get().is_some() {
-        return Err("already in use".into());
-    }
-    let prepare = |original| {
-        // SAFETY: the original has this signature, or fewer parameters.
-        let original = unsafe { std::mem::transmute::<*const (), Function>(original) };
-        let _ = HOOKS[SLOT].set((original, observer));
-    };
     // SAFETY: the caller vouches for `address`.
-    unsafe { hook::install(address, called::<SLOT> as *const (), prepare) }
+    unsafe { HOOKS[SLOT].install(address, called::<SLOT>, observer) }
 }
 
 unsafe extern "system" fn called<const SLOT: usize>(a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64 {
-    let Some((original, observer)) = HOOKS[SLOT].get() else {
-        return 0;
-    };
-    let _ = catch_unwind(AssertUnwindSafe(|| observer([a1, a2, a3, a4], callers())));
+    let Some(hook) = HOOKS[SLOT].get() else { return 0 };
+    let _ = catch_unwind(AssertUnwindSafe(|| (hook.state)([a1, a2, a3, a4], callers())));
     // SAFETY: forwards the game's own arguments.
-    unsafe { original(a1, a2, a3, a4, a5, a6) }
+    unsafe { (hook.original)(a1, a2, a3, a4, a5, a6) }
 }
 
 /// Return addresses, innermost first.

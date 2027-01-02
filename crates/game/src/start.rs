@@ -1,8 +1,7 @@
 //! The start of a new game, and what the player's AC is made of.
 
-use crate::hook;
+use crate::hook::Slot;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 
 /// `void (int mode, PlayerGameData*, int row)`. Gives the player the start of a new game, as the row
 /// of `CharaInitParam` describes it. Runs before the title screen, too.
@@ -10,33 +9,20 @@ type Reset = unsafe extern "system" fn(u64, u64, u64, u64) -> u64;
 /// Gets the mode and the row.
 type Before = Box<dyn Fn(u32, u32) + Send + Sync>;
 
-struct Hook {
-    original: Reset,
-    before: Before,
-}
-
-static HOOK: OnceLock<Hook> = OnceLock::new();
+static HOOK: Slot<Reset, Before> = Slot::new();
 
 /// Runs `before` whenever the game is about to do this, on its thread.
 ///
 /// # Safety
 /// `address` must be that of the function described above.
 pub unsafe fn before_reset(address: u64, before: Before) -> Result<(), String> {
-    if HOOK.get().is_some() {
-        return Err("already hooked".into());
-    }
-    let prepare = |original| {
-        // SAFETY: the original has this signature, or fewer parameters.
-        let original = unsafe { std::mem::transmute::<*const (), Reset>(original) };
-        let _ = HOOK.set(Hook { original, before });
-    };
     // SAFETY: the caller vouches for the function.
-    unsafe { hook::install(address, replacement as *const (), prepare) }
+    unsafe { HOOK.install(address, replacement, before) }
 }
 
 unsafe extern "system" fn replacement(mode: u64, player: u64, row: u64, a4: u64) -> u64 {
     let Some(hook) = HOOK.get() else { return 0 };
-    let _ = catch_unwind(AssertUnwindSafe(|| (hook.before)(mode as u32, row as u32)));
+    let _ = catch_unwind(AssertUnwindSafe(|| (hook.state)(mode as u32, row as u32)));
     // SAFETY: the game's own arguments.
     unsafe { (hook.original)(mode, player, row, a4) }
 }

@@ -3,7 +3,7 @@
 //! The game lists the missions that have a rank in the save. The others are added just before the menu makes its rows,
 //! so the save stays as it is.
 
-use crate::hook;
+use crate::hook::{Function, Slot};
 use crate::process::Process;
 use ac6rl_core::memory::Memory;
 use std::sync::OnceLock;
@@ -22,7 +22,7 @@ struct List {
     room: *mut i32,
 }
 
-static FUNCTIONS: OnceLock<(OpenMenu, Grow)> = OnceLock::new();
+static HOOK: Slot<OpenMenu, Grow> = Slot::new();
 static MISSIONS: OnceLock<Vec<i32>> = OnceLock::new();
 
 /// Has the list show what `show` is given, once it is.
@@ -30,15 +30,8 @@ static MISSIONS: OnceLock<Vec<i32>> = OnceLock::new();
 /// # Safety
 /// The addresses must be those of the functions described above.
 pub unsafe fn open_list(open_menu: u64, grow: u64) -> Result<(), String> {
-    // SAFETY: the caller vouches for the address.
-    let grow = unsafe { std::mem::transmute::<*const (), Grow>(grow as _) };
-    let prepare = |original| {
-        // SAFETY: the original has this signature.
-        let original = unsafe { std::mem::transmute::<*const (), OpenMenu>(original) };
-        let _ = FUNCTIONS.set((original, grow));
-    };
-    // SAFETY: the caller vouches for the address.
-    unsafe { hook::install(open_menu, replacement as *const (), prepare) }
+    // SAFETY: the caller vouches for the addresses.
+    unsafe { HOOK.install(open_menu, replacement, Grow::at(grow as _)) }
 }
 
 /// Sets the missions to show, in this order. They are to include every one that can have a rank.
@@ -47,15 +40,13 @@ pub fn show(rows: Vec<i32>) {
 }
 
 unsafe extern "system" fn replacement(a: u64, b: u64, model: *const u64) -> u64 {
-    let Some((open_menu, grow)) = FUNCTIONS.get() else {
-        return 0;
-    };
+    let Some(hook) = HOOK.get() else { return 0 };
     // SAFETY: forwards the game's own arguments. The model is the menu's, which has no rows yet.
     unsafe {
         if let Some(missions) = MISSIONS.get() {
-            fill(*model, missions, *grow);
+            fill(*model, missions, hook.state);
         }
-        open_menu(a, b, model)
+        (hook.original)(a, b, model)
     }
 }
 

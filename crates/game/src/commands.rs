@@ -4,14 +4,13 @@
 //! its class's table. That entry is replaced here, not the function's code.
 
 use crate::grants::Allow;
-use crate::hook;
+use crate::hook::Slot;
 use crate::locate;
 use crate::module::GameModule;
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::memory::Memory;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 
 /// `void (Handler*, Command*, Context*)`
 type Handler = unsafe extern "system" fn(u64, u64, u64, u64) -> u64;
@@ -34,12 +33,11 @@ const GIVE_ITEM: i32 = 250;
 pub type Observer = Box<dyn Fn(i32, &dyn Fn() -> Vec<Option<i32>>) -> bool + Send + Sync>;
 
 struct Filter {
-    original: Handler,
     allow: Allow,
     observer: Observer,
 }
 
-static FILTER: OnceLock<Filter> = OnceLock::new();
+static HOOK: Slot<Handler, Filter> = Slot::new();
 
 /// Where commands are now filtered.
 #[derive(Clone, Debug)]
@@ -78,18 +76,8 @@ pub unsafe fn filter_items(
     let [entry] = entries[..] else {
         return Err(format!("{} classes use the handler", entries.len()));
     };
-    // SAFETY: the function starts like a handler, and calls the one the caller vouches for.
-    let original = unsafe { std::mem::transmute::<*const (), Handler>(handler as _) };
-    let filter = Filter {
-        original,
-        allow,
-        observer,
-    };
-    if FILTER.set(filter).is_err() {
-        return Err("already replaced".into());
-    }
-    // SAFETY: the entry holds the handler, which the replacement hands everything on to.
-    unsafe { hook::replace_entry(entry, filtered as *const ()) }?;
+    // SAFETY: the entry holds the handler, which starts like one and calls the function that the caller vouches for.
+    unsafe { HOOK.install_entry(entry, filtered, Filter { allow, observer }) }?;
     Ok(Installed {
         handler,
         entry,
@@ -104,7 +92,8 @@ fn is_handler(function: u64) -> bool {
 }
 
 unsafe extern "system" fn filtered(handler: u64, command: u64, context: u64, a4: u64) -> u64 {
-    let Some(filter) = FILTER.get() else { return 0 };
+    let Some(hook) = HOOK.get() else { return 0 };
+    let filter = &hook.state;
     let allowed = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the game passes a command.
         let Some(number) = (unsafe { call(command, NUMBER, 0) }) else {
@@ -120,7 +109,7 @@ unsafe extern "system" fn filtered(handler: u64, command: u64, context: u64, a4:
         return 0;
     }
     // SAFETY: forwards the game's own arguments.
-    unsafe { (filter.original)(handler, command, context, a4) }
+    unsafe { (hook.original)(handler, command, context, a4) }
 }
 
 /// Calls one of a command's own functions, none of which changes anything.

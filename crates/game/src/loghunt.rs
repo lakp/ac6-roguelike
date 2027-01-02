@@ -1,13 +1,12 @@
 //! Changes the Loghunt rewards that the results screen shows.
 
-use crate::hook;
+use crate::hook::Slot;
 use crate::process::Process;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::loghunt::Reached;
 use ac6rl_core::memory::Memory;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::OnceLock;
 
 /// The game's functions for Loghunt rewards.
 #[derive(Clone, Copy, Debug)]
@@ -37,14 +36,10 @@ pub struct Changes {
     pub unlisted: fn(&[ItemId]),
 }
 
-struct Hook {
-    give_all: GiveAll,
-    grow: u64,
-    changes: Changes,
-}
-
-static STATE: OnceLock<State> = OnceLock::new();
-static HOOK: OnceLock<Hook> = OnceLock::new();
+/// Helps the other one, and does nothing without it.
+static STATE: Slot<State> = Slot::new();
+/// What to change, and the function that makes room.
+static GIVE_ALL: Slot<GiveAll, (Changes, u64)> = Slot::new();
 
 thread_local! {
     /// The parts to replace, while `give_all` runs on this thread.
@@ -56,39 +51,24 @@ thread_local! {
 /// # Safety
 /// The addresses must be those of the functions described above.
 pub unsafe fn replace(functions: Functions, changes: Changes) -> Result<(), String> {
-    if HOOK.get().is_some() || STATE.get().is_some() {
-        return Err("already hooked".into());
+    // SAFETY: the caller vouches for the addresses.
+    unsafe {
+        STATE.install(functions.state, state, ())?;
+        GIVE_ALL.install(functions.give_all, give_all, (changes, functions.grow))
     }
-    // SAFETY (all): the caller vouches for the addresses. The originals have these signatures, or
-    // fewer parameters.
-    let prepare = |original| {
-        let _ = STATE.set(unsafe { std::mem::transmute::<*const (), State>(original) });
-    };
-    // Changes nothing yet: that takes the other hook.
-    unsafe { hook::install(functions.state, state as *const (), prepare) }?;
-    let prepare = |original| {
-        let give_all = unsafe { std::mem::transmute::<*const (), GiveAll>(original) };
-        let grow = functions.grow;
-        let _ = HOOK.set(Hook {
-            give_all,
-            grow,
-            changes,
-        });
-    };
-    unsafe { hook::install(functions.give_all, give_all as *const (), prepare) }
 }
 
 unsafe extern "system" fn state(loghunt: u64, item: u64, a3: u64, a4: u64) -> u64 {
     const MISSING: u32 = 1;
     /// Not yet available. The game then moves on to the next reward.
     const LOCKED: u64 = 0;
-    let Some(original) = STATE.get() else { return LOCKED };
+    let Some(hook) = STATE.get() else { return LOCKED };
     // The game may reuse the item's memory during the call.
     let id = Process.i32(item).map(|id| ItemId(id as u32));
     // SAFETY: forwards the game's own arguments.
-    let state = unsafe { original(loghunt, item, a3, a4) };
+    let state = unsafe { (hook.original)(loghunt, item, a3, a4) };
     let replaced = catch_unwind(AssertUnwindSafe(|| {
-        let part = id.filter(|id| HOOK.get().is_some_and(|h| (h.changes.is_replaced)(*id)));
+        let part = id.filter(|id| GIVE_ALL.get().is_some_and(|h| (h.state.0.is_replaced)(*id)));
         REACHED.with_borrow_mut(|reached| {
             let Some((part, reached)) = part.zip(reached.as_mut()) else {
                 return false;
@@ -104,19 +84,17 @@ unsafe extern "system" fn state(loghunt: u64, item: u64, a3: u64, a4: u64) -> u6
 }
 
 unsafe extern "system" fn give_all(loghunt: u64, out: u64, a3: u64, a4: u64) -> u64 {
-    let Some(hook) = HOOK.get() else { return out };
+    let Some(hook) = GIVE_ALL.get() else { return out };
+    let (changes, grow) = &hook.state;
     REACHED.set(Some(Vec::new()));
     // SAFETY: forwards the game's own arguments.
-    let list = unsafe { (hook.give_all)(loghunt, out, a3, a4) };
+    let list = unsafe { (hook.original)(loghunt, out, a3, a4) };
     let reached = REACHED.take().unwrap_or_default();
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let parts = (hook.changes.give)(&reached);
+        let parts = (changes.give)(&reached);
         // SAFETY: the game has just made the list, and only this thread knows it.
-        let listed = parts
-            .iter()
-            .take_while(|p| unsafe { append(hook.grow, list, **p) })
-            .count();
-        (hook.changes.unlisted)(&parts[listed..]);
+        let listed = parts.iter().take_while(|p| unsafe { append(*grow, list, **p) }).count();
+        (changes.unlisted)(&parts[listed..]);
     }));
     list
 }

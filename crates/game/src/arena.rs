@@ -3,8 +3,7 @@
 //! The game only lets them fight those they have beaten and the first one they have not. The list's window holds that
 //! one, so it is enough to put the selected opponent there. The save, and who counts as beaten, stay as they are.
 
-use crate::hook;
-use std::sync::OnceLock;
+use crate::hook::{Function, Slot};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::SeqCst};
 
 /// `void (Window*)`. Shows the details of the selected opponent, once per frame.
@@ -26,48 +25,37 @@ pub struct Functions {
     pub look: u64,
 }
 
-static SHOW: OnceLock<(Show, Selected)> = OnceLock::new();
-static LOOK: OnceLock<Look> = OnceLock::new();
+static SHOW: Slot<Show, Selected> = Slot::new();
+/// Helps the other one, and does nothing without it: who cannot be fought is not to look as if they could.
+static LOOK: Slot<Look> = Slot::new();
 
 /// Opens the whole list.
 ///
 /// # Safety
 /// The addresses must be those of the functions described above.
 pub unsafe fn open_list(functions: Functions) -> Result<(), String> {
-    // SAFETY: the caller vouches for the address.
-    let selected = unsafe { std::mem::transmute::<*const (), Selected>(functions.selected as _) };
-    let show = |original| {
-        // SAFETY: the original has this signature.
-        let original = unsafe { std::mem::transmute::<*const (), Show>(original) };
-        let _ = SHOW.set((original, selected));
-    };
-    let look = |original| {
-        // SAFETY: the same.
-        let original = unsafe { std::mem::transmute::<*const (), Look>(original) };
-        let _ = LOOK.set(original);
-    };
     // SAFETY: the caller vouches for the addresses.
     unsafe {
-        hook::install(functions.show, show_replacement as *const (), show)?;
-        hook::install(functions.look, look_replacement as *const (), look)
+        LOOK.install(functions.look, look_replacement, ())?;
+        SHOW.install(functions.show, show_replacement, Selected::at(functions.selected as _))
     }
 }
 
 unsafe extern "system" fn show_replacement(window: u64) {
-    let Some((show, selected)) = SHOW.get() else { return };
+    let Some(hook) = SHOW.get() else { return };
     // SAFETY: forwards the game's own argument, which is good for the other function as well.
     unsafe {
-        show(window);
-        offer_selected(window, *selected);
+        (hook.original)(window);
+        offer_selected(window, hook.state);
     }
 }
 
 unsafe extern "system" fn look_replacement(row: u64, out: *mut u64) -> *mut u64 {
-    let Some(look) = LOOK.get() else { return out };
+    let Some(hook) = LOOK.get() else { return out };
     // SAFETY: forwards the game's own arguments. The original has just written to `out`.
     unsafe {
-        let result = look(row, out);
-        if *out == LATER {
+        let result = (hook.original)(row, out);
+        if *out == LATER && SHOW.is_installed() {
             *out = NEXT;
         }
         result
@@ -113,6 +101,43 @@ mod tests {
             }
         }
         out
+    }
+
+    #[inline(never)]
+    unsafe extern "system" fn show(window: u64) {
+        std::hint::black_box(window);
+    }
+
+    #[inline(never)]
+    unsafe extern "system" fn look(_: u64, out: *mut u64) -> *mut u64 {
+        // SAFETY: only used with the number below.
+        unsafe { out.write_volatile(LATER) };
+        out
+    }
+
+    #[test]
+    fn opponents_look_open_only_if_they_are() {
+        let look = std::hint::black_box(look as Look);
+        let looks = || {
+            let mut out = 0;
+            // SAFETY: the stand-in.
+            unsafe { look(0, &mut out) };
+            out
+        };
+        let functions = Functions {
+            show: 8,
+            selected: selected as *const () as u64,
+            look: look as *const () as u64,
+        };
+        // SAFETY: stand-ins, and an address where nothing is, which is refused.
+        unsafe {
+            assert!(open_list(functions).is_err());
+            assert!(LOOK.is_installed() && !SHOW.is_installed());
+            assert_eq!(looks(), LATER, "as in the unmodded game");
+            SHOW.install(show as *const () as u64, show_replacement, selected)
+                .unwrap();
+        }
+        assert_eq!(looks(), NEXT);
     }
 
     #[test]
