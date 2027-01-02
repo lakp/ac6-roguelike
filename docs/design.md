@@ -182,7 +182,7 @@ without a full wipe.
 | `unlock_all` | 1.1.1 | Yes, OS Tuning, arena fights in any order, and replays of missions that were never cleared |
 | `balance_slots` in percent, `ignore_starting_parts` | 1.2.0 | Yes, with 50 and 100, and both ways of counting the starting parts |
 | Repair of the `.ini` | 1.2.0 | An unknown setting was removed, and a file without problems was left alone |
-| Random starting weapon is put on the AC | 1.3.0 | Yes, after Illegal Entry, after a failed mission and with F4, for both arms and both sides of the back. Not after an ending. Rearranged since, not tried again yet |
+| Random starting weapon is put on the AC | 1.3.0 | Yes, after Illegal Entry, after a failed mission and with F4, for both arms and both sides of the back. Also after a full wipe in NG+ with 311 parts to remove and every part of the AC to swap. Not after an ending |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 
