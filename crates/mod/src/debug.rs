@@ -123,7 +123,7 @@ pub struct WeakEnemies {
 impl WeakEnemies {
     /// F3.
     pub fn press(&mut self, game: &Game) {
-        let health = game.function(SET_HEALTH).zip(game.slot("WorldChrMan"));
+        let health = game.function(SET_HEALTH).ok().zip(game.slot("WorldChrMan"));
         match game.tables().and_then(|t| t.rows(&Process, "NpcParam")) {
             Some(rows) => self.toggle(&rows, health),
             None => log!("F3: ignored, the enemy table is not loaded"),

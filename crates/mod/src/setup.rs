@@ -154,14 +154,11 @@ fn replace_start(module: &GameModule, recorder: &mut Recorder, delay: Duration) 
 
 /// Keeps the game from giving the parts of DLCs in the garage.
 fn hide_dlc_parts(game: &Game) {
-    let Some(function) = game.function(DLC_PARTS) else {
-        log!("ERROR: the parts of DLCs are not blocked, {DLC_PARTS} was not found with certainty");
-        return;
-    };
+    let function = game.function(DLC_PARTS);
     // SAFETY: the pattern identified exactly one place, inside the game's code.
-    match unsafe { grants::hide_dlc_parts(function) } {
+    match function.and_then(|f| unsafe { grants::hide_dlc_parts(f) }) {
         Ok(()) => detail!("{DLC_PARTS} hook: installed"),
-        Err(e) => log!("ERROR: {DLC_PARTS} hook: failed, the parts of DLCs are not blocked, {e}"),
+        Err(e) => log!("ERROR: the parts of DLCs are not blocked, {e}"),
     }
 }
 
@@ -169,9 +166,12 @@ fn hide_dlc_parts(game: &Game) {
 /// the state machines' commands, if those are filtered now.
 fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
     let module = &game.module;
-    let Some(function) = game.function(GIVE_FIXED) else {
-        log!("ERROR: fixed parts are not blocked, {GIVE_FIXED} was not found with certainty");
-        return None;
+    let function = match game.function(GIVE_FIXED) {
+        Ok(function) => function,
+        Err(e) => {
+            log!("ERROR: fixed parts are not blocked, {e}");
+            return None;
+        }
     };
     let allow = |item| {
         let allowed = pool::may_be_fixed(item);
@@ -210,9 +210,7 @@ fn block_fixed_parts(game: &Game, recorder: &Recorder) -> Option<u64> {
 /// Finds what clears the arena record and the Loghunt.
 fn find_records(game: &Game) -> Option<Records> {
     let module = &game.module;
-    let clear_all = game.function(CLEAR_PROGRESS);
-    let records = clear_all.ok_or(format!("{CLEAR_PROGRESS} was not found with certainty"));
-    match records.and_then(|f| Records::find(module, f)) {
+    match game.function(CLEAR_PROGRESS).and_then(|f| Records::find(module, f)) {
         Ok(records) => {
             let at = records.functions().map(|f| format!("+{:#x}", module.rva(f)));
             detail!("a full wipe clears arena and Loghunt with {}", at.join(" "));
@@ -309,7 +307,7 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
 
 /// Finds what giving parts takes.
 fn find_giver(game: &Game, rewards: Rewards) -> Option<Giver> {
-    let Some((add_item, player)) = game.function(ANNOUNCE_ITEM).zip(game.player_data()) else {
+    let Some((add_item, player)) = game.function(ANNOUNCE_ITEM).ok().zip(game.player_data()) else {
         log!(
             "ERROR: no parts are given or reset, and chests and Loghunt are unchanged: what giving parts takes was not \
              found with certainty"
@@ -327,13 +325,13 @@ fn find_giver(game: &Game, rewards: Rewards) -> Option<Giver> {
 fn replace_rewards(game: &Game, giver: Giver) {
     let chests = || {
         // SAFETY: the pattern identified exactly one place, inside the game's code.
-        unsafe { giver.replace_chests(needed(game, EMPTY_CHEST)?) }
+        unsafe { giver.replace_chests(game.function(EMPTY_CHEST)?) }
     };
     let loghunt = || {
         let functions = Functions {
-            give_all: needed(game, GIVE_LOGHUNT)?,
-            state: needed(game, LOGHUNT_STATE)?,
-            grow: needed(game, LOGHUNT_GROW)?,
+            give_all: game.function(GIVE_LOGHUNT)?,
+            state: game.function(LOGHUNT_STATE)?,
+            grow: game.function(LOGHUNT_GROW)?,
         };
         let flags = game.event_flags();
         let flags = flags.ok_or("the event flags were not found with certainty")?;
@@ -352,9 +350,9 @@ fn replace_rewards(game: &Game, giver: Giver) {
 fn open_arena_list(game: &Game) {
     let open = || {
         let functions = arena::Functions {
-            show: needed(game, SHOW_OPPONENT)?,
-            selected: needed(game, SELECTED_OPPONENT)?,
-            look: needed(game, OPPONENT_LOOK)?,
+            show: game.function(SHOW_OPPONENT)?,
+            selected: game.function(SELECTED_OPPONENT)?,
+            look: game.function(OPPONENT_LOOK)?,
         };
         // SAFETY: each pattern identified exactly one place, inside the game's code.
         unsafe { arena::open_list(functions) }
@@ -367,13 +365,9 @@ fn open_arena_list(game: &Game) {
 
 /// Lets the player replay any mission, once the rules know them all.
 fn open_replay_list(game: &Game) {
-    /// Where the function is on 1.09.1, in case others look the same.
-    const MISSION_MENU_AT: u64 = 0x102_8B10;
     let open = || {
-        let menu = game.known(MISSION_MENU, MISSION_MENU_AT);
-        let menu = menu.ok_or(format!("{MISSION_MENU} was not found with certainty"))?;
-        let grow = needed(game, GROW_LIST)?;
-        // SAFETY: each pattern identified exactly one place, inside the game's code.
+        let (menu, grow) = (game.function(MISSION_MENU)?, game.function(GROW_LIST)?);
+        // SAFETY: each pattern identified one place, inside the game's code.
         unsafe { replay::open_list(menu, grow) }
     };
     match open() {
@@ -382,21 +376,9 @@ fn open_replay_list(game: &Game) {
     }
 }
 
-/// One of the game's functions, or why it cannot be used.
-fn needed(game: &Game, name: &str) -> Result<u64, String> {
-    game.function(name)
-        .ok_or(format!("{name} was not found with certainty"))
-}
-
 /// Follows the windows that open. Nearly everything that the rules do on the game's thread depends on that.
 fn follow_windows(game: &Game, recorder: &Recorder) {
-    /// Where the function is on 1.09.1, in case others look the same.
-    const RUN_WINDOW_AT: u64 = 0xD6_1AF0;
     const WITHOUT: &str = "missions earn no parts, parts are not reset, and the pause menu opens as usual";
-    let Some(run) = game.known(RUN_WINDOW, RUN_WINDOW_AT) else {
-        log!("ERROR: {WITHOUT}: {RUN_WINDOW} was not found with certainty");
-        return;
-    };
     let record = recorder.windows(&game.module);
     let opened = move |Window { step, window, parent }| {
         let name = window_name(step);
@@ -406,17 +388,18 @@ fn follow_windows(game: &Game, recorder: &Recorder) {
         record(&name, step, window, parent);
     };
     // SAFETY: the pattern identified one place, inside the game's code.
-    match unsafe { game_thread::install(run, opened) } {
+    let run = game.function(RUN_WINDOW);
+    match run.and_then(|run| unsafe { game_thread::install(run, opened) }) {
         Ok(()) => detail!("{RUN_WINDOW} hook: installed"),
-        Err(e) => log!("ERROR: {WITHOUT}: {RUN_WINDOW} hook: failed, {e}"),
+        Err(e) => log!("ERROR: {WITHOUT}: {e}"),
     }
 }
 
 /// Finds what shows new parts to the player.
 fn prepare_popups(game: &Game) {
-    let Some(create) = game.function(REWARD_POPUP) else {
-        log!("ERROR: popup: not available, {REWARD_POPUP} was not found with certainty");
-        return;
+    let create = match game.function(REWARD_POPUP) {
+        Ok(create) => create,
+        Err(e) => return log!("ERROR: popup: not available, {e}"),
     };
     let module = game.module.clone();
     let observer = move |event| match event {

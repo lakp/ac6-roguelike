@@ -180,18 +180,11 @@ impl Game {
         )
     }
 
-    /// One of the game's functions, if its pattern leaves no doubt about it.
-    pub fn function(&self, name: &str) -> Option<u64> {
+    /// One of the game's functions, or why it cannot be used.
+    pub fn function(&self, name: &str) -> Result<u64, String> {
         let found = self.found.get(name).and_then(Found::unique);
-        found.filter(|f| self.module.is_code(*f))
-    }
-
-    /// The same for one that may have others like it. `at` is where it is on 1.09.1.
-    pub fn known(&self, name: &str, at: u64) -> Option<u64> {
-        let expected = self.module.base + at;
-        let found = self.found.get(name)?;
-        let expected = found.targets.contains(&expected).then_some(expected);
-        self.function(name).or(expected.filter(|f| self.module.is_code(*f)))
+        let function = found.filter(|f| self.module.is_code(*f));
+        function.ok_or_else(|| format!("{name} was not found with certainty"))
     }
 }
 

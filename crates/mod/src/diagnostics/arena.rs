@@ -33,7 +33,7 @@ static REPOSITORY: OnceLock<u64> = OnceLock::new();
 static WINDOW: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
 pub fn prepare(game: &Game) {
-    if let Some((unlocked, beaten)) = game.function(IS_UNLOCKED).zip(game.function(IS_BEATEN)) {
+    if let (Ok(unlocked), Ok(beaten)) = (game.function(IS_UNLOCKED), game.function(IS_BEATEN)) {
         // SAFETY: each pattern identified one place, inside the game's code, with these parameters.
         let answers = unsafe {
             (

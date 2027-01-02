@@ -20,11 +20,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub fn install(game: &Game, code: &SharedSaver) {
     let module = &game.module;
     match game.function(CREATE_STEP) {
-        Some(function) => match observe_steps(module, function, code) {
+        Ok(function) => match observe_steps(module, function, code) {
             Ok(()) => log!("{CREATE_STEP} hook: installed"),
             Err(e) => log!("{CREATE_STEP} hook: failed, {e}"),
         },
-        None => log!("{CREATE_STEP} hook: skipped, the function was not found with certainty"),
+        Err(e) => log!("{CREATE_STEP} hook: skipped, {e}"),
     }
     let (owner, saver) = (module.clone(), Arc::clone(code));
     crash::observe(move |fault| log_fault(&owner, &saver, &fault));
@@ -34,9 +34,12 @@ pub fn install(game: &Game, code: &SharedSaver) {
         (ADD_FROM_CHEST, Layer::AddFromChest),
         (NEW_ENTRY, Layer::NewEntry),
     ] {
-        let Some(target) = game.function(name) else {
-            log!("{name} hook: skipped, the function was not found with certainty");
-            continue;
+        let target = match game.function(name) {
+            Ok(target) => target,
+            Err(e) => {
+                log!("{name} hook: skipped, {e}");
+                continue;
+            }
         };
         let (owner, code) = (module.clone(), Arc::clone(code));
         let observer = move |call: Call| log_call(&owner, &code, name, &call);
@@ -52,11 +55,9 @@ pub fn install(game: &Game, code: &SharedSaver) {
 /// Records who asks for menus. For the pause menu, that should lead to where the game checks its button.
 fn observe_requests(game: &Game, code: &SharedSaver) {
     const MOST: u32 = 60;
-    /// Where it is on 1.09.1, in case other functions look the same.
-    const REQUEST_MENU_AT: u64 = 0xD8_35B0;
-    let Some(function) = game.known(REQUEST_MENU, REQUEST_MENU_AT) else {
-        log!("{REQUEST_MENU} hook: skipped, the function was not found with certainty");
-        return;
+    let function = match game.function(REQUEST_MENU) {
+        Ok(function) => function,
+        Err(e) => return log!("{REQUEST_MENU} hook: skipped, {e}"),
     };
     let record = trace_saver(&game.module, code, "MENU asked for by");
     let seen = Mutex::new((Muter::new(1), 0));

@@ -116,11 +116,8 @@ struct Rules {
 
 impl Rules {
     fn new(config: &Config, setup: Setup, recorder: Recorder) -> Self {
-        /// Where these are on 1.09.1, in case other functions look the same.
-        const EQUIP_AT: u64 = 0x46_E9F0;
-        const REMOVE_ITEM_AT: u64 = 0x47_5150;
         let Setup { game, giver, records } = setup;
-        let functions = game.known(EQUIP, EQUIP_AT).zip(game.known(REMOVE_ITEM, REMOVE_ITEM_AT));
+        let functions = game.function(EQUIP).ok().zip(game.function(REMOVE_ITEM).ok());
         let functions = functions.map(|(equip, remove)| StartFunctions { equip, remove });
         Self {
             game,
