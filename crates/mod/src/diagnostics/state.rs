@@ -392,12 +392,7 @@ fn log_flags(s: &Snapshot) {
 }
 
 fn log_inventory(inv: &Inventory) {
-    log!(
-        "inventory: {} entries, slots {}, {} distinct items",
-        inv.count,
-        inv.slots,
-        inv.items.len()
-    );
+    log!("inventory: {} distinct items", inv.items.len());
     for (item, n) in &inv.items {
         log!("  {item} x{n}");
     }

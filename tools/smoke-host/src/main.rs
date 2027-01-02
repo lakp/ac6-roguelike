@@ -743,8 +743,9 @@ mod host {
 
         let (gdm, player, list) = (Block::new(0x200), Block::new(0x800), Block::new(0x40));
         gdm.put(0x08, player.0);
-        player.put(0x610, list.0);
-        player.put(0x618, 4i32);
+        player.put(0x630, list.0);
+        player.put(0x61C, 64i32);
+        player.put(0x670, 67i32);
         list.put(0x00, 1i32);
         list.put(0x04, 0x53DF_D240u32); // AG-J-098 JOSO
         list.put(0x08, 1i32);

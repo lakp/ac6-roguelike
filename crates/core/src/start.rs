@@ -3,13 +3,12 @@
 
 use crate::catalogue;
 use crate::flags::Snapshot;
-use crate::inventory::{Inventory, PLAYER_GAME_DATA};
+use crate::inventory::{self, INVENTORY, Inventory, PLAYER_GAME_DATA, Unreadable};
 use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at};
 use crate::params::{Change, Tables};
 use crate::tuning::Tuning;
 use std::collections::BTreeSet;
-use std::fmt;
 
 /// The columns of `CharaInitParam` for equipment, the kind of part in each, and the part that a new
 /// game starts with. Apart from the frame, it is what the unmodded game gives.
@@ -149,15 +148,6 @@ pub struct Parts {
     slots: Vec<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unreadable(String);
-
-impl fmt::Display for Unreadable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 /// Head, core, arms and legs: the slot for each, and what the rows of its parts start with. An AC
 /// always has them.
 const FRAME: [(u32, u32); 4] = [(0x12, 50), (0x13, 51), (0x14, 52), (0x15, 53)];
@@ -175,44 +165,19 @@ impl Parts {
         const EQUIPMENT: u64 = 0x230;
         const SLOTS: u64 = 0x1C;
         const SLOT_COUNT: usize = 0x34;
-        const INVENTORY: u64 = 0x3D0;
-        /// Places before this number are for other things, in another list.
-        const FIRST: u64 = 0x1C;
-        const LIST: u64 = 0x30;
-        const LAST: u64 = 0x70;
-        const ENTRY: usize = 0x10;
-        const MOST: u32 = 20_000;
 
         let missing = |what: &str| Unreadable(format!("{what} cannot be read"));
         let player = mem.ptr(game_data_man + PLAYER_GAME_DATA).ok_or(missing("the player"))?;
         let equipment = player + EQUIPMENT;
-        let inventory = equipment + INVENTORY;
-        let number = |at| mem.i32(at).and_then(|n| u32::try_from(n).ok());
         let slots = mem.bytes(equipment + SLOTS, 4 * SLOT_COUNT).ok_or(missing("the AC"))?;
         let slots: Vec<_> = (0..SLOT_COUNT).filter_map(|i| u32_at(&slots, 4 * i)).collect();
-        let range = number(inventory + FIRST).zip(number(inventory + LAST));
-        let (first, last) = range.ok_or(missing("the size of the inventory"))?;
-        let count = (last + 1).saturating_sub(first);
-        if count > MOST {
-            return Err(Unreadable(format!("the inventory has {count} entries")));
-        }
-        let list = mem.ptr(inventory + LIST).ok_or(missing("the inventory"))?;
-        let raw = mem
-            .bytes(list, count as usize * ENTRY)
-            .ok_or(missing("the inventory"))?;
-        let entries: Vec<_> = (first..)
-            .zip(raw.as_chunks::<ENTRY>().0)
-            .filter_map(|(index, e)| {
-                let (handle, item) = (u32_at(e, 0)?, u32_at(e, 4)?);
-                (handle != 0 && handle != u32::MAX && u32_at(e, 8)? != 0).then_some((index, ItemId(item)))
-            })
-            .collect();
+        let entries = inventory::entries(mem, player)?;
 
         for (slot, kind) in FRAME {
             let part = entries
                 .iter()
-                .find(|e| slots.get(slot as usize) == Some(&e.0))
-                .map(|e| e.1);
+                .find(|e| slots.get(slot as usize) == Some(&e.index))
+                .map(|e| e.item);
             let fits = |p: &ItemId| p.category() == Category::Protector && p.row() / 1_000_000 == kind;
             if !part.as_ref().is_some_and(fits) {
                 let part = part.map_or("nothing".into(), |p| p.to_string());
@@ -222,15 +187,15 @@ impl Parts {
         // Hidden weapons and things that are no parts have no name.
         let tuning = Tuning::read(mem, game_data_man);
         let wanted = |p| catalogue::name(p).is_some() || tuning.is_some_and(|t| t.lacks(p));
-        let parts = entries.into_iter().filter(|e| wanted(e.1)).map(|(index, item)| Part {
-            item,
-            index,
-            entry: list + u64::from(index - first) * ENTRY as u64,
-            slots: (0..).zip(&slots).filter(|s| *s.1 == index).map(|s| s.0).collect(),
+        let parts = entries.into_iter().filter(|e| wanted(e.item)).map(|e| Part {
+            item: e.item,
+            index: e.index,
+            entry: e.address,
+            slots: (0..).zip(&slots).filter(|s| *s.1 == e.index).map(|s| s.0).collect(),
         });
         Ok(Self {
             equipment,
-            inventory,
+            inventory: player + INVENTORY,
             parts: parts.collect(),
             slots,
         })
@@ -286,6 +251,7 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::fake::{PLAYER, with_entries};
     use crate::memory::fake::{BASE, FakeMemory};
     use crate::params::fake::with_tables;
     use std::collections::BTreeMap;
@@ -327,11 +293,7 @@ mod tests {
 
     fn inventory(items: impl IntoIterator<Item = ItemId>) -> Inventory {
         let items: BTreeMap<_, _> = items.into_iter().map(|i| (i, 1)).collect();
-        Inventory {
-            count: 0,
-            slots: 0,
-            items,
-        }
+        Inventory { items }
     }
 
     #[test]
@@ -357,22 +319,13 @@ mod tests {
 
     /// Slots of the AC and entries of the inventory, which start at 64.
     fn with_ac(slots: &[(usize, i32)], entries: &[u32]) -> FakeMemory {
-        let mut m = FakeMemory::new(0x2000);
-        let (player, list) = (0x100, 0x1000);
-        m.put_ptr(0x8, player);
+        let entries: Vec<_> = entries.iter().map(|item| (u32::from(*item != 0), *item, 1)).collect();
+        let mut m = with_entries(&entries);
         for slot in 0..0x34 {
-            m.put_i32(player + 0x24C + 4 * slot, -1);
+            m.put_i32(PLAYER + 0x24C + 4 * slot, -1);
         }
         for (slot, index) in slots {
-            m.put_i32(player + 0x24C + 4 * slot, *index);
-        }
-        m.put_i32(player + 0x61C, 64);
-        m.put_ptr(player + 0x630, list);
-        m.put_i32(player + 0x670, 63 + entries.len() as i32);
-        for (i, item) in entries.iter().enumerate() {
-            m.put_i32(list + 0x10 * i, i32::from(*item != 0));
-            m.put_i32(list + 0x10 * i + 4, *item as i32);
-            m.put_i32(list + 0x10 * i + 8, 1);
+            m.put_i32(PLAYER + 0x24C + 4 * slot, *index);
         }
         m
     }

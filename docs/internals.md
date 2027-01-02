@@ -262,6 +262,9 @@ during a replay.
 | `PlayerGameData` +0x74, +0x78 | COAM, and all COAM earned |
 | `PlayerGameData` +0x138 | OST chips |
 | `PlayerGameData` +0x1368 | Pointer to the levels of OS Tuning |
+| `PlayerGameData` +0x600 | `EquipInventoryData` |
+| `PlayerGameData` +0x630 | Pointer to the list of items that the game adds to and removes from. A copy of the one at +0x610, made by +0xc2a2c0 |
+| `PlayerGameData` +0x61C | Number of the list's first place. Those before it are in another list, at +0x640 |
 | `PlayerGameData` +0x670 | Last used index of the inventory. Slots before it can be empty, so the item count is not its length |
 
 `NpcParam` hit points decide the AP of ordinary enemies, but not of enemy ACs.

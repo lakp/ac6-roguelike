@@ -369,9 +369,7 @@ mod tests {
             *new.slot(slot) = (FIRST + index) as u32;
         }
         let list = new.entries.as_ptr() as u64;
-        new.put_pointer(0x610, list);
         new.put_pointer(0x630, list);
-        new.data[0x618 / 4] = ENTRIES as u32;
         new.data[0x61C / 4] = FIRST as u32;
         new.data[0x670 / 4] = (FIRST + ENTRIES - 1) as u32;
         let manager = [0, Box::into_raw(new) as u64];
