@@ -177,8 +177,8 @@ The developer build has a further section, `[diagnostics]`, see [diagnostics.md]
 | Public build without diagnostics | 0.17.0 | New game, mission and arena rewards, and a failed mission in NG+ |
 | Log that can be turned off | 1.0.0 | Yes |
 | `unlock_all` | 1.1.1 | Yes, OS Tuning, arena fights in any order, and replays of missions that were never cleared |
-| `balance_slots` in percent, `ignore_starting_parts` | 1.2.0 | Not tested in the game yet |
-| Repair of the `.ini` | 1.2.0 | Not tested in the game yet |
+| `balance_slots` in percent, `ignore_starting_parts` | 1.2.0 | Yes, with 50 and 100, and both ways of counting the starting parts |
+| Repair of the `.ini` | 1.2.0 | An unknown setting was removed, and a file without problems was left alone |
 
 **Shelved:** random parts for the first win against every arena opponent (`parts_per_arena_win`).
 

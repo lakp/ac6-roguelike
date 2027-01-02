@@ -54,15 +54,22 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let up_to_date = |messages: &[String]| messages.last().is_some_and(|m| m.ends_with("was brought up to date"));
 
+        let load_only = || {
+            let written = || fs::metadata(dir.join(INI)).unwrap().modified().unwrap();
+            let (before, loaded) = (written(), load(&dir));
+            assert_eq!(written(), before, "the file is left alone");
+            loaded
+        };
+
         let (defaults, messages) = load(&dir);
         assert!(up_to_date(&messages), "there was no file: {messages:?}");
-        assert_eq!(load(&dir), (defaults, vec![]));
+        assert_eq!(load_only(), (defaults, vec![]));
 
         fs::write(dir.join(INI), "[rewards]\nparts_per_chest = 3\nweapon_odds = 40").unwrap();
         let (config, messages) = load(&dir);
         assert_eq!(config.rewards.parts_per_chest, 3);
         assert!(up_to_date(&messages), "{messages:?}");
-        assert_eq!(load(&dir), (config, vec![]));
+        assert_eq!(load_only(), (config, vec![]));
 
         let files: Vec<_> = fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
         fs::remove_dir_all(&dir).unwrap();
