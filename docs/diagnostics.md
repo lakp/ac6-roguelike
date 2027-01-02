@@ -13,7 +13,7 @@ tools/package.sh --diagnostics
 ```
 
 This writes `target/ac6-roguelike-<version>-dev.zip`. Its `.ini` is set up for testing: `pause_button = pause_menu`,
-`log = true`, `keys = true` and `unlock_all = true`. These are also the defaults of this build. The file is
+`wipe_ng_plus_progress = true`, `log = true`, `keys = true` and `unlock_all = true`. These are also the defaults of this build. The file is
 [`dist/ac6-roguelike-dev.ini`](../dist/ac6-roguelike-dev.ini), and it has one more section:
 
 | `[diagnostics]` | Default | Meaning |

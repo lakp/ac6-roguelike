@@ -130,8 +130,8 @@ to the inventory when they are bought. One whose OS Tuning level is 0, as after 
 **Safeguards.** Nothing is removed if one of the functions was not found with certainty, or if the AC's frame is not where
 it must be. A part that is still on the AC stays. So do other hidden weapons and everything that is not a part.
 
-**Slots.** Left arm, right arm, left back and right back are 0 to 3. That order is not confirmed in the game yet: the
-developer build logs the slots as `now on the AC`. Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are
+**Slots.** Left arm, right arm, left back and right back are 0 to 3. The game itself puts the weapons of a new game in 0, 1
+and 3, and 2 takes weapons for the left back. Head, core, arms and legs are 0x12 to 0x15. Booster, generator and FCS are
 where the AC has one now. Only tanks have no booster; the game numbers the three one after another, so its slot is the one
 before the generator's.
 
