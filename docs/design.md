@@ -7,6 +7,7 @@ and the build for developers in [diagnostics.md](diagnostics.md).
 - [Settings](#settings)
 - [Status](#status)
 - [Version 0.17.0](#version-0170)
+- [Planned: version 1.2.0](#planned-version-120)
 
 ## Rules
 
@@ -211,3 +212,49 @@ is different when something goes wrong:
 - The new setting `unlock_all` under `[debug]` opens OS Tuning, the whole arena and the replay of every mission from
   the start.
 - The setting `lock_menus` is gone. The shop and training are always locked, and mission replay is unless `unlock_all` is on.
+
+## Planned: version 1.2.0
+
+Not built yet. The sections above describe 1.1.1.
+
+### Balancing
+
+`weapon_odds`, `frame_odds` and `internal_odds` go away. Two settings under `[rewards]` take their place:
+
+| Setting | Default | |
+|---|---|---|
+| `balance_slots` | 50 | How often a part is balanced, in percent, from 0 to 100 |
+| `ignore_starting_parts` | `true` | The frame and internal parts of the starter kit do not count for balancing. The starting weapon always does |
+
+- A balanced part goes to the slot with the fewest owned parts, of all 11. Ties are broken at random. Slots of which the
+  player owns everything are skipped.
+- Any other part is drawn from everything the player does not own, all equally likely.
+- The starting weapon and the VE-60SNA before the Ice Worm are drawn as before.
+
+Simulated for 36 rewards, with `ignore_starting_parts = true` except in the last row. The choices include the starter kit:
+
+| `balance_slots` | Choices per weapon slot | Choices per frame slot | Choices per internal slot | Runs in which a frame or internal slot has 2 choices or fewer | Runs with no weapon in the first 3 parts |
+|---|---|---|---|---|---|
+| 0 | 5.9 | 3.4 | 2.3 | 99% | 5% |
+| 25 | 4.9 | 3.7 | 3.2 | 36% | 9% |
+| 50 | 4.1 | 4.0 | 3.9 | 1% | 14% |
+| 75 | 3.6 | 4.3 | 4.2 | 0% | 21% |
+| 100 | 3.4 | 4.4 | 4.4 | 0% | 29% |
+| 50, `ignore_starting_parts = false` | 4.6 | 3.7 | 3.5 | 4% | 1% |
+
+### Repairing the `.ini`
+
+When the game starts, the mod rewrites an `.ini` that is out of date, with the descriptions of the current version:
+
+| In the file | After the repair |
+|---|---|
+| A valid setting | Keeps its value |
+| A missing setting | Added with its default |
+| An unknown setting | Removed |
+| A value that makes no sense, such as `balance_slots = true` | The default |
+| No file | A new one with the defaults |
+
+- A file without any of these problems is not touched.
+- The old file is kept as `ac6-roguelike.ini.bak`, in place of an earlier one. Comments of the player are only kept there.
+- The log names what was added, removed or replaced, with the old values.
+- If the file cannot be written, the log says so, and the settings are the same as after a repair.
