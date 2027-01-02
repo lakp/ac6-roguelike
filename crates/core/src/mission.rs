@@ -1,13 +1,42 @@
-//! Mission progress, which each mission reports through its own block of event flags.
+//! Missions: what their rows stand for, and their progress, which each reports through its own block of event flags.
 //!
 //! A mission's flags start at 2,100,000,000 + 10,000 x its `mstID`. The last four digits
 //! are the ID of the script event that sets the flag when it ends. A state machine starts
 //! the events and moves the mission on when certain ones have ended. It does not look at the
 //! flags: setting them by hand changes nothing.
 
-use crate::flags::Snapshot;
+use crate::flags::{MISSIONS, Snapshot};
 
-const FIRST: u32 = 2_100_000_000;
+/// Illegal Entry.
+pub const FIRST_MISSION: i32 = 2010;
+pub const GARAGE: i32 = 9001;
+
+/// What the row of the current mission in `MissionParam` stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// There is no mission, as at the title screen. For a moment, this is also so on the way from one to another.
+    None,
+    /// A mission of the story.
+    Story,
+    Garage,
+    /// An arena fight.
+    Arena,
+    /// Training, and rows that are not used.
+    Other,
+}
+
+impl Place {
+    pub fn of(row: i32) -> Self {
+        match row {
+            ..=-1 => Self::None,
+            1..=8999 => Self::Story,
+            GARAGE => Self::Garage,
+            9400..=9499 => Self::Arena,
+            _ => Self::Other,
+        }
+    }
+}
+
 const PER_MISSION: u32 = 10_000;
 
 const STARTED: u32 = 5401;
@@ -20,7 +49,7 @@ const SUCCESS_SCREEN: u32 = 5424;
 /// Name of a flag from the shared range.
 #[cfg(feature = "diagnostics")]
 pub fn label(flag: u32) -> Option<&'static str> {
-    if flag < FIRST {
+    if flag < MISSIONS {
         return None;
     }
     Some(match flag % PER_MISSION {
@@ -77,12 +106,10 @@ impl Wins {
 
     /// `row` is that of the current mission in `MissionParam`. Returns whether there was a new win.
     pub fn update(&mut self, row: i32, flags: &Snapshot) -> bool {
-        // The garage is 9001, the training missions are 92xx and the arena is 94xx.
-        const STORY: std::ops::Range<i32> = 1..9000;
-        let won = |f: &u32| *f >= FIRST && *f % PER_MISSION == WON;
+        let won = |f: &u32| *f >= MISSIONS && *f % PER_MISSION == WON;
         let won = flags.set_flags().into_iter().find(won);
         // A save can be loaded with the flag of its last win still on.
-        let new = won.is_some() && won != self.last && STORY.contains(&row);
+        let new = won.is_some() && won != self.last && Place::of(row) == Place::Story;
         self.last = won;
         new
     }
@@ -93,13 +120,22 @@ fn any(flags: &Snapshot, on: u32, off: &[u32]) -> bool {
     flags
         .set_flags()
         .iter()
-        .filter(|f| **f >= FIRST && **f % PER_MISSION == on)
+        .filter(|f| **f >= MISSIONS && **f % PER_MISSION == on)
         .any(|f| off.iter().all(|event| !flags.is_set(f - on + event)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_row_has_one_place() {
+        let rows = |place| (-5..10_000).filter(|row| Place::of(*row) == place).collect::<Vec<_>>();
+        assert_eq!(rows(Place::None), Vec::from_iter(-5..0));
+        assert_eq!(rows(Place::Story), Vec::from_iter(1..9000));
+        assert_eq!(rows(Place::Garage), [GARAGE]);
+        assert_eq!(rows(Place::Arena), Vec::from_iter(9400..9500));
+    }
 
     #[cfg(feature = "diagnostics")]
     #[test]

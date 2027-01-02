@@ -3,10 +3,40 @@
 //! The flag manager groups flags into fixed-size blocks and keeps the blocks in a
 //! red-black tree (an MSVC `std::map`) keyed by `flag / flags_per_group`. Within a
 //! block, flags are stored most significant bit first.
+//!
+//! The flags that the mod uses are all named here. Only those of a mission's own range are in [`mission`](crate::mission).
 
 use crate::memory::{Memory, u32_at, u64_at};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::ops::{Range, RangeInclusive};
+
+/// The menu for missions is open, from the first visit to the garage. Stays on.
+const MISSION_MENU: u32 = 3122;
+/// The same for Assembly.
+pub const ASSEMBLY: u32 = 3123;
+/// The game never turns this one on. Those around it belong to menus.
+pub const NEVER: u32 = 3198;
+/// The garage turns these on when the player comes back from the mission.
+pub const ILLEGAL_ENTRY_CLEARED: u32 = 3400;
+pub const ICE_WORM_CLEARED: u32 = 3430;
+/// Destroy the Ice Worm is the next mission. The garage turns it on in every playthrough.
+pub const ICE_WORM_NEXT: u32 = 3466;
+/// Chests, and more. Each comes on for good when it is emptied. Others are in the range of a mission.
+pub const CHESTS: Range<u32> = 4000..5000;
+/// The player is in the garage. Still on while a sortie loads.
+const IN_GARAGE: u32 = 5011;
+/// Counts as a win in every mission. The garage turns it off.
+pub const WIN: u32 = 5051;
+const SORTIE_LOADING: u32 = 5084;
+pub const ENDINGS_SEEN: RangeInclusive<u32> = 6000..=6002;
+pub const ARENA_RANKS_CLEARED: RangeInclusive<u32> = 6050..=6056;
+/// The garage turns these two kinds on when the player first comes back with the rank, or after beating the opponent.
+pub const LOGHUNT_RANKS: RangeInclusive<u32> = 6401..=6415;
+/// For the opponents that give a part.
+pub const ARENA_REWARDS: RangeInclusive<u32> = 6447..=6451;
+/// From here on, each mission has a range of its own.
+pub const MISSIONS: u32 = 2_100_000_000;
 
 const FLAGS_PER_GROUP: u64 = 0x1C;
 const BLOCK_SIZE: u64 = 0x20;
@@ -84,6 +114,16 @@ impl Snapshot {
             .get(&group)
             .and_then(|b| b.get(index as usize / 8))
             .is_some_and(|b| b & (0x80 >> (index % 8)) != 0)
+    }
+
+    /// Whether a save is loaded that has been to the garage. Loading one turns on all of its flags together.
+    pub fn in_a_save(&self) -> bool {
+        self.is_set(MISSION_MENU)
+    }
+
+    /// Whether the player is in the garage and stays there.
+    pub fn in_garage(&self) -> bool {
+        self.is_set(IN_GARAGE) && !self.is_set(SORTIE_LOADING)
     }
 
     pub fn set_flags(&self) -> Vec<u32> {

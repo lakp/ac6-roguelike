@@ -1,14 +1,8 @@
 //! Which of the windows that pause a mission may open: the pause menu and the failure menu look the same
 //! to the game, and only differ in who asks for them.
 
-use crate::start::FIRST_MISSION;
-use std::ops::Range;
+use crate::mission::{FIRST_MISSION, Place};
 use std::time::{Duration, Instant};
-
-/// Rows of story missions in `MissionParam`.
-pub const STORY: Range<i32> = 1..9000;
-/// Rows of arena fights.
-pub const ARENA: Range<i32> = 9400..9500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Opening {
@@ -95,7 +89,11 @@ impl Gate {
 
 /// Whether the pause menu is kept from opening there. Nothing is at stake in the first mission.
 fn blocked(row: i32) -> bool {
-    ARENA.contains(&row) || (STORY.contains(&row) && row != FIRST_MISSION)
+    match Place::of(row) {
+        Place::Story => row != FIRST_MISSION,
+        Place::Arena => true,
+        Place::None | Place::Garage | Place::Other => false,
+    }
 }
 
 #[cfg(test)]

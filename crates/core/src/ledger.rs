@@ -4,8 +4,8 @@ use crate::config::Rewards;
 use crate::flags::Snapshot;
 use crate::item::ItemId;
 use crate::loghunt::{Given, Reached, Reward, Sources};
+use crate::mission::FIRST_MISSION;
 use crate::mission::Wins;
-use crate::start::FIRST_MISSION;
 
 /// A number of random parts, with a name for what they are given for.
 pub type Gift = (&'static str, u32);

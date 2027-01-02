@@ -1,27 +1,21 @@
 //! What a death resets besides the story and the parts, if the settings say so.
 
+use crate::flags::{ARENA_RANKS_CLEARED, ARENA_REWARDS, CHESTS, ENDINGS_SEEN, LOGHUNT_RANKS, MISSIONS};
 use crate::memory::{Memory, u32_at};
 use crate::params::{Tables, lot_part};
 use std::collections::BTreeSet;
-use std::ops::RangeInclusive;
 
-/// Flags for progress that outlasts the story: the endings seen, arena ranks cleared, Loghunt ranks reached, and
-/// arena opponents beaten that give a part.
-const PROGRESS: [RangeInclusive<u32>; 4] = [6000..=6002, 6050..=6056, 6401..=6415, 6447..=6451];
-
+/// The flags for progress that outlasts the story.
 pub fn progress() -> Vec<u32> {
-    PROGRESS.into_iter().flatten().collect()
+    let all = [ENDINGS_SEEN, ARENA_RANKS_CLEARED, LOGHUNT_RANKS, ARENA_REWARDS];
+    all.into_iter().flatten().collect()
 }
 
-/// The flags of all chests that hold a part. Each comes on for good when it is emptied. Archive data and other pickups
-/// stay collected.
+/// The flags of all chests that hold a part. Archive data and other pickups stay collected.
 pub fn chests(mem: &impl Memory, tables: &Tables) -> Option<Vec<u32>> {
     /// One for each of up to eight items, and one for all of them.
     const FLAGS: u64 = 0x4C;
     const COUNT: usize = 9;
-    /// Where the game has them. The rest are in the range of a mission.
-    const RANGE: std::ops::Range<u32> = 4000..5000;
-    const MISSIONS: u32 = 2_100_000_000;
     let mut flags = BTreeSet::new();
     for (_, row) in tables.rows(mem, "ItemLotParam")? {
         if lot_part(mem, row).is_none() {
@@ -30,7 +24,7 @@ pub fn chests(mem: &impl Memory, tables: &Tables) -> Option<Vec<u32>> {
         let numbers = mem.bytes(row + FLAGS, 4 * COUNT)?;
         flags.extend((0..COUNT).filter_map(|i| u32_at(&numbers, 4 * i)));
     }
-    let real = |f: &u32| RANGE.contains(f) || (MISSIONS..u32::MAX).contains(f);
+    let real = |f: &u32| CHESTS.contains(f) || (MISSIONS..u32::MAX).contains(f);
     Some(flags.into_iter().filter(real).collect())
 }
 

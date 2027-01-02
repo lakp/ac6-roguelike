@@ -1,10 +1,10 @@
 //! What the testing keys do, apart from F4 and F9, which the rules take care of.
 
-use crate::game::{EventFlags, Game, in_garage};
+use crate::game::{EventFlags, Game};
 use crate::rewards::Giver;
 use crate::{diagnostics, log};
 use ac6rl_core::esd::{self, Wait};
-use ac6rl_core::flags::Snapshot;
+use ac6rl_core::flags::{Snapshot, WIN};
 use ac6rl_core::mission;
 use ac6rl_core::params::enemy_hp;
 use ac6rl_game::game_thread;
@@ -19,7 +19,7 @@ pub fn award_part(game: &Game, giver: Option<Giver>) {
         log!("F1: ignored, the game is not ready or what giving parts takes was not found");
         return;
     };
-    if !in_garage(&flags) && !mission::running(&flags) {
+    if !flags.in_garage() && !mission::running(&flags) {
         log!("F1: ignored, only works in the garage and during missions");
         return;
     }
@@ -45,7 +45,6 @@ pub enum Winner {
     Results(Instant),
 }
 
-const WIN: u32 = 5051;
 /// The success screen normally follows a win after two seconds.
 const PATIENCE: Duration = Duration::from_secs(3);
 const RESULTS_PATIENCE: Duration = Duration::from_secs(5);

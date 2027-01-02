@@ -2,8 +2,8 @@
 
 use crate::game::PlayerData;
 use crate::log;
+use ac6rl_core::mission::FIRST_MISSION;
 use ac6rl_core::reset::{Progress, Restart};
-use ac6rl_core::start::FIRST_MISSION;
 use ac6rl_game::game_thread;
 use ac6rl_game::story::Story;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};

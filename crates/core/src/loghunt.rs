@@ -4,7 +4,7 @@
 //! flag for each Loghunt rank and for each arena opponent that gives a part. The garage turns it on
 //! when the player first comes back with that rank, or after beating that opponent.
 
-use crate::flags::Snapshot;
+use crate::flags::{ARENA_REWARDS, LOGHUNT_RANKS, Snapshot};
 use crate::item::ItemId;
 use crate::memory::Memory;
 use crate::params::{Tables, Unlock};
@@ -35,8 +35,11 @@ impl Reward {
     /// The flag that comes on in the garage after this reward was due.
     fn flag(self) -> Option<u32> {
         match self {
-            Self::Rank(rank) => Some(6400 + rank),
-            Self::Arena(row) => (6447..).zip(OPPONENTS).find(|(_, o)| o.0 == row).map(|(flag, _)| flag),
+            Self::Rank(rank) => Some(LOGHUNT_RANKS.start() + rank - 1),
+            Self::Arena(row) => ARENA_REWARDS
+                .zip(OPPONENTS)
+                .find(|(_, o)| o.0 == row)
+                .map(|(flag, _)| flag),
             Self::Part(_) => None,
         }
     }
@@ -110,7 +113,7 @@ impl Sources {
 
     /// Rewards whose flags came on between two moments of the same game.
     fn new_flags(&self, old: &Snapshot, now: &Snapshot) -> Vec<Reward> {
-        if !old.is_set(MISSION_MENU) {
+        if !old.in_a_save() {
             return Vec::new();
         }
         let rewards: BTreeSet<_> = self.0.values().copied().collect();
@@ -118,9 +121,6 @@ impl Sources {
         rewards.into_iter().filter(new).collect()
     }
 }
-
-/// Loading a save turns this flag on together with all others. It then stays on.
-pub(crate) const MISSION_MENU: u32 = 3122;
 
 /// A part whose condition is met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

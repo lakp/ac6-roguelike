@@ -7,7 +7,8 @@ use crate::rewards::Giver;
 use crate::{death, detail, log, photo, start};
 use ac6rl_core::config::{Config, Rewards};
 use ac6rl_core::memory::Memory;
-use ac6rl_core::pause::{ARENA, Gate, Opening, PauseButton};
+use ac6rl_core::mission::Place;
+use ac6rl_core::pause::{Gate, Opening, PauseButton};
 use ac6rl_core::photo::{Flags as PhotoFlags, START_BYTES};
 use ac6rl_core::pool;
 use ac6rl_game::arena;
@@ -270,7 +271,7 @@ fn guard_menus(module: &GameModule, handler: u64, recorder: &Recorder, button: P
         let row = current_row();
         record(values, callers, row);
         // In missions, the command was replaced already if it can be.
-        let fight = row.filter(|row| ARENA.contains(row) && values[1] as i32 == 1);
+        let fight = row.filter(|row| Place::of(*row) == Place::Arena && values[1] as i32 == 1);
         let hidden = fight.is_some_and(|row| death::begin(&format!("arena fight {row} was lost")));
         let mut gate = asked.lock().unwrap_or_else(PoisonError::into_inner);
         gate.failure_menu(row, hidden, Instant::now());
@@ -387,8 +388,8 @@ fn follow_windows(game: &Game, recorder: &Recorder) {
         }
         record(&name, step, window, parent);
     };
-    // SAFETY: the pattern identified one place, inside the game's code.
     let run = game.function(RUN_WINDOW);
+    // SAFETY: the pattern identified one place, inside the game's code.
     match run.and_then(|run| unsafe { game_thread::install(run, opened) }) {
         Ok(()) => detail!("{RUN_WINDOW} hook: installed"),
         Err(e) => log!("ERROR: {WITHOUT}: {e}"),

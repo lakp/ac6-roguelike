@@ -1,6 +1,7 @@
 //! Which parts the random system hands out.
 
 use crate::catalogue;
+use crate::flags::{ICE_WORM_CLEARED, ICE_WORM_NEXT};
 use crate::item::{Category, ItemId};
 use crate::start;
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,12 +88,9 @@ pub fn draw(owned: impl Fn(ItemId) -> bool, balance: &Balance, mut random: impl 
     pick(&left, random()).map(|(_, part)| part)
 }
 
-/// Whether the next mission is the one that needs VE-60SNA, Destroy the Ice Worm. `is_on` tells whether an event flag is
-/// on. The garage turns the first one on in every playthrough.
+/// Whether the next mission is the one that needs VE-60SNA. `is_on` tells whether an event flag is on.
 pub fn needle_due(is_on: impl Fn(u32) -> bool) -> bool {
-    const MISSION_IS_NEXT: u32 = 3466;
-    const MISSION_IS_CLEARED: u32 = 3430;
-    is_on(MISSION_IS_NEXT) && !is_on(MISSION_IS_CLEARED)
+    is_on(ICE_WORM_NEXT) && !is_on(ICE_WORM_CLEARED)
 }
 
 /// One of the two VE-60SNA, if the player has neither.

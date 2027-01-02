@@ -8,8 +8,8 @@ use ac6rl_core::inventory::Inventory;
 use ac6rl_core::item::ItemId;
 use ac6rl_core::loghunt::Sources;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::mission::Place;
 use ac6rl_core::params::{self, Unlock};
-use ac6rl_core::reset::GARAGE;
 use ac6rl_core::watch::{Muter, Verdict, ranges};
 use ac6rl_core::wipe as wiped;
 use ac6rl_game::process::Process;
@@ -224,7 +224,8 @@ impl State {
     /// Logs when the player's AC is destroyed, which is one way to lose.
     fn poll_health(&mut self, game: &Game) {
         const AP: u64 = 0x10;
-        let fighting = game.current_mission().is_some_and(|row| row > 0 && row != GARAGE);
+        let place = game.current_mission().map(Place::of);
+        let fighting = place.is_some_and(|p| p != Place::None && p != Place::Garage);
         let ap = player_game_data(game).and_then(|p| Process.i32(p + AP));
         let destroyed = fighting && ap == Some(0);
         if destroyed != self.destroyed {

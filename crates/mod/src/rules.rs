@@ -3,7 +3,7 @@
 use crate::debug::{self, WeakEnemies, Winner};
 use crate::diagnostics::Recorder;
 use crate::dismiss::Dismisser;
-use crate::game::{Game, in_garage};
+use crate::game::Game;
 use crate::rewards::{self, Giver, ledger};
 use crate::setup::{self, Setup};
 use crate::start::{self, Reset};
@@ -15,11 +15,11 @@ use ac6rl_core::garage::Garage;
 use ac6rl_core::ledger::Due;
 use ac6rl_core::loghunt::Sources;
 use ac6rl_core::menus;
-use ac6rl_core::mission;
+use ac6rl_core::mission::{self, FIRST_MISSION, Place};
 use ac6rl_core::params::Tables;
 use ac6rl_core::pool;
-use ac6rl_core::reset::{Endings, GARAGE};
-use ac6rl_core::start::{FIRST_MISSION, first_visit, has_frame, is_cleared, is_kit};
+use ac6rl_core::reset::Endings;
+use ac6rl_core::start::{first_visit, has_frame, is_cleared, is_kit};
 use ac6rl_game::game_thread;
 use ac6rl_game::hook;
 use ac6rl_game::locate::{EQUIP, REMOVE_ITEM};
@@ -269,7 +269,7 @@ impl Rules {
             return;
         };
         self.mission = Some(now);
-        if now != GARAGE {
+        if Place::of(now) != Place::Garage {
             ledger().left_garage();
         }
         check_hooks(&self.game.module, &format!("when row {now} began"));
@@ -328,7 +328,7 @@ impl Rules {
     /// Lets popups open while the player is in the garage.
     fn poll_garage(&mut self) {
         let now = Instant::now();
-        let here = self.flags.as_ref().is_some_and(in_garage);
+        let here = self.flags.as_ref().is_some_and(Snapshot::in_garage);
         if self.garage.update(here, now) {
             check_hooks(&self.game.module, "in the garage");
         }
@@ -375,7 +375,7 @@ impl Rules {
     /// Whether the weapons are still to be swapped after quitting between the first mission and the
     /// garage.
     fn missed_swap(&self) -> bool {
-        self.game.current_mission() == Some(GARAGE)
+        self.game.current_mission().map(Place::of) == Some(Place::Garage)
             && self.game.is_first_playthrough()
             && self.game.inventory().is_some_and(|i| is_kit(&i))
     }
@@ -394,7 +394,7 @@ impl Rules {
 
     /// F4.
     fn reset_parts(&mut self) {
-        if !self.flags.as_ref().is_some_and(in_garage) {
+        if !self.flags.as_ref().is_some_and(Snapshot::in_garage) {
             log!("F4: ignored, only works in the garage");
         } else {
             self.reset.request();

@@ -1,9 +1,7 @@
 //! When a run is over: after an ending or a death.
 
+use crate::mission::Place;
 use std::time::{Duration, Instant};
-
-/// Row of the garage in `MissionParam`.
-pub const GARAGE: i32 = 9001;
 
 /// Notices an ending: the count of playthroughs goes up right after a story mission was won.
 ///
@@ -27,7 +25,7 @@ impl Endings {
     pub fn update(&mut self, row: i32, playthrough: i32, won: bool, now: Instant) -> Option<i32> {
         /// The next playthrough begins at once. Quitting and loading a save takes longer.
         const SOON: Duration = Duration::from_secs(3);
-        let story = (1..9000).contains(&row);
+        let story = Place::of(row) == Place::Story;
         if let Some(last) = self.last {
             let soon = now.duration_since(last.at) < SOON;
             if soon && playthrough == last.playthrough + 1 && (last.won || (story && won)) {
@@ -118,15 +116,15 @@ impl Restart {
             *start = on.then(|| start.unwrap_or(now));
             start.map(|s| now.duration_since(s)).unwrap_or_default()
         };
-        let arrived = row == GARAGE && playthrough == self.playthrough + 1;
+        let place = Place::of(row);
+        let arrived = place == Place::Garage && playthrough == self.playthrough + 1;
         if since(&mut self.arrived, arrived) >= SETTLE {
             return Progress::Arrived;
         }
-        if since(&mut self.nowhere, row < 0) >= TITLE || now.duration_since(self.begun) >= LONGEST {
+        if since(&mut self.nowhere, place == Place::None) >= TITLE || now.duration_since(self.begun) >= LONGEST {
             return Progress::Failed;
         }
-        let in_mission = (1..9000).contains(&row);
-        let late = in_mission && now.duration_since(self.begun) >= LEAVING && !self.retried;
+        let late = place == Place::Story && now.duration_since(self.begun) >= LEAVING && !self.retried;
         if late && !std::mem::replace(&mut self.stuck, true) {
             return Progress::Stuck;
         }
@@ -137,6 +135,7 @@ impl Restart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mission::GARAGE;
 
     /// Gives these one after another, each with the time in milliseconds.
     fn endings(seen: &[(u64, i32, i32, bool)]) -> Vec<i32> {

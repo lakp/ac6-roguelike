@@ -4,6 +4,7 @@ use crate::{death, detail};
 use ac6rl_core::flags::{self, Snapshot};
 use ac6rl_core::inventory::Inventory;
 use ac6rl_core::memory::Memory;
+use ac6rl_core::mission::Place;
 use ac6rl_core::params::Tables;
 use ac6rl_core::start::{Parts, playthrough};
 use ac6rl_game::locate::{self, EVENT_FLAG_MAN, Found, GAME_DATA_MAN};
@@ -16,8 +17,6 @@ use std::time::{Duration, Instant};
 const CURRENT_MISSION: u64 = 0x24;
 /// In `GameDataMan`: the count of playthroughs, from 0.
 const PLAYTHROUGH: u64 = 0x170;
-const IN_GARAGE: u32 = 5011;
-const SORTIE_LOADING: u32 = 5084;
 
 /// Where the game keeps the pointer to `GameDataMan`, which leads to all that the player has.
 #[derive(Clone, Copy, Debug)]
@@ -169,7 +168,7 @@ impl Game {
 
     /// The count of playthroughs goes back to 0 there. An ending passes through the same row.
     pub fn at_title(&self) -> bool {
-        let nowhere = self.current_mission().is_some_and(|row| row < 0);
+        let nowhere = self.current_mission().is_some_and(|row| Place::of(row) == Place::None);
         nowhere && self.playthrough().is_none_or(|p| p == 0) && !death::running()
     }
 
@@ -192,8 +191,4 @@ impl Game {
 pub fn current_row() -> Option<i32> {
     let slot = locate::singletons().get("CSEventState").copied()?;
     Process.i32(Process.ptr(slot)? + CURRENT_MISSION)
-}
-
-pub fn in_garage(flags: &Snapshot) -> bool {
-    flags.is_set(IN_GARAGE) && !flags.is_set(SORTIE_LOADING)
 }

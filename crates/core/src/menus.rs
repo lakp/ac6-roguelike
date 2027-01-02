@@ -1,8 +1,9 @@
 //! Keeps some of the garage's menus locked, and opens others early for testing.
 
+use crate::flags::{ASSEMBLY, NEVER};
 use crate::memory::Memory;
+use crate::mission::Place;
 use crate::params::{Change, Tables, Unlock};
-use crate::pause::STORY;
 
 /// Rows of `UnlockParam_MenuCommand`. Each has the condition for one entry of a menu.
 const LOCKED: [(u32, &str); 5] = [
@@ -16,13 +17,9 @@ const REPLAY: (u32, &str) = (10_072, "replay missions");
 
 /// Met while an event flag is on.
 const FLAG: u32 = 2;
-/// The flags around this one belong to menus. The game never turns on this one.
-const NEVER: u32 = 3198;
 
 /// More rows of that table, for what `opens_arena` opens.
 const ARENA: [(u32, &str); 2] = [(10_063, "arena"), (10_080, "OS Tuning")];
-/// On from the first visit to the garage. It unlocks Assembly.
-const IN_GARAGE: u32 = 3123;
 
 const MENUS: &str = "UnlockParam_MenuCommand";
 
@@ -40,7 +37,7 @@ pub fn locks(mem: &impl Memory, tables: &Tables, replay: bool) -> Result<Vec<Cha
 pub fn story_missions(mem: &impl Memory, tables: &Tables) -> Result<Vec<i32>, String> {
     const ORDER: u64 = 0x11A;
     let rows = rows(mem, tables, "MissionParam")?.into_iter();
-    let mut story: Vec<_> = rows.filter(|r| STORY.contains(&(r.0 as i32))).collect();
+    let mut story: Vec<_> = rows.filter(|r| Place::of(r.0 as i32) == Place::Story).collect();
     story.sort_by_key(|(_, row)| mem.bytes(row + ORDER, 2).map(|b| u16::from_le_bytes([b[0], b[1]])));
     Ok(story.into_iter().map(|r| r.0 as i32).collect())
 }
@@ -48,9 +45,9 @@ pub fn story_missions(mem: &impl Memory, tables: &Tables) -> Result<Vec<i32>, St
 /// What to change so that OS Tuning and the arena, with every opponent, are open from the first visit to the garage.
 pub fn opens_arena(mem: &impl Memory, tables: &Tables) -> Result<Vec<Change>, String> {
     const OPPONENTS: &str = "UnlockParam_NpAcArena";
-    let mut changes = point(mem, tables, &ARENA, IN_GARAGE)?;
+    let mut changes = point(mem, tables, &ARENA, ASSEMBLY)?;
     for (id, row) in rows(mem, tables, OPPONENTS)? {
-        changes.push(change(mem, row, IN_GARAGE, format!("{OPPONENTS} {id}"))?);
+        changes.push(change(mem, row, ASSEMBLY, format!("{OPPONENTS} {id}"))?);
     }
     Ok(changes)
 }
@@ -161,7 +158,7 @@ mod tests {
             all.iter()
                 .all(|c| tables_changed.iter().any(|t| c.place.starts_with(t)))
         );
-        assert!(all.iter().all(|c| c.new == IN_GARAGE as i32));
+        assert!(all.iter().all(|c| c.new == ASSEMBLY as i32));
 
         let m = with_tables(&[("UnlockParam_MenuCommand", MORE)]);
         let error = opens_arena(&m, &Tables::read(&m, BASE).unwrap()).unwrap_err();

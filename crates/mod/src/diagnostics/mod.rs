@@ -13,7 +13,8 @@ use crate::log;
 use ac6rl_core::config::{Config, Diagnostics};
 use ac6rl_core::flags::Snapshot;
 use ac6rl_core::memory::Memory;
-use ac6rl_core::pause::{ARENA, Opening};
+use ac6rl_core::mission::Place;
+use ac6rl_core::pause::Opening;
 use ac6rl_core::watch::{Muter, Verdict};
 use ac6rl_game::locate::{
     ADD_FROM_CHEST, CLEAR_PROGRESS, EQUIP, Found, GET_UNLOCKS, GIVE_FIXED, GIVE_LOGHUNT, IS_BEATEN, NEW_GAME,
@@ -241,7 +242,7 @@ impl Recorder {
         if self.mission != Some(now) {
             let before = self.mission.replace(now);
             let results = ARENA_RESULTS_OPENED.swap(false, Relaxed);
-            if let Some(fight) = before.filter(|row| ARENA.contains(row)) {
+            if let Some(fight) = before.filter(|row| Place::of(*row) == Place::Arena) {
                 log!("ARENA: fight {fight} ended, now in row {now}, its results were shown: {results}");
             }
             missions::log_marks(game);

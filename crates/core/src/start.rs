@@ -2,10 +2,11 @@
 //! garage. The same parts are what the player goes back to when they are reset.
 
 use crate::catalogue;
-use crate::flags::Snapshot;
+use crate::flags::{ILLEGAL_ENTRY_CLEARED, Snapshot};
 use crate::inventory::{self, INVENTORY, Inventory, PLAYER_GAME_DATA, Unreadable};
 use crate::item::{Category, ItemId};
 use crate::memory::{Memory, u32_at};
+use crate::mission::FIRST_MISSION;
 use crate::params::{Change, Tables};
 use crate::tuning::Tuning;
 use std::collections::BTreeSet;
@@ -25,9 +26,6 @@ const KIT: [(u64, u8, Option<u32>); 11] = [
     (0x158, 7, Some(70_000_000)), // FCS-G1/P01
     (0x154, 5, Some(65_000_000)), // AG-J-098 JOSO
 ];
-
-/// `MissionParam` row of the first mission, Illegal Entry.
-pub const FIRST_MISSION: i32 = 2010;
 
 fn kit() -> BTreeSet<ItemId> {
     let parts = KIT
@@ -109,15 +107,13 @@ pub fn changes(mem: &impl Memory, tables: &Tables, row: u32) -> Result<Vec<Chang
 /// Whether the first visit to the garage in a playthrough has begun between two moments of the same
 /// game. The flag for having cleared the first mission comes on then.
 pub fn first_visit(old: &Snapshot, now: &Snapshot) -> bool {
-    old.is_set(crate::loghunt::MISSION_MENU) && !old.is_set(CLEARED) && now.is_set(CLEARED)
+    old.in_a_save() && !is_cleared(old) && is_cleared(now)
 }
 
 /// Whether the first mission has been won before.
 pub fn is_cleared(flags: &Snapshot) -> bool {
-    flags.is_set(CLEARED)
+    flags.is_set(ILLEGAL_ENTRY_CLEARED)
 }
-
-const CLEARED: u32 = 3400;
 
 /// Which playthrough this is, from 0.
 pub fn playthrough(mem: &impl Memory, game_data_man: u64) -> Option<i32> {
