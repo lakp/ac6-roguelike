@@ -31,9 +31,8 @@ struct Failure {
 }
 
 /// What the button for the pause menu does during missions and arena fights.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseButton {
-    #[default]
     Nothing,
     PhotoMode,
     /// As in the unmodded game.

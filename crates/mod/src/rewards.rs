@@ -14,6 +14,7 @@ use ac6rl_game::chest::{self, After};
 use ac6rl_game::loghunt::{self, Changes, Functions};
 use ac6rl_game::popup;
 use ac6rl_game::process::Process;
+use std::cell::LazyCell;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -25,7 +26,7 @@ pub fn ledger() -> MutexGuard<'static, Ledger> {
     LEDGER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What handing out parts takes.
+/// Gives random parts.
 #[derive(Clone, Copy, Debug)]
 pub struct Giver {
     pub award: Award,
@@ -35,17 +36,55 @@ pub struct Giver {
 }
 
 impl Giver {
-    fn inventory(&self) -> Inventory {
-        let inventory = Process.ptr(self.game_data).and_then(|g| Inventory::read(&Process, g));
-        inventory.unwrap_or_else(|| {
-            log!("ERROR: the inventory cannot be read, a part may come twice");
-            Inventory::default()
-        })
+    /// Adds parts the player does not own. Their popups show in the garage. Stops when there are none left. `why` is for
+    /// the log.
+    pub fn give(&self, why: &str, parts: u32) {
+        for part in self.add(why, parts) {
+            popup::announce(part);
+        }
     }
 
-    fn give(&self, why: &str, parts: u32) {
-        self.award
-            .give_random(why, &self.inventory(), &self.rewards.balance, parts);
+    /// Adds one of the two VE-60SNA, if the player has neither.
+    pub fn give_needle(&self) {
+        const WHY: &str = "REWARD before the Ice Worm";
+        let needle = self
+            .inventory(WHY)
+            .and_then(|i| pool::draw_needle(|p| i.items.contains_key(&p), random()));
+        if let Some(part) = needle {
+            self.award.give_part(WHY, part);
+        }
+    }
+
+    /// The same as `give` without popups. Returns the parts.
+    fn add(&self, why: &str, parts: u32) -> Vec<ItemId> {
+        let mut added = Vec::new();
+        let Some(inventory) = self.inventory(why) else {
+            return added;
+        };
+        for _ in 0..parts {
+            let Some(part) = self.draw(&inventory, &added) else {
+                log!("{why}: no part left that the player does not own");
+                break;
+            };
+            self.award.add(why, part);
+            added.push(part);
+        }
+        added
+    }
+
+    /// A part that is neither in the inventory nor among those drawn since.
+    fn draw(&self, inventory: &Inventory, drawn: &[ItemId]) -> Option<ItemId> {
+        let owned = |p| inventory.items.contains_key(&p) || drawn.contains(&p);
+        pool::draw(owned, &self.rewards.balance, random)
+    }
+
+    /// Without it, no part is given: it might be one that the player owns.
+    fn inventory(&self, why: &str) -> Option<Inventory> {
+        let inventory = Process.ptr(self.game_data).and_then(|g| Inventory::read(&Process, g));
+        if inventory.is_none() {
+            log!("ERROR: {why}: no part is given, the inventory cannot be read");
+        }
+        inventory
     }
 
     /// # Safety
@@ -54,10 +93,10 @@ impl Giver {
         let change = move |lot: &ac6rl_core::chest::Lot| {
             let items: Vec<_> = lot.entries().iter().map(|e| ItemId(e.item).to_string()).collect();
             detail!("CHEST holds [{}]", items.join(", "));
-            let inventory = self.inventory();
-            let owned = |p, drawn: &[ItemId]| inventory.items.contains_key(&p) || drawn.contains(&p);
+            // Most chests hold no part, and need no inventory.
+            let inventory = LazyCell::new(|| self.inventory("CHEST"));
             let new = lot.replace(self.rewards.parts_per_chest, |drawn| {
-                pool::draw(|p| owned(p, drawn), &self.rewards.balance, random)
+                self.draw(LazyCell::force(&inventory).as_ref()?, drawn)
             })?;
             for part in &new.removed {
                 log!("CHEST: {part} BLOCKED");
@@ -97,11 +136,8 @@ impl Giver {
                 log!("LOGHUNT {part} BLOCKED, due for {reward}");
             }
             let due: Vec<_> = due.into_iter().map(|d| d.0).collect();
-            let balance = &self.rewards.balance;
             let gifts = gifts_for(&self.rewards, &due).into_iter();
-            gifts
-                .flat_map(|(why, parts)| self.award.add_random(why, &self.inventory(), balance, parts))
-                .collect()
+            gifts.flat_map(|(why, parts)| self.add(why, parts)).collect()
         };
         let unlisted = |parts: &[ItemId]| {
             for part in parts {

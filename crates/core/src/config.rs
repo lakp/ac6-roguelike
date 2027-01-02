@@ -1,4 +1,4 @@
-//! `ac6-roguelike.ini`.
+//! `ac6-roguelike.ini`. The file that comes with the mod says which settings there are, and their defaults.
 
 use crate::pause::PauseButton;
 use crate::pool::Balance;
@@ -35,18 +35,6 @@ pub struct Rewards {
     pub balance: Balance,
 }
 
-impl Default for Rewards {
-    fn default() -> Self {
-        Self {
-            parts_per_mission: 1,
-            parts_per_chest: 1,
-            parts_per_loghunt_reward: 1,
-            parts_per_arena_reward: 1,
-            balance: Balance::default(),
-        }
-    }
-}
-
 /// What to record, for developers.
 #[cfg(feature = "diagnostics")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,149 +47,158 @@ pub struct Diagnostics {
     pub save_scripts: bool,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            pause_button: PauseButton::default(),
-            wipe_ng_plus_progress: false,
-            rewards: Rewards::default(),
-            log: true,
-            debug_keys: false,
-            unlock_all: false,
-            #[cfg(feature = "diagnostics")]
-            diagnostics: Diagnostics {
-                hook_grants: true,
-                save_code: true,
-                save_scripts: true,
-            },
-        }
-    }
-}
-
-/// An `.ini` with every setting and its default.
 #[cfg(not(feature = "diagnostics"))]
-const COMPLETE: &str = include_str!("../../../dist/ac6-roguelike.ini");
+const SHIPPED: &str = include_str!("../../../dist/ac6-roguelike.ini");
 #[cfg(feature = "diagnostics")]
-const COMPLETE: &str = concat!(
-    include_str!("../../../dist/ac6-roguelike.ini"),
-    include_str!("../../../dist/diagnostics.ini")
-);
+const SHIPPED: &str = include_str!("../../../dist/ac6-roguelike-dev.ini");
 
-/// What an `.ini` says.
+/// What the player's `.ini` says.
 #[derive(Debug)]
 pub struct Ini {
     /// Whatever is missing or makes no sense has its default.
     pub config: Config,
-    /// What is wrong with the file, for the log.
-    pub problems: Vec<String>,
-    /// What to write in its place if something is wrong: the same settings, with nothing missing and nothing unknown.
+    /// What does not fit this version, for the log.
+    pub changes: Vec<String>,
+    /// If there is any of that, what to write in place of the file: the shipped one with the player's valid values.
     pub repaired: Option<String>,
 }
 
 impl Ini {
     pub fn read(text: &str) -> Self {
-        let (config, mut problems, valid) = Config::parse(text);
-        let (complete, missing) = complete(&valid);
-        problems.extend(missing);
+        let (mut own, mut changes) = (BTreeMap::new(), Vec::new());
+        for line in lines(text.trim_start_matches('\u{feff}')) {
+            match line {
+                Line::Setting(name, value) => {
+                    own.insert(name, value);
+                }
+                Line::Stray(text) => changes.push(format!("\"{text}\" is not a setting")),
+                Line::Other(_) => {}
+            }
+        }
+        let shipped = lines(SHIPPED).filter_map(|line| match line {
+            Line::Setting(name, value) => Some((name, value)),
+            _ => None,
+        });
+        let values = shipped.collect();
+        let mut settings = Settings { own, values, changes };
+        let config = Config::take(&mut settings);
+
+        let Settings {
+            own,
+            values,
+            mut changes,
+        } = settings;
+        changes.extend(
+            own.iter()
+                .map(|((section, key), value)| format!("[{section}] {key} = {value} is unknown")),
+        );
+        let repaired = (!changes.is_empty()).then(|| {
+            let line = |line: Line<'_>| match line {
+                Line::Setting(name, _) => format!("{} = {}\n", name.1, values[&name]),
+                Line::Stray(text) | Line::Other(text) => format!("{text}\n"),
+            };
+            lines(SHIPPED).map(line).collect()
+        });
         Self {
             config,
-            repaired: (!problems.is_empty()).then_some(complete),
-            problems,
+            changes,
+            repaired,
         }
     }
 }
 
-/// Values by section and key.
-type Values = BTreeMap<(String, String), String>;
+/// Section and key, in lower case.
+type Name = (String, String);
 
-/// A complete `.ini` with these values. Also tells which settings are not among them and have their default.
-fn complete(values: &Values) -> (String, Vec<String>) {
-    let (mut text, mut missing, mut current) = (String::new(), Vec::new(), String::new());
-    for raw in COMPLETE.lines() {
-        let line = content(raw);
-        current = section(line).unwrap_or(current);
-        if let Some((key, default)) = setting(line) {
-            let name = (current.clone(), key);
-            let value = values.get(&name).map_or(default, String::as_str);
-            text += &format!("{} = {value}", name.1);
-            if !values.contains_key(&name) {
-                missing.push(format!("using the default: [{}] {} = {default}", name.0, name.1));
-            }
-        } else {
-            text += raw;
+enum Line<'a> {
+    Setting(Name, &'a str),
+    /// Neither a setting nor anything else that belongs there.
+    Stray(&'a str),
+    /// A section, a comment or nothing.
+    Other(&'a str),
+}
+
+fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
+    let mut section = String::new();
+    text.lines().map(move |raw| {
+        let line = raw.split([';', '#']).next().unwrap_or("").trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.trim().to_ascii_lowercase();
+        } else if let Some((key, value)) = line.split_once('=') {
+            return Line::Setting((section.clone(), key.trim().to_ascii_lowercase()), value.trim());
+        } else if !line.is_empty() {
+            return Line::Stray(line);
         }
-        text.push('\n');
+        Line::Other(raw)
+    })
+}
+
+struct Settings<'a> {
+    /// The player's, as far as they were not taken yet.
+    own: BTreeMap<Name, &'a str>,
+    /// Those that count: the defaults at first.
+    values: BTreeMap<Name, &'a str>,
+    changes: Vec<String>,
+}
+
+impl Settings<'_> {
+    /// The player's value, or else the default.
+    fn take<T>(&mut self, section: &str, key: &str, read: fn(&str) -> Result<T, &'static str>) -> T {
+        let name = (section.to_owned(), key.to_owned());
+        let default = self.values[&name];
+        let problem = match self.own.remove(&name) {
+            Some(own) => match read(own) {
+                Ok(value) => {
+                    self.values.insert(name, own);
+                    return value;
+                }
+                Err(e) => format!("= {own} is {e}"),
+            },
+            None => "was missing".to_owned(),
+        };
+        self.changes.push(format!("[{section}] {key} {problem}, now {default}"));
+        read(default).unwrap_or_else(|e| panic!("{key} in the shipped file is {e}"))
     }
-    (text, missing)
-}
-
-/// A line without its comment.
-fn content(line: &str) -> &str {
-    line.split([';', '#']).next().unwrap_or("").trim()
-}
-
-fn section(line: &str) -> Option<String> {
-    let name = line.strip_prefix('[')?.strip_suffix(']')?;
-    Some(name.trim().to_ascii_lowercase())
-}
-
-fn setting(line: &str) -> Option<(String, &str)> {
-    let (key, value) = line.split_once('=')?;
-    Some((key.trim().to_ascii_lowercase(), value.trim()))
 }
 
 impl Config {
-    /// Returns what is wrong with the lines that were ignored, and the values of the others.
-    fn parse(text: &str) -> (Self, Vec<String>, Values) {
-        let (mut cfg, mut problems, mut valid) = (Self::default(), Vec::new(), Values::new());
-        let mut current = String::new();
-        for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-            let line = content(raw);
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(name) = section(line) {
-                current = name;
-                continue;
-            }
-            let problem = match setting(line) {
-                Some((key, value)) => match cfg.set(&current, &key, value) {
-                    Ok(()) => {
-                        valid.insert((current.clone(), key), value.to_owned());
-                        continue;
-                    }
-                    Err(e) => format!("{e}: [{current}] {key} = {value}"),
+    fn take(ini: &mut Settings<'_>) -> Self {
+        Self {
+            pause_button: ini.take("gameplay", "pause_button", pause_button),
+            wipe_ng_plus_progress: ini.take("gameplay", "wipe_ng_plus_progress", boolean),
+            rewards: Rewards {
+                parts_per_mission: ini.take("rewards", "parts_per_mission", number),
+                parts_per_chest: ini.take("rewards", "parts_per_chest", number),
+                parts_per_loghunt_reward: ini.take("rewards", "parts_per_loghunt_reward", number),
+                parts_per_arena_reward: ini.take("rewards", "parts_per_arena_reward", number),
+                balance: Balance {
+                    percent: ini.take("rewards", "balance_slots", percent),
+                    ignore_starting_parts: ini.take("rewards", "ignore_starting_parts", boolean),
                 },
-                None => format!("not a setting: {line}"),
-            };
-            problems.push(format!("ini line {}: {problem}", i + 1));
+            },
+            log: ini.take("debug", "log", boolean),
+            debug_keys: ini.take("debug", "keys", boolean),
+            unlock_all: ini.take("debug", "unlock_all", boolean),
+            #[cfg(feature = "diagnostics")]
+            diagnostics: Diagnostics {
+                hook_grants: ini.take("diagnostics", "hook_grants", boolean),
+                save_code: ini.take("diagnostics", "save_code", boolean),
+                save_scripts: ini.take("diagnostics", "save_scripts", boolean),
+            },
         }
-        (cfg, problems, valid)
     }
+}
 
-    fn set(&mut self, section: &str, key: &str, value: &str) -> Result<(), &'static str> {
-        let r = &mut self.rewards;
-        match (section, key) {
-            #[cfg(feature = "diagnostics")]
-            ("diagnostics", "hook_grants") => self.diagnostics.hook_grants = boolean(value)?,
-            #[cfg(feature = "diagnostics")]
-            ("diagnostics", "save_code") => self.diagnostics.save_code = boolean(value)?,
-            #[cfg(feature = "diagnostics")]
-            ("diagnostics", "save_scripts") => self.diagnostics.save_scripts = boolean(value)?,
-            ("debug", "log") => self.log = boolean(value)?,
-            ("debug", "keys") => self.debug_keys = boolean(value)?,
-            ("debug", "unlock_all") => self.unlock_all = boolean(value)?,
-            ("gameplay", "pause_button") => self.pause_button = pause_button(value)?,
-            ("gameplay", "wipe_ng_plus_progress") => self.wipe_ng_plus_progress = boolean(value)?,
-            ("rewards", "parts_per_mission") => r.parts_per_mission = number(value)?,
-            ("rewards", "parts_per_chest") => r.parts_per_chest = number(value)?,
-            ("rewards", "parts_per_loghunt_reward") => r.parts_per_loghunt_reward = number(value)?,
-            ("rewards", "parts_per_arena_reward") => r.parts_per_arena_reward = number(value)?,
-            ("rewards", "balance_slots") => r.balance.percent = percent(value)?,
-            ("rewards", "ignore_starting_parts") => r.balance.ignore_starting_parts = boolean(value)?,
-            _ => return Err("unknown setting"),
-        }
-        Ok(())
+/// The text of a file in UTF-8, or in UTF-16, which some editors on Windows call Unicode. That starts with a mark.
+pub fn decode(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<_> = rest.as_chunks::<2>().0.iter().map(|pair| unit(*pair)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
 
@@ -235,113 +232,134 @@ fn pause_button(v: &str) -> Result<PauseButton, &'static str> {
 mod tests {
     use super::*;
 
-    /// The settings, and what is wrong with the lines.
-    fn parse(text: &str) -> (Config, Vec<String>) {
-        let (cfg, problems, _) = Config::parse(text);
-        (cfg, problems)
+    /// The settings, and what was wrong apart from missing ones.
+    fn read(text: &str) -> (Config, Vec<String>) {
+        let mut ini = Ini::read(text);
+        ini.changes.retain(|c| !c.contains("was missing"));
+        (ini.config, ini.changes)
+    }
+
+    fn defaults() -> Config {
+        Ini::read("").config
     }
 
     #[test]
-    fn shipped_ini_is_the_defaults() {
-        let ini = Ini::read(COMPLETE);
-        assert_eq!(ini.problems, Vec::<String>::new());
-        assert_eq!((ini.config, ini.repaired), (Config::default(), None));
-    }
-
-    #[cfg(feature = "diagnostics")]
-    #[test]
-    fn reads_the_settings_for_developers() {
-        let (cfg, problems) = parse("[Diagnostics]\nHook_Grants = off ; comment\nsave_code=0");
-        assert_eq!(problems, Vec::<String>::new());
-        assert!(!cfg.diagnostics.hook_grants && !cfg.diagnostics.save_code && cfg.diagnostics.save_scripts);
+    fn the_shipped_ini_is_complete() {
+        let ini = Ini::read(SHIPPED);
+        assert_eq!(ini.changes, Vec::<String>::new());
+        assert_eq!((ini.config, ini.repaired), (defaults(), None));
+        assert_eq!(Ini::read("").repaired.as_deref(), Some(SHIPPED));
     }
 
     #[test]
-    fn an_empty_ini_becomes_the_shipped_one() {
-        assert_eq!(Ini::read("").repaired.as_deref(), Some(COMPLETE));
+    fn the_one_for_developers_only_adds_to_the_public_one() {
+        let without_values = |text: &str| -> Vec<String> {
+            let line = |line: Line<'_>| match line {
+                Line::Setting(name, _) => name.1,
+                Line::Stray(text) | Line::Other(text) => text.to_owned(),
+            };
+            lines(text).map(line).collect()
+        };
+        let public = without_values(include_str!("../../../dist/ac6-roguelike.ini"));
+        let developers = without_values(include_str!("../../../dist/ac6-roguelike-dev.ini"));
+        assert_eq!(developers[..public.len()], public);
+        assert_eq!(developers[public.len()..][..2], ["", "[diagnostics]"]);
     }
 
     #[test]
     fn repairs_an_old_ini() {
         // Everything is there except for the two settings that are new or changed.
-        let old = COMPLETE
+        let old = SHIPPED
             .replace("ignore_starting_parts = true\n", "weapon_odds = 40\n")
             .replace("balance_slots = 50", "balance_slots = true")
             .replace("parts_per_chest = 1", "Parts_Per_Chest=3 ; my own")
-            .replace("keys = false", "keys = on");
+            .replace("wipe_ng_plus_progress = false", "wipe_ng_plus_progress = yes");
         let ini = Ini::read(&old);
-        let problems: Vec<_> = ini
-            .problems
-            .iter()
-            .map(|p| p.split_once(": ").map_or("", |(_, problem)| problem))
-            .collect();
         assert_eq!(
-            problems,
+            ini.changes,
             [
-                "not a whole number from 0 to 100: [rewards] balance_slots = true",
-                "unknown setting: [rewards] weapon_odds = 40",
-                "[rewards] balance_slots = 50",
-                "[rewards] ignore_starting_parts = true",
+                "[rewards] balance_slots = true is not a whole number from 0 to 100, now 50",
+                "[rewards] ignore_starting_parts was missing, now true",
+                "[rewards] weapon_odds = 40 is unknown",
             ]
         );
         let repaired = ini.repaired.unwrap();
-        let expected = COMPLETE
+        let expected = SHIPPED
             .replace("parts_per_chest = 1", "parts_per_chest = 3")
-            .replace("keys = false", "keys = on");
+            .replace("wipe_ng_plus_progress = false", "wipe_ng_plus_progress = yes");
         assert_eq!(repaired, expected);
 
         let again = Ini::read(&repaired);
         assert_eq!((again.config, again.repaired), (ini.config, None));
         assert_eq!(again.config.rewards.parts_per_chest, 3);
-        assert!(again.config.debug_keys);
+        assert!(again.config.wipe_ng_plus_progress);
     }
 
     #[test]
     fn a_complete_ini_is_left_alone() {
-        let own = format!("; my notes\r\n{}", COMPLETE.replace("log = true", "LOG=no # quiet"));
+        let own = format!("; my notes\r\n{}", SHIPPED.replace("log = true", "LOG=no # quiet"));
         let ini = Ini::read(&own);
         assert!(!ini.config.log);
         assert_eq!(ini.repaired, None);
     }
 
     #[test]
+    fn reads_every_encoding() {
+        let text = "\u{feff}[rewards]\r\nparts_per_chest = 3 ; \u{90e8}\u{54c1}";
+        let little: Vec<_> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let big: Vec<_> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for bytes in [text.as_bytes(), &little, &big] {
+            let (cfg, wrong) = read(&decode(bytes));
+            assert_eq!((cfg.rewards.parts_per_chest, wrong.len()), (3, 0), "{bytes:x?}");
+        }
+    }
+
+    #[test]
     fn reads_values_and_reports_bad_lines() {
-        let (cfg, warnings) = parse(
+        let (cfg, wrong) = read(
             "\u{feff}[Gameplay]\r\nwipe_ng_plus_progress=Yes\nnope\n[Debug]\r\nLog = off ; comment\r\nkeys=1\nunlock_all=on\n[other]\na=1",
         );
         assert!(!cfg.log && cfg.wipe_ng_plus_progress);
         assert!(cfg.debug_keys && cfg.unlock_all);
-        assert_eq!(warnings.len(), 2);
+        assert_eq!(wrong, ["\"nope\" is not a setting", "[other] a = 1 is unknown"]);
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn reads_the_settings_for_developers() {
+        let (cfg, wrong) = read("[Diagnostics]\nHook_Grants = off ; comment\nsave_code=0");
+        assert_eq!(wrong, Vec::<String>::new());
+        assert!(!cfg.diagnostics.hook_grants && !cfg.diagnostics.save_code && cfg.diagnostics.save_scripts);
     }
 
     #[test]
     fn the_pause_button_has_three_uses() {
-        let read = |value: &str| parse(&format!("[gameplay]\npause_button = {value}"));
+        let read = |value: &str| read(&format!("[gameplay]\npause_button = {value}"));
         for (value, expected) in [
             ("nothing", PauseButton::Nothing),
             ("Photo_Mode", PauseButton::PhotoMode),
             ("pause_menu", PauseButton::PauseMenu),
         ] {
-            let (cfg, warnings) = read(value);
-            assert_eq!((cfg.pause_button, warnings.len()), (expected, 0), "{value}");
+            let (cfg, wrong) = read(value);
+            assert_eq!((cfg.pause_button, wrong.len()), (expected, 0), "{value}");
         }
-        let (cfg, warnings) = read("true");
-        assert_eq!((cfg.pause_button, warnings.len()), (PauseButton::Nothing, 1));
+        let (cfg, wrong) = read("true");
+        assert_eq!((cfg.pause_button, wrong.len()), (defaults().pause_button, 1));
     }
 
     #[test]
     fn settings_of_older_versions_are_reported() {
         let old = "[gameplay]\nblock_pause_menu = false\nlock_menus = false\n[diagnostics]\npoll_interval_ms = 50";
-        let (cfg, warnings) = parse(old);
-        assert_eq!((cfg, warnings.len()), (Config::default(), 3));
+        let (cfg, wrong) = read(old);
+        assert_eq!((cfg, wrong.len()), (defaults(), 3));
     }
 
     #[test]
     fn rewards_take_any_whole_number() {
-        let (cfg, warnings) = parse(
+        let (cfg, wrong) = read(
             "[rewards]\nparts_per_mission = 5000\nparts_per_chest=0\nparts_per_loghunt_reward=20\nparts_per_arena_reward=7\nbalance_slots = 100\nignore_starting_parts = false",
         );
-        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(wrong, Vec::<String>::new());
         let expected = Rewards {
             parts_per_mission: 5000,
             parts_per_chest: 0,
@@ -357,7 +375,7 @@ mod tests {
 
     #[test]
     fn senseless_rewards_become_the_defaults() {
-        let (cfg, warnings) = parse("[rewards]\nparts_per_mission = -1\nbalance_slots = 101\nbalance_slots = false");
-        assert_eq!((cfg.rewards, warnings.len()), (Rewards::default(), 3));
+        let (cfg, wrong) = read("[rewards]\nparts_per_mission = -1\nbalance_slots = 101");
+        assert_eq!((cfg.rewards, wrong.len()), (defaults().rewards, 2));
     }
 }

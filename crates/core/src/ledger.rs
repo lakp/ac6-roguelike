@@ -160,9 +160,20 @@ pub fn gifts_for(settings: &Rewards, rewards: &[Reward]) -> Vec<Gift> {
 mod tests {
     use super::*;
     use crate::params::Unlock;
+    use crate::pool::Balance;
 
     const WON: [u32; 2] = [2_106_405_403, 2_108_605_403];
     const ALPHA: ItemId = ItemId(65_050_000);
+    const ONE_EACH: Rewards = Rewards {
+        parts_per_mission: 1,
+        parts_per_chest: 1,
+        parts_per_loghunt_reward: 1,
+        parts_per_arena_reward: 1,
+        balance: Balance {
+            percent: 0,
+            ignore_starting_parts: true,
+        },
+    };
 
     /// A ledger in which beating arena opponent 128 gives a part. Its flag is 6447.
     fn ledger() -> Ledger {
@@ -194,14 +205,14 @@ mod tests {
     }
 
     fn holds_nothing(ledger: &mut Ledger) -> bool {
-        ledger.is_empty() && ledger.take(&Rewards::default(), false).is_empty() && ledger.take_unshown().is_empty()
+        ledger.is_empty() && ledger.take(&ONE_EACH, false).is_empty() && ledger.take_unshown().is_empty()
     }
 
     #[test]
     fn rewards_one_mission_at_a_time() {
         let settings = Rewards {
             parts_per_mission: 2,
-            ..Rewards::default()
+            ..ONE_EACH
         };
         let mut ledger = ledger();
         assert!(holds_nothing(&mut ledger));
@@ -230,7 +241,7 @@ mod tests {
         let mut ledger = ledger();
         assert_eq!(beat_opponent(&mut ledger), Due::Owed(vec![Reward::Arena(128)]));
         assert_eq!(beat_opponent(&mut ledger), Due::Owed(vec![]), "only once");
-        assert_eq!(ledger.take(&Rewards::default(), false), [("ARENA", 1)]);
+        assert_eq!(ledger.take(&ONE_EACH, false), [("ARENA", 1)]);
         assert!(holds_nothing(&mut ledger));
 
         ledger.opened_chest(&[ALPHA]);
@@ -292,7 +303,7 @@ mod tests {
         let settings = Rewards {
             parts_per_loghunt_reward: 2,
             parts_per_arena_reward: 3,
-            ..Rewards::default()
+            ..ONE_EACH
         };
         let rewards = [Reward::Rank(1), Reward::Arena(128), Reward::Part(ItemId(1))];
         assert_eq!(gifts_for(&settings, &rewards), [("LOGHUNT", 4), ("ARENA", 3)]);

@@ -143,6 +143,7 @@ If a setting is missing, unknown or makes no sense, the mod writes the file anew
   anywhere.
 - If there is no file, a new one is made. If it cannot be written, the game starts with the same settings anyway.
 - A file without any of these problems is not touched.
+- UTF-8 and UTF-16 files can be read. The repaired file is UTF-8.
 
 | Debug key | Does |
 |---|---|

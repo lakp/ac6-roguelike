@@ -31,15 +31,6 @@ pub struct Balance {
     pub ignore_starting_parts: bool,
 }
 
-impl Default for Balance {
-    fn default() -> Self {
-        Self {
-            percent: 50,
-            ignore_starting_parts: true,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Slot {
     RightArm,

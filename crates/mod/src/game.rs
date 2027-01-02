@@ -1,7 +1,9 @@
 //! Where the running game keeps what the rules go by.
 
 use crate::award::Award;
+use crate::rewards::Giver;
 use crate::{death, detail};
+use ac6rl_core::config::Rewards;
 use ac6rl_core::flags::{self, Snapshot};
 #[cfg(feature = "diagnostics")]
 use ac6rl_core::inventory::Inventory;
@@ -70,9 +72,13 @@ impl Game {
 
     /// An object, by the first of these names that is known. Failing that, by a pattern.
     pub fn instance(&self, names: &[&str], site: Option<&str>) -> Option<u64> {
+        Process.ptr(self.pointer(names, site)?)
+    }
+
+    /// Address of the pointer to it.
+    fn pointer(&self, names: &[&str], site: Option<&str>) -> Option<u64> {
         let named = names.iter().find_map(|n| self.slot(n));
-        let slot = named.or_else(|| self.found.get(site?)?.targets.first().copied())?;
-        Process.ptr(slot)
+        named.or_else(|| self.found.get(site?)?.targets.first().copied())
     }
 
     pub fn event_flag_man(&self) -> Option<u64> {
@@ -136,12 +142,14 @@ impl Game {
         self.function(name).or(expected.filter(|f| self.module.is_code(*f)))
     }
 
-    /// What adds parts.
-    pub fn award(&self) -> Option<Award> {
-        [ANNOUNCE_ITEM, ADD_ITEM]
-            .iter()
-            .find_map(|name| self.function(name))
-            .map(Award)
+    /// What gives parts.
+    pub fn giver(&self, rewards: Rewards) -> Option<Giver> {
+        let award = [ANNOUNCE_ITEM, ADD_ITEM].iter().find_map(|name| self.function(name))?;
+        Some(Giver {
+            award: Award(award),
+            game_data: self.pointer(&["GameDataMan"], Some(GAME_DATA_MAN))?,
+            rewards,
+        })
     }
 }
 

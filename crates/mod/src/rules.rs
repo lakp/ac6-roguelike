@@ -1,6 +1,5 @@
 //! The rules: when the player gets parts, and when they lose them.
 
-use crate::award::random;
 use crate::debug::{self, WeakEnemies, Winner};
 use crate::diagnostics::Recorder;
 use crate::dismiss::Dismisser;
@@ -364,13 +363,13 @@ impl Rules {
         if death::running() || !game_thread::is_available() {
             return;
         }
-        let Some((award, data)) = self.game.award().zip(self.game.game_data_man()) else {
+        let Some((giver, data)) = self.game.giver(self.rewards).zip(self.game.game_data_man()) else {
             return;
         };
         if self.missed_swap(data) {
             self.reset.first_visit();
         }
-        if self.reset.step(award, data, game_thread::run) {
+        if self.reset.step(giver.award, data, game_thread::run) {
             return;
         }
         let unshown = ledger().take_unshown();
@@ -384,18 +383,12 @@ impl Rules {
         }
         // VE-60SNA takes the place of the first part.
         let gifts = ledger().take(&self.rewards, needle);
-        let balance = self.rewards.balance;
         game_thread::run(Box::new(move || {
-            if let Some(inventory) = Inventory::read(&Process, data).filter(|_| needle)
-                && let Some(part) = pool::draw_needle(|p| inventory.items.contains_key(&p), random())
-            {
-                award.give_part("REWARD before the Ice Worm", part);
+            if needle {
+                giver.give_needle();
             }
             for (why, parts) in gifts {
-                match Inventory::read(&Process, data) {
-                    Some(inventory) => award.give_random(why, &inventory, &balance, parts),
-                    None => log!("ERROR: a {why} was lost, the inventory cannot be read"),
-                }
+                giver.give(why, parts);
             }
         }));
     }
@@ -417,7 +410,7 @@ impl Rules {
     }
 
     fn award_part(&mut self) {
-        debug::award_part(&self.game, &self.rewards.balance);
+        debug::award_part(&self.game, self.rewards);
     }
 
     fn win_mission(&mut self) {

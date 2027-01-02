@@ -72,9 +72,9 @@ for build in public dev; do
     cat "$log"
     if grep -q PANIC "$log"; then fail "PANIC in the log of $build"; fi
     expect "$build" <<'WANT'
-WARNING: ini line 7: unknown setting: [rewards] weapon_odds = 0
-WARNING: using the default: [rewards] ignore_starting_parts = true
-WARNING: ac6-roguelike.ini was written anew, with the settings that were valid
+WARNING: ac6-roguelike.ini: [rewards] weapon_odds = 0 is unknown
+WARNING: ac6-roguelike.ini: [rewards] ignore_starting_parts was missing, now true
+ac6-roguelike.ini was brought up to date
 WARNING: this version of the game was not tested
 WARNING: copy protection is active
 ERROR: a new game starts as in the unmodded game, the tables are not loaded
@@ -104,7 +104,7 @@ WANT
 done
 
 expect public <<'WANT'
-WARNING: ini line 13: unknown setting: [diagnostics] save_code = true
+WARNING: ac6-roguelike.ini: [diagnostics] save_code = true is unknown
 WANT
 # The .ini has the settings from before, and the new ones.
 ini="$dir/public/ac6-roguelike.ini"
